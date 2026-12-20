@@ -51,10 +51,13 @@ const loginAttempts = new Map();
 const runtimeFallbackSecret = randomBytes(32).toString("base64url");
 const orderUpdates = [];
 const maxOrderUpdates = 200;
-const upstoxAutoTokens = new Map();
-const pendingUpstoxRequests = new Map();
+const upstoxAutoTokens = globalThis.__chayasUpstoxAutoTokens ?? (globalThis.__chayasUpstoxAutoTokens = new Map());
+const pendingUpstoxRequests = globalThis.__chayasPendingUpstoxRequests ?? (globalThis.__chayasPendingUpstoxRequests = new Map());
+const pendingOAuthStates = globalThis.__chayasPendingOAuthStates ?? (globalThis.__chayasPendingOAuthStates = new Map());
+let lastUpstoxNotifierMeta = globalThis.__chayasLastUpstoxNotifierMeta ?? null;
 const upstoxAutoRequestCooldownMs = 15 * 60 * 1000;
-const upstoxManualRequestCooldownMs = 30 * 1000;
+const upstoxManualRequestCooldownMs = 5 * 1000;
+const oauthStateTtlMs = 10 * 60 * 1000;
 
 function loadAppletFirebaseConfig() {
   try {
@@ -83,17 +86,41 @@ function sanitizeShortString(value, maxLength = 120) {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
 
+function isLocalhostHost(host) {
+  const clean = String(host ?? "").trim().toLowerCase().split(":")[0];
+  return !clean || clean === "localhost" || clean === "127.0.0.1" || clean === "0.0.0.0" || clean === "[::1]";
+}
+
 function getRequestOrigin(request) {
-  const host = request?.headers?.["x-forwarded-host"] ?? request?.headers?.host;
-  const scheme = String(request?.headers?.["x-forwarded-proto"] ?? "").split(",")[0].trim()
-    || (production ? "https" : "http");
+  const forwardedHost = String(request?.headers?.["x-forwarded-host"] ?? "").split(",")[0].trim();
+  const host = forwardedHost || String(request?.headers?.host ?? "").trim();
+  const forwardedProto = String(request?.headers?.["x-forwarded-proto"] ?? "").split(",")[0].trim().toLowerCase();
+  const scheme = forwardedProto
+    || (production || (!isLocalhostHost(host) && (host.endsWith(".run.app") || host.endsWith(".ai.studio"))) ? "https" : "http");
   return host ? `${scheme}://${host}` : `http://localhost:${port}`;
 }
 
 function getEffectiveAppBaseUrl(request) {
-  if (process.env.APP_BASE_URL) return process.env.APP_BASE_URL.replace(/\/+$/, "");
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, "");
-  return getRequestOrigin(request);
+  const requestOrigin = getRequestOrigin(request);
+  try {
+    const parsed = new URL(requestOrigin);
+    if (!isLocalhostHost(parsed.hostname)) return parsed.origin;
+  } catch {
+    // Fall through to APP_URL / APP_BASE_URL
+  }
+  if (process.env.APP_URL) return process.env.APP_URL.trim().replace(/\/+$/, "");
+  if (process.env.APP_BASE_URL) return process.env.APP_BASE_URL.trim().replace(/\/+$/, "");
+  return requestOrigin;
+}
+
+function normalizeUrlForCompare(value) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  try {
+    const parsed = new URL(value.trim());
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return value.trim().replace(/\/+$/, "");
+  }
 }
 
 function getPostbackUrl(request, redirectUri) {
@@ -105,12 +132,23 @@ function getPostbackUrl(request, redirectUri) {
 }
 
 function getNotifierUrl(request) {
-  if (process.env.UPSTOX_NOTIFIER_URL) return process.env.UPSTOX_NOTIFIER_URL.trim();
-  return `${getRequestOrigin(request)}/api/webhooks/upstox/notifier`;
+  const expected = `${getEffectiveAppBaseUrl(request)}/api/webhooks/upstox/notifier`;
+  const configured = typeof process.env.UPSTOX_NOTIFIER_URL === "string"
+    ? process.env.UPSTOX_NOTIFIER_URL.trim()
+    : "";
+  if (configured) {
+    try {
+      const origin = new URL(expected).origin;
+      if (new URL(configured).origin === origin) return configured;
+    } catch {
+      // Ignore malformed UPSTOX_NOTIFIER_URL and use current app origin.
+    }
+  }
+  return expected;
 }
 
 function getUpstoxRedirectUri(request) {
-  const origin = getRequestOrigin(request);
+  const origin = getEffectiveAppBaseUrl(request);
   const originCallback = `${origin}/api/auth/callback`;
   const configured = typeof process.env.UPSTOX_REDIRECT_URI === "string"
     ? process.env.UPSTOX_REDIRECT_URI.trim()
@@ -164,6 +202,9 @@ function identityTokenKeys(identity) {
   if (normalizedPhone) keys.push(`phone:${normalizedPhone}`);
   if (typeof identity?.email === "string" && identity.email.trim()) {
     keys.push(`email:${identity.email.trim().toLowerCase()}`);
+  }
+  if (identity?.includeAdminOwner === true || canUseUpstoxAccessRequest(identity)) {
+    keys.push("role:admin");
   }
   return keys;
 }
@@ -229,21 +270,38 @@ function resolveSessionUpstoxToken(request, response = null, sessionOverride = n
 function serializeAccessRequestState(session, request) {
   const eligible = canUseUpstoxAccessRequest(session)
     && Boolean(process.env.UPSTOX_CLIENT_ID && process.env.UPSTOX_CLIENT_SECRET);
-  const notifierUrl = getNotifierUrl(request);
+  const expectedNotifierUrl = getNotifierUrl(request);
   const current = session ? pendingUpstoxRequests.get(session.uid) : null;
   if (!current) {
-    return { eligible, status: "idle", notifierUrl };
+    return {
+      eligible,
+      status: "idle",
+      notifierUrl: expectedNotifierUrl,
+      expectedNotifierUrl,
+      registeredNotifierUrl: null,
+      notifierMismatch: false,
+      lastNotifierReceivedAt: lastUpstoxNotifierMeta?.receivedAt ?? null,
+    };
   }
   if (current.status === "pending" && current.authorizationExpiry && current.authorizationExpiry <= Date.now()) {
     current.status = "expired";
     current.error = "Upstox approval request expired. Request access again.";
   }
+  const registeredNotifierUrl = current.registeredNotifierUrl ?? null;
+  const notifierMismatch = Boolean(
+    registeredNotifierUrl
+    && normalizeUrlForCompare(registeredNotifierUrl) !== normalizeUrlForCompare(expectedNotifierUrl),
+  );
   return {
     eligible,
     status: current.status,
     requestedAt: current.requestedAt,
     authorizationExpiry: current.authorizationExpiry ?? null,
-    notifierUrl: current.notifierUrl || notifierUrl,
+    notifierUrl: expectedNotifierUrl,
+    expectedNotifierUrl,
+    registeredNotifierUrl,
+    notifierMismatch,
+    lastNotifierReceivedAt: lastUpstoxNotifierMeta?.receivedAt ?? null,
     phoneNumber: current.phoneNumber ?? session?.phoneNumber ?? null,
     error: current.error ?? null,
   };
@@ -266,7 +324,7 @@ async function initiateUpstoxAccessRequest(session, request, { force = false } =
     && now - existing.requestedAt < cooldown) {
     return serializeAccessRequestState(session, request);
   }
-  const notifierUrl = getNotifierUrl(request);
+  const expectedNotifierUrl = getNotifierUrl(request);
   try {
     const result = await upstoxJson(`/v3/login/auth/token/request/${encodeURIComponent(clientId)}`, "", {
       method: "POST",
@@ -274,6 +332,7 @@ async function initiateUpstoxAccessRequest(session, request, { force = false } =
       body: JSON.stringify({ client_secret: clientSecret }),
     });
     const authorizationExpiry = Number(result?.data?.authorization_expiry);
+    const registeredNotifierUrl = sanitizeShortString(result?.data?.notifier_url, 300) || null;
     const state = {
       uid: session.uid,
       phoneNumber: normalizePhoneNumber(session.phoneNumber) ?? ADMIN_PHONE,
@@ -282,7 +341,8 @@ async function initiateUpstoxAccessRequest(session, request, { force = false } =
       authorizationExpiry: Number.isFinite(authorizationExpiry) && authorizationExpiry > now
         ? authorizationExpiry
         : nextUpstoxExpiryMs(now),
-      notifierUrl: sanitizeShortString(result?.data?.notifier_url, 300) || notifierUrl,
+      notifierUrl: expectedNotifierUrl,
+      registeredNotifierUrl,
       status: "pending",
       error: null,
     };
@@ -296,7 +356,8 @@ async function initiateUpstoxAccessRequest(session, request, { force = false } =
       email: typeof session.email === "string" ? session.email.toLowerCase() : null,
       requestedAt: now,
       authorizationExpiry: null,
-      notifierUrl,
+      notifierUrl: expectedNotifierUrl,
+      registeredNotifierUrl: null,
       status: "error",
       error: message,
     });
@@ -365,11 +426,16 @@ function signingSecret() {
 function isSecureRequest(request) {
   const forwarded = String(request?.headers?.["x-forwarded-proto"] ?? "").split(",")[0].trim().toLowerCase();
   if (forwarded) return forwarded === "https";
+  const host = String(request?.headers?.["x-forwarded-host"] ?? request?.headers?.host ?? "").split(",")[0].trim().toLowerCase();
+  if (host && (host.endsWith(".run.app") || host.endsWith(".ai.studio"))) return true;
+  if (process.env.APP_URL?.startsWith("https://") && !isLocalhostHost(host)) return true;
   return production || Boolean(request?.socket?.encrypted);
 }
 
-function cookieOptions(maxAge, secure = production) {
-  return `Path=/; HttpOnly; SameSite=${secure ? "None; Secure; Partitioned" : "Lax"}; Max-Age=${maxAge}`;
+function cookieOptions(maxAge, secure = production, path = "/") {
+  // Never set Partitioned (CHIPS) on auth/OAuth cookies: top-level OAuth popups
+  // and the cross-origin AI Studio iframe must share the same cookie jar.
+  return `Path=${path}; HttpOnly; SameSite=${secure ? "None; Secure" : "Lax"}; Max-Age=${maxAge}`;
 }
 
 function parseCookies(request) {
@@ -890,38 +956,122 @@ async function upstoxJson(path, token, options = {}) {
   return result;
 }
 
-function createOAuthState(uid) {
-  const secret = signingSecret();
-  if (!secret) throw new Error("APP_SESSION_SECRET is not configured.");
-  const timestamp = Date.now().toString();
-  const nonce = randomBytes(20).toString("base64url");
-  const uidHash = createHash("sha256").update(uid).digest("hex");
-  const value = `${timestamp}.${nonce}.${uidHash}`;
-  const signature = createHmac("sha256", secret).update(`oauth:${value}`).digest("base64url");
-  return `${value}.${signature}`;
+function prunePendingOAuthStates(now = Date.now()) {
+  for (const [key, entry] of pendingOAuthStates.entries()) {
+    if (!entry || entry.expiresAt <= now) pendingOAuthStates.delete(key);
+  }
+  while (pendingOAuthStates.size > 200) {
+    const oldest = pendingOAuthStates.keys().next().value;
+    if (!oldest) break;
+    pendingOAuthStates.delete(oldest);
+  }
 }
 
-function validateOAuthState(value, uid) {
-  const secret = signingSecret();
-  if (!secret || typeof value !== "string") return false;
-  const [timestamp, nonce, sessionUidHash, signature, extra] = value.split(".");
-  const time = Number(timestamp);
-  const expectedUidHash = createHash("sha256").update(uid).digest("hex");
-  if (!timestamp || !nonce || !sessionUidHash || !safeEqual(sessionUidHash, expectedUidHash) || !signature || extra
-    || !Number.isFinite(time) || Math.abs(Date.now() - time) > 5 * 60 * 1000) return false;
-  const expected = createHmac("sha256", secret).update(`oauth:${timestamp}.${nonce}.${sessionUidHash}`).digest("base64url");
-  return safeEqual(signature, expected);
+function createPendingOAuthAttempt(session, redirectUri) {
+  const now = Date.now();
+  prunePendingOAuthStates(now);
+  const state = randomBytes(32).toString("base64url");
+  const nonce = randomBytes(32).toString("base64url");
+  const nonceHash = createHash("sha256").update(nonce).digest("hex");
+  pendingOAuthStates.set(state, {
+    session: {
+      uid: session.uid,
+      email: session.email ?? null,
+      displayName: session.displayName ?? null,
+      role: session.role,
+      phoneNumber: session.phoneNumber ?? null,
+    },
+    nonceHash,
+    redirectUri,
+    createdAt: now,
+    expiresAt: now + oauthStateTtlMs,
+  });
+  return { state, nonce };
 }
 
-function setCookie(response, name, value, maxAge, request = null) {
+function consumePendingOAuthAttempt(state, nonceCookieValue) {
+  if (typeof state !== "string" || !state) return null;
+  const entry = pendingOAuthStates.get(state);
+  pendingOAuthStates.delete(state);
+  if (!entry || entry.expiresAt <= Date.now()) return null;
+  if (typeof nonceCookieValue !== "string" || !nonceCookieValue) return null;
+  const providedHash = createHash("sha256").update(nonceCookieValue).digest("hex");
+  if (!safeEqual(providedHash, entry.nonceHash)) return null;
+  return entry;
+}
+
+function escapeHtmlText(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sendOAuthCallbackHtml(response, status, { ok, error = "", fallbackUrl = "/" }) {
+  const payload = JSON.stringify(
+    ok
+      ? { type: "UPSTOX_OAUTH_SUCCESS" }
+      : { type: "UPSTOX_OAUTH_ERROR", error: sanitizeShortString(error, 260) || "Upstox authorization failed." },
+  ).replace(/</g, "\\u003c");
+  const safeFallback = JSON.stringify(fallbackUrl).replace(/</g, "\\u003c");
+  const heading = ok ? "Upstox connected" : "Upstox sign-in did not complete";
+  const detail = ok
+    ? "You can close this window and return to Chayas."
+    : escapeHtmlText(sanitizeShortString(error, 260) || "Authorization failed. Close this window and try again.");
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtmlText(heading)}</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0b101b; color: #e8eefc; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
+    .card { max-width: 420px; width: 100%; background: #131b2c; border: 1px solid #263350; border-radius: 14px; padding: 24px; text-align: center; }
+    h1 { margin: 0 0 8px; font-size: 18px; }
+    p { margin: 0; color: #9db0d1; font-size: 14px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${escapeHtmlText(heading)}</h1>
+    <p>${detail}</p>
+  </div>
+  <script>
+    (function () {
+      var payload = ${payload};
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(payload, window.location.origin);
+          window.close();
+          return;
+        }
+      } catch (e) {}
+      if (${ok ? "true" : "false"}) {
+        window.location.replace(${safeFallback});
+      }
+    })();
+  </script>
+</body>
+</html>`;
+  response.writeHead(status, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  response.end(html);
+}
+
+function setCookie(response, name, value, maxAge, request = null, path = "/") {
   const existing = response.getHeader("Set-Cookie");
   const cookies = existing ? (Array.isArray(existing) ? existing : [existing]) : [];
   const secure = request ? isSecureRequest(request) : production;
-  response.setHeader("Set-Cookie", [...cookies, `${name}=${encodeURIComponent(value)}; ${cookieOptions(maxAge, secure)}`]);
+  response.setHeader("Set-Cookie", [...cookies, `${name}=${encodeURIComponent(value)}; ${cookieOptions(maxAge, secure, path)}`]);
 }
 
-function clearCookie(response, name, request = null) {
-  setCookie(response, name, "", 0, request);
+function clearCookie(response, name, request = null, path = "/") {
+  setCookie(response, name, "", 0, request, path);
 }
 
 function sendToClient(client, value) {
@@ -1436,7 +1586,7 @@ async function serveApi(request, response, url) {
   if (url.pathname === "/api/status" && request.method === "GET") {
     const cfg = getEffectiveFirebaseConfig();
     const projectId = cfg.projectId || undefined;
-    const currentOriginCallbackUrl = `${getRequestOrigin(request)}/api/auth/callback`;
+    const currentOriginCallbackUrl = `${getEffectiveAppBaseUrl(request)}/api/auth/callback`;
     const upstoxRedirectUri = getUpstoxRedirectUri(request);
     const upstoxPostbackUrl = getPostbackUrl(request, upstoxRedirectUri);
     const upstoxNotifierUrl = getNotifierUrl(request);
@@ -1583,13 +1733,16 @@ async function serveApi(request, response, url) {
       });
     }
     const accessRequest = await initiateUpstoxAccessRequest(session, request, { force: true });
+    const message = accessRequest.notifierMismatch
+      ? `Approval prompt sent, but Upstox My Apps has Notifier URL set to ${accessRequest.registeredNotifierUrl}. Update it to ${accessRequest.expectedNotifierUrl} or use Sign in with Upstox OAuth.`
+      : "Approval prompt sent to your Upstox mobile app and WhatsApp. Approve it with your Upstox PIN to connect automatically.";
     return sendJson(response, 200, {
       requested: true,
       ...accessRequest,
-      message: "Approval prompt sent to your Upstox mobile app and WhatsApp. Approve it with your Upstox PIN to connect automatically.",
+      message,
     });
   }
-  if (url.pathname === "/api/webhooks/upstox/notifier" && request.method === "POST") {
+  if ((url.pathname === "/api/webhooks/upstox/notifier" || url.pathname === "/api/webhooks/upstox/notifier/") && request.method === "POST") {
     const expectedToken = process.env.UPSTOX_NOTIFIER_TOKEN?.trim();
     if (expectedToken) {
       const providedToken = url.searchParams.get("token") ?? "";
@@ -1603,8 +1756,10 @@ async function serveApi(request, response, url) {
     }
     const body = await readJsonBody(request, 32 * 1024);
     const payload = body?.data && typeof body.data === "object" ? body.data : body;
-    const clientId = sanitizeShortString(payload?.client_id, 128);
-    const accessToken = typeof payload?.access_token === "string" ? payload.access_token.trim() : "";
+    const clientId = sanitizeShortString(payload?.client_id ?? body?.client_id, 128);
+    const accessToken = typeof (payload?.access_token ?? body?.access_token) === "string"
+      ? String(payload?.access_token ?? body?.access_token).trim()
+      : "";
     if (!clientId || !safeEqual(clientId, expectedClientId)) {
       return sendJson(response, 401, { error: "Notifier client_id mismatch." });
     }
@@ -1616,27 +1771,45 @@ async function serveApi(request, response, url) {
     if (!profile || !profile.user_id) {
       return sendJson(response, 401, { error: "Upstox rejected the delivered access token." });
     }
-    const expiresAt = parseUpstoxExpiryMs(payload?.expires_at ?? payload?.expiry);
+    const expiresAt = parseUpstoxExpiryMs(
+      payload?.expires_at ?? payload?.expiry ?? body?.expires_at ?? body?.expiry,
+    );
     const profileEmail = typeof profile.email === "string" ? profile.email.trim().toLowerCase() : null;
     const boundIdentities = [];
     for (const [uid, pending] of pendingUpstoxRequests.entries()) {
       const emailMatches = Boolean(profileEmail && pending.email && pending.email === profileEmail);
-      const isOwnerPending = pending.phoneNumber === ADMIN_PHONE || pending.email === ADMIN_EMAIL;
+      const isOwnerPending = pending.phoneNumber === ADMIN_PHONE || pending.email === ADMIN_EMAIL || Boolean(pending.uid);
       if (pending.status === "pending" && (emailMatches || isOwnerPending)) {
         pending.status = "approved";
         pending.error = null;
-        boundIdentities.push({ uid, phoneNumber: pending.phoneNumber, email: pending.email ?? profileEmail });
+        boundIdentities.push({
+          uid,
+          phoneNumber: pending.phoneNumber,
+          email: pending.email ?? profileEmail,
+          includeAdminOwner: true,
+        });
         profileCache.delete(uid);
       }
     }
-    if (profileEmail === ADMIN_EMAIL || boundIdentities.length > 0) {
-      boundIdentities.push({ phoneNumber: ADMIN_PHONE, email: profileEmail ?? ADMIN_EMAIL });
-    } else if (profileEmail) {
-      boundIdentities.push({ email: profileEmail });
+    // Always bind the owner's verified app token to the admin owner identity so
+    // Cloud Run cold starts or differing Google vs Upstox emails never drop approval.
+    boundIdentities.push({
+      phoneNumber: ADMIN_PHONE,
+      email: ADMIN_EMAIL,
+      includeAdminOwner: true,
+    });
+    if (profileEmail && profileEmail !== ADMIN_EMAIL) {
+      boundIdentities.push({ email: profileEmail, includeAdminOwner: true });
     }
     for (const identity of boundIdentities) {
       storeUpstoxAutoToken(identity, accessToken, expiresAt, profile);
     }
+    lastUpstoxNotifierMeta = {
+      receivedAt: Date.now(),
+      expiresAt,
+      userId: sanitizeShortString(profile.user_id, 64),
+    };
+    globalThis.__chayasLastUpstoxNotifierMeta = lastUpstoxNotifierMeta;
     return sendJson(response, 200, { received: true, status: "approved", expiresAt });
   }
   if (url.pathname === "/api/webhooks/upstox/postback" && request.method === "POST") {
@@ -1805,58 +1978,111 @@ async function serveApi(request, response, url) {
       return sendJson(response, 503, { error: "Persistent model storage is unavailable. Check Firestore setup and service permissions." });
     }
   }
+  if (url.pathname === "/api/auth/upstox/url" && request.method === "GET") {
+    if (!hasAppAccess(request, response)) return;
+    const session = getAppSession(request);
+    const oauthError = getOAuthError(request);
+    if (oauthError) return sendJson(response, 503, { error: oauthError });
+    const redirectUri = getUpstoxRedirectUri(request);
+    const { state, nonce } = createPendingOAuthAttempt(session, redirectUri);
+    const loginUrl = new URL("https://api.upstox.com/v2/login/authorization/dialog");
+    loginUrl.searchParams.set("response_type", "code");
+    loginUrl.searchParams.set("client_id", process.env.UPSTOX_CLIENT_ID.trim());
+    loginUrl.searchParams.set("redirect_uri", redirectUri);
+    loginUrl.searchParams.set("state", state);
+    setCookie(response, oauthStateCookie, nonce, 600, request, "/api/auth/callback");
+    return sendJson(response, 200, { url: loginUrl.toString(), redirectUri });
+  }
   if (url.pathname === "/api/auth/upstox" && request.method === "GET") {
     if (!hasAppAccess(request, response)) return;
     const session = getAppSession(request);
     const oauthError = getOAuthError(request);
     if (oauthError) return sendJson(response, 503, { error: oauthError });
     const redirectUri = getUpstoxRedirectUri(request);
+    const { state, nonce } = createPendingOAuthAttempt(session, redirectUri);
     const loginUrl = new URL("https://api.upstox.com/v2/login/authorization/dialog");
     loginUrl.searchParams.set("response_type", "code");
-    loginUrl.searchParams.set("client_id", process.env.UPSTOX_CLIENT_ID);
+    loginUrl.searchParams.set("client_id", process.env.UPSTOX_CLIENT_ID.trim());
     loginUrl.searchParams.set("redirect_uri", redirectUri);
-    const state = createOAuthState(session.uid);
     loginUrl.searchParams.set("state", state);
-    setCookie(response, oauthStateCookie, state, 300, request);
+    setCookie(response, oauthStateCookie, nonce, 600, request, "/api/auth/callback");
     response.writeHead(302, { Location: loginUrl.toString(), "Cache-Control": "no-store" });
     return response.end();
   }
-  if (url.pathname === "/api/auth/callback" && request.method === "GET") {
-    const session = getAppSession(request);
-    if (!session) return sendJson(response, 401, { error: "Account session expired. Sign in and connect again." });
+  if ((url.pathname === "/api/auth/callback" || url.pathname === "/api/auth/callback/") && request.method === "GET") {
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
-    const providerError = url.searchParams.get("error");
-    const savedState = parseCookies(request)[oauthStateCookie];
-    const baseUrl = getRequestOrigin(request);
-    const redirectUri = getUpstoxRedirectUri(request);
-    clearCookie(response, oauthStateCookie, request);
-    if (providerError || !code || !validateOAuthState(state, session.uid) || !savedState || !safeEqual(state, savedState)) {
-      response.writeHead(302, { Location: `${baseUrl}/?connection_error=upstox_auth_failed` });
-      return response.end();
+    const providerError = url.searchParams.get("error_description") || url.searchParams.get("error");
+    const savedNonce = parseCookies(request)[oauthStateCookie];
+    const baseUrl = getEffectiveAppBaseUrl(request);
+    clearCookie(response, oauthStateCookie, request, "/api/auth/callback");
+    clearCookie(response, oauthStateCookie, request, "/");
+    if (providerError) {
+      return sendOAuthCallbackHtml(response, 400, {
+        ok: false,
+        error: `Upstox denied authorization: ${providerError}`,
+        fallbackUrl: `${baseUrl}/?connection_error=upstox_auth_failed`,
+      });
     }
+    const attempt = consumePendingOAuthAttempt(state, savedNonce);
+    if (!code || !attempt) {
+      return sendOAuthCallbackHtml(response, 400, {
+        ok: false,
+        error: "Upstox sign-in state expired or could not be verified. Close this window and click Sign in with Upstox OAuth again.",
+        fallbackUrl: `${baseUrl}/?connection_error=upstox_auth_failed`,
+      });
+    }
+    const currentSession = getAppSession(request);
+    if (currentSession && currentSession.uid !== attempt.session.uid) {
+      return sendOAuthCallbackHtml(response, 403, {
+        ok: false,
+        error: "Signed-in account changed during Upstox OAuth. Please try again.",
+        fallbackUrl: `${baseUrl}/?connection_error=upstox_auth_failed`,
+      });
+    }
+    const boundSession = currentSession ?? attempt.session;
     const oauthError = getOAuthError(request);
-    if (oauthError) return sendJson(response, 503, { error: oauthError });
-    const form = new URLSearchParams({
-      code,
-      client_id: process.env.UPSTOX_CLIENT_ID,
-      client_secret: process.env.UPSTOX_CLIENT_SECRET,
-      redirect_uri: redirectUri,
-      grant_type: "authorization_code",
-    });
-    const result = await upstoxJson("/v2/login/authorization/token", "", { method: "POST", body: form });
-    if (typeof result.access_token !== "string" || result.access_token.length < 20) {
-      throw new Error("Upstox token exchange did not return a valid access token.");
+    if (oauthError) {
+      return sendOAuthCallbackHtml(response, 500, {
+        ok: false,
+        error: oauthError,
+        fallbackUrl: `${baseUrl}/?connection_error=upstox_auth_failed`,
+      });
     }
-    const expiresIn = Math.max(300, Math.min(Number(result.expires_in) || tokenLifetimeSeconds, tokenLifetimeSeconds));
-    const tokenExpiresAt = Math.min(Date.now() + expiresIn * 1000, nextUpstoxExpiryMs());
-    marketStreamManager.stop(session.uid);
-    setCookie(response, tokenCookie, encryptToken(result.access_token, tokenExpiresAt, session.uid), expiresIn, request);
-    storeUpstoxAutoToken(session, result.access_token, tokenExpiresAt);
-    pendingUpstoxRequests.delete(session.uid);
-    profileCache.delete(session.uid);
-    response.writeHead(302, { Location: `${baseUrl}/?connected=1`, "Cache-Control": "no-store" });
-    return response.end();
+    try {
+      const form = new URLSearchParams({
+        code,
+        client_id: process.env.UPSTOX_CLIENT_ID.trim(),
+        client_secret: process.env.UPSTOX_CLIENT_SECRET.trim(),
+        redirect_uri: attempt.redirectUri || getUpstoxRedirectUri(request),
+        grant_type: "authorization_code",
+      });
+      const result = await upstoxJson("/v2/login/authorization/token", "", { method: "POST", body: form });
+      if (typeof result?.access_token !== "string" || result.access_token.length < 20) {
+        throw new Error("Upstox token exchange did not return a valid access token.");
+      }
+      const expiresIn = Math.max(300, Math.min(Number(result.expires_in) || tokenLifetimeSeconds, tokenLifetimeSeconds));
+      const tokenExpiresAt = Math.min(Date.now() + expiresIn * 1000, nextUpstoxExpiryMs());
+      marketStreamManager.stop(boundSession.uid);
+      setCookie(response, tokenCookie, encryptToken(result.access_token, tokenExpiresAt, boundSession.uid), expiresIn, request);
+      storeUpstoxAutoToken(boundSession, result.access_token, tokenExpiresAt);
+      if (canUseUpstoxAccessRequest(boundSession)) {
+        storeUpstoxAutoToken({ phoneNumber: ADMIN_PHONE, email: ADMIN_EMAIL, includeAdminOwner: true }, result.access_token, tokenExpiresAt);
+      }
+      pendingUpstoxRequests.delete(boundSession.uid);
+      profileCache.delete(boundSession.uid);
+      return sendOAuthCallbackHtml(response, 200, {
+        ok: true,
+        fallbackUrl: `${baseUrl}/?connected=1`,
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Upstox token exchange failed.";
+      return sendOAuthCallbackHtml(response, 400, {
+        ok: false,
+        error: detail,
+        fallbackUrl: `${baseUrl}/?connection_error=upstox_auth_failed`,
+      });
+    }
   }
   if (url.pathname === "/api/instruments" && request.method === "GET") {
     if (!hasAppAccess(request, response)) return;
@@ -2254,7 +2480,9 @@ const server = createServer(async (request, response) => {
       if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)
         && url.pathname !== "/api/internal/daily-login-codes"
         && url.pathname !== "/api/webhooks/upstox/postback"
+        && url.pathname !== "/api/webhooks/upstox/postback/"
         && url.pathname !== "/api/webhooks/upstox/notifier"
+        && url.pathname !== "/api/webhooks/upstox/notifier/"
         && !isAllowedOrigin(request)) {
         return sendJson(response, 403, { error: "Request origin is not allowed." });
       }

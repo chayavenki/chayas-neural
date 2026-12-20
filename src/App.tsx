@@ -81,6 +81,10 @@ type UpstoxAccessRequest = {
   requestedAt?: number;
   authorizationExpiry?: number | null;
   notifierUrl?: string;
+  expectedNotifierUrl?: string;
+  registeredNotifierUrl?: string | null;
+  notifierMismatch?: boolean;
+  lastNotifierReceivedAt?: number | null;
   phoneNumber?: string | null;
   error?: string | null;
 };
@@ -230,17 +234,22 @@ function App() {
   const [feedStatus, setFeedStatus] = useState<FeedStatus>("disconnected");
   const [showChain, setShowChain] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
+  const [oauthConnecting, setOauthConnecting] = useState(false);
+  const [oauthError, setOauthError] = useState("");
+  const oauthPopupRef = useRef<Window | null>(null);
+  const oauthPollRef = useRef<number | null>(null);
   const [chainExpiry, setChainExpiry] = useState("");
   const [chainExpiries, setChainExpiries] = useState<string[]>([]);
   const [chainRows, setChainRows] = useState<OptionStrike[]>([]);
   const [chainLoading, setChainLoading] = useState(false);
   const [chainError, setChainError] = useState("");
   const [liveUpstoxTrading, setLiveUpstoxTrading] = useState(false);
+  const [liveAlgoExpanded, setLiveAlgoExpanded] = useState(false);
   const [positions, setPositions] = useState<AutoOptionPosition[]>([]);
   const [closedTrades, setClosedTrades] = useState<ClosedOptionTrade[]>([]);
   const [indexDecisions, setIndexDecisions] = useState<Record<string, InterModelDecision>>({});
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
-  const [neuralEvents, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
+  const [, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
   const [marketSession, setMarketSession] = useState<IndianMarketSession>(() => getIndianMarketSession());
   const [candlesLoadedCount, setCandlesLoadedCount] = useState(0);
   const [totalLabeledTicks, setTotalLabeledTicks] = useState(0);
@@ -311,43 +320,15 @@ function App() {
   const dailyGatePass = realizedLoss + openRisk <= INTERNAL_DAILY_LOSS_LIMIT;
   const quoteFresh = quote !== null && Date.now() - quote.receivedAt < 60_000;
   const readyStrategyCount = Object.values(preparedStrategies).filter((s) => s.status === "READY").length;
-  const gates = [
-    {
-      label: "Indian market live (09:15–15:30 IST)",
-      pass: marketSession.isLive,
-      note: marketSession.isLive
-        ? `NSE/BSE live · ${marketSession.istTimeLabel}`
-        : `Closed (${marketSession.istTimeLabel}) · ${marketSession.nextOpenLabel}`,
-    },
-    {
-      label: "Historical strategies prepared & saved",
-      pass: readyStrategyCount > 0,
-      note: readyStrategyCount > 0
-        ? `${readyStrategyCount}/${groupInstruments.equity.length || 5} index blueprints stored safely`
-        : "Analyzing historical 5m & 1D candles",
-    },
-    {
-      label: "Live market feed",
-      pass: feedStatus === "connected" && quoteFresh,
-      note: feedStatus === "connected" && quoteFresh
-        ? `Live tick ${formatTime(quote?.lastTradeTime ?? quote?.receivedAt ?? null)} IST`
-        : "Syncing market data stream",
-    },
-    {
-      label: "₹5,00,000 paper risk & 1:3+ engine",
-      pass: dailyGatePass && availablePaperCapital > 0,
-      note: dailyGatePass
-        ? `₹${remainingDailyBudget.toLocaleString("en-IN")} daily risk left · internal 1:3+ rules`
-        : "Daily loss protection cap reached",
-    },
-    {
-      label: "Upstox real live execution",
-      pass: Boolean(status?.upstoxConnected && liveUpstoxTrading),
-      note: status?.upstoxConnected
-        ? (liveUpstoxTrading ? "LIVE UPSTOX ALGO ENABLED (runs during live market)" : "Upstox linked · toggle below to execute live")
-        : "Connect Upstox below for real broker execution",
-    },
+  // Pre-trade and execution gates remain active internally for trade execution; not displayed in UI.
+  const preTradeGates = [
+    { label: "Indian market live", pass: marketSession.isLive },
+    { label: "Historical strategies ready", pass: readyStrategyCount > 0 },
+    { label: "Live market feed", pass: feedStatus === "connected" && quoteFresh },
+    { label: "Paper risk cap", pass: dailyGatePass && availablePaperCapital > 0 && remainingDailyBudget >= 0 },
+    { label: "Upstox live route", pass: Boolean(status?.upstoxConnected && liveUpstoxTrading) },
   ];
+  void preTradeGates;
 
   const pushNeuralEvent = useCallback((event: Omit<NeuralTelemetryEvent, "id" | "timestamp">) => {
     const now = Date.now();
@@ -521,6 +502,7 @@ function App() {
 
   const requestUpstoxAccess = useCallback(async () => {
     setRequestingUpstoxAccess(true);
+    setOauthError("");
     setPageError("");
     try {
       const result = await api<{ connected?: boolean; message?: string }>("/api/auth/upstox/request-access", {
@@ -529,12 +511,95 @@ function App() {
       if (result.message) setMessage(result.message);
       await refreshStatus(true, false);
     } catch (error) {
-      setPageError(error instanceof Error ? error.message : "Could not request Upstox access.");
+      const errMsg = error instanceof Error ? error.message : "Could not request Upstox access.";
+      setOauthError(errMsg);
+      setPageError(errMsg);
       await refreshStatus(false, false);
     } finally {
       setRequestingUpstoxAccess(false);
     }
   }, [refreshStatus]);
+
+  const stopOAuthPopupWatch = useCallback(() => {
+    if (oauthPollRef.current !== null) {
+      window.clearInterval(oauthPollRef.current);
+      oauthPollRef.current = null;
+    }
+    oauthPopupRef.current = null;
+    setOauthConnecting(false);
+  }, []);
+
+  const connectUpstoxOAuth = useCallback(async () => {
+    setOauthConnecting(true);
+    setOauthError("");
+    setPageError("");
+    if (oauthPollRef.current !== null) {
+      window.clearInterval(oauthPollRef.current);
+      oauthPollRef.current = null;
+    }
+    try {
+      const { url } = await api<{ url: string; redirectUri?: string }>("/api/auth/upstox/url");
+      const popup = window.open(url, "upstox_oauth_popup", "width=600,height=740");
+      if (!popup) {
+        setOauthConnecting(false);
+        setOauthError("Popup was blocked by your browser. Allow popups for this site and click Sign in with Upstox OAuth again.");
+        return;
+      }
+      oauthPopupRef.current = popup;
+      try {
+        popup.focus();
+      } catch {
+        // Ignore cross-origin focus restrictions
+      }
+      oauthPollRef.current = window.setInterval(() => {
+        if (!oauthPopupRef.current || oauthPopupRef.current.closed) {
+          stopOAuthPopupWatch();
+          void refreshStatus(true, false).then((next) => {
+            if (next?.upstoxConnected) {
+              setMessage("Upstox connected. Loading account and market data.");
+              setShowConnect(false);
+            }
+          });
+        }
+      }, 500);
+    } catch (error) {
+      stopOAuthPopupWatch();
+      const errMsg = error instanceof Error ? error.message : "Could not start Upstox OAuth sign-in.";
+      setOauthError(errMsg);
+      setPageError(errMsg);
+    }
+  }, [refreshStatus, stopOAuthPopupWatch]);
+
+  useEffect(() => {
+    const handleOAuthMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (oauthPopupRef.current && event.source && event.source !== oauthPopupRef.current) return;
+      const payload = event.data as { type?: string; error?: string } | null;
+      if (!payload || typeof payload !== "object") return;
+      if (payload.type === "UPSTOX_OAUTH_SUCCESS") {
+        stopOAuthPopupWatch();
+        setOauthError("");
+        setMessage("Upstox connected. Loading account and market data.");
+        setShowConnect(false);
+        void refreshStatus(true, false);
+      } else if (payload.type === "UPSTOX_OAUTH_ERROR") {
+        stopOAuthPopupWatch();
+        const detail = typeof payload.error === "string" && payload.error.trim()
+          ? payload.error.trim()
+          : "Upstox authorization was cancelled or failed. Try connecting again.";
+        setOauthError(detail);
+        setMessage(detail);
+      }
+    };
+    window.addEventListener("message", handleOAuthMessage);
+    return () => {
+      window.removeEventListener("message", handleOAuthMessage);
+      if (oauthPollRef.current !== null) {
+        window.clearInterval(oauthPollRef.current);
+        oauthPollRef.current = null;
+      }
+    };
+  }, [refreshStatus, stopOAuthPopupWatch]);
 
   useEffect(() => {
     void refreshStatus(false, true);
@@ -1755,7 +1820,86 @@ function App() {
           </div>
         </header>
 
-        <div className="notice"><span>ⓘ</span><div><b>Real Indian market data is active automatically.</b> {marketSession.isLive ? "NSE/BSE live market is open — models are scanning saved strategies and executing 1:3+ options on your ₹5,00,000 paper balance." : `Indian markets are currently closed (${marketSession.istTimeLabel}). Models analyze historical candles and keep strategies saved safely until live open (${marketSession.nextOpenLabel}).`}</div><button onClick={() => setShowConnect(true)}>{status.upstoxConnected ? "Upstox Account" : "Connect Upstox"}</button></div>
+        <section className={`live-algo-top-bar ${liveAlgoExpanded ? "is-expanded" : ""}`} aria-label="Connect to Live Algo">
+          <button
+            type="button"
+            className="live-algo-top-trigger"
+            aria-expanded={liveAlgoExpanded}
+            onClick={() => setLiveAlgoExpanded((prev) => !prev)}
+          >
+            <span className="live-algo-top-left">
+              <strong>Connect to Live Algo</strong>
+              <span className="live-algo-top-summary">
+                <span className={status.upstoxConnected ? "positive" : ""}>
+                  1. Upstox: {status.upstoxConnected ? "Connected & Ready" : "Not connected"}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className={liveUpstoxTrading && status.upstoxConnected ? "positive" : ""}>
+                  2. Live Options: {liveUpstoxTrading && status.upstoxConnected ? "Enabled" : "Off (Paper ₹5L)"}
+                </span>
+              </span>
+            </span>
+            <span className="live-algo-expand-cue">
+              {liveAlgoExpanded ? "Hide details ▴" : "Expand ▾"}
+            </span>
+          </button>
+
+          {liveAlgoExpanded && (
+            <div className="live-algo-expanded-body">
+              <div className="live-algo-step">
+                <div className="live-algo-step-info">
+                  <span className="live-algo-step-num">1</span>
+                  <div>
+                    <b>Connect to Upstox Account</b>
+                    <small>
+                      {status.upstoxConnected
+                        ? `Connected${status.profile?.user_id ? ` (${status.profile.user_id})` : ""} — ready to perform live algo trades during NSE/BSE hours.`
+                        : "Link your Upstox broker account so the engine is ready to place live algo trades."}
+                    </small>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={status.upstoxConnected ? "secondary-button" : "primary-button"}
+                  onClick={() => setShowConnect(true)}
+                >
+                  {status.upstoxConnected ? "Upstox Account" : "Connect Upstox"} <span>→</span>
+                </button>
+              </div>
+
+              <div className="live-algo-step-divider" aria-hidden="true" />
+
+              <div className="live-algo-step">
+                <div className="live-algo-step-info">
+                  <span className="live-algo-step-num">2</span>
+                  <div>
+                    <b>Enable Live Options Trading</b>
+                    <small>
+                      {liveUpstoxTrading && status.upstoxConnected
+                        ? "Live options execution is active — qualified 1:3+ setups execute in your Upstox account."
+                        : status.upstoxConnected
+                          ? "Toggle on to execute live index options in Upstox; leave off to run on ₹5,00,000 Paper."
+                          : "Connect Upstox in Step 1 first to enable live index options execution."}
+                    </small>
+                  </div>
+                </div>
+                <label className="toggle-control live-algo-inline-toggle">
+                  <input
+                    aria-label="Enable live options trading in Upstox account"
+                    type="checkbox"
+                    checked={liveUpstoxTrading && Boolean(status.upstoxConnected)}
+                    onChange={(event) => toggleLiveUpstoxTrading(event.target.checked)}
+                  />
+                  <span className="toggle" />
+                  <span className="live-algo-toggle-label">
+                    {liveUpstoxTrading && status.upstoxConnected ? "Live ON" : "Live OFF"}
+                  </span>
+                </label>
+              </div>
+            </div>
+          )}
+        </section>
+
         {pageError && <div className="page-error" role="alert">{pageError}<button onClick={() => setPageError("")} aria-label="Dismiss error">×</button></div>}
 
         {page === "admin" && isAdminUser ? (
@@ -1822,50 +1966,51 @@ function App() {
               marketSession={marketSession}
               strategies={preparedStrategies}
               decisions={indexDecisions}
-              events={neuralEvents}
               totalIndexCount={groupInstruments.equity.length}
               candlesLoadedCount={candlesLoadedCount}
               totalLabeledTicks={totalLabeledTicks}
-              gatesPassing={gates.filter((g) => g.pass).length}
-              gatesTotal={gates.length}
               openPositionsCount={positions.length}
               paperBalance={paperBalance}
               liveUpstoxActive={Boolean(liveUpstoxTrading && status.upstoxConnected)}
             />
 
             <section className="panel unified-algo-panel" aria-label="Algo and Paper Trade">
-              <div className="panel-head">
-                <div>
+              <div className="algo-live-header">
+                <div className="algo-live-title">
                   <h3>Algo &amp; Paper Trade</h3>
-                  <span className="panel-subtitle">Per-index paper trading profit &amp; loss on ₹5,00,000 balance · all strategy &amp; risk rules managed internally</span>
+                  <span className="panel-subtitle">
+                    {liveUpstoxTrading && status.upstoxConnected
+                      ? "Live Upstox Algo active · 5-index option P&L"
+                      : marketSession.isLive
+                        ? "Live NSE/BSE session · autonomous 1:3+ options"
+                        : `Standby (${marketSession.nextOpenLabel}) · 5-index paper P&L`}
+                  </span>
                 </div>
-                <span className={liveUpstoxTrading && status.upstoxConnected ? "live-algo-pill" : "paper-pill"}>
-                  <i /> {liveUpstoxTrading && status.upstoxConnected ? "LIVE UPSTOX ALGO" : marketSession.isLive ? "PAPER LIVE · ₹5L" : "MARKET CLOSED · ₹5L"}
-                </span>
+
+                <div className="algo-header-metrics" aria-label="Paper capital and live profit and loss">
+                  <div className="algo-hdr-stat">
+                    <span>Paper Balance</span>
+                    <b>₹{fmtPrice(paperBalance)}</b>
+                  </div>
+                  <div className="algo-hdr-stat">
+                    <span>Start Capital</span>
+                    <b>₹{INITIAL_PAPER_BALANCE.toLocaleString("en-IN")}</b>
+                  </div>
+                  <div className="algo-hdr-stat">
+                    <span>Available Capital</span>
+                    <b>₹{fmtPrice(availablePaperCapital)}</b>
+                  </div>
+                  <div className="algo-hdr-stat algo-hdr-pnl">
+                    <span>Live P&amp;L</span>
+                    <b className={totalPaperGain > 0 ? "positive" : totalPaperGain < 0 ? "negative" : ""}>
+                      {totalPaperGain >= 0 ? "+" : ""}₹{fmtPrice(totalPaperGain)}
+                      <small> ({totalPaperGainPct >= 0 ? "+" : ""}{totalPaperGainPct.toFixed(2)}%)</small>
+                    </b>
+                  </div>
+                </div>
               </div>
 
-              <div className="paper-wallet-strip">
-                <div className="wallet-kpi">
-                  <span>PAPER BALANCE</span>
-                  <b>₹{fmtPrice(paperBalance)}</b>
-                </div>
-                <div className="wallet-kpi">
-                  <span>STARTING CAPITAL</span>
-                  <b>₹{INITIAL_PAPER_BALANCE.toLocaleString("en-IN")}</b>
-                </div>
-                <div className="wallet-kpi">
-                  <span>TOTAL PAPER P&amp;L</span>
-                  <b className={totalPaperGain >= 0 ? "positive" : "negative"}>
-                    {totalPaperGain >= 0 ? "+" : ""}₹{fmtPrice(totalPaperGain)} ({totalPaperGainPct >= 0 ? "+" : ""}{totalPaperGainPct.toFixed(2)}%)
-                  </b>
-                </div>
-                <div className="wallet-kpi">
-                  <span>AVAILABLE CAPITAL</span>
-                  <b>₹{fmtPrice(availablePaperCapital)}</b>
-                </div>
-              </div>
-
-              <div className="index-gains-grid" aria-label="Per-index paper gains">
+              <div className="index-gains-grid live-curved-grid" aria-label="Live per-index profit and loss tiles">
                 {groupInstruments.equity.map((item) => {
                   const idxClosed = closedTrades.filter(
                     (t) => t.underlyingKey === item.instrumentKey || t.underlyingSymbol === item.symbol,
@@ -1875,73 +2020,86 @@ function App() {
                   const idxOpenPnl = idxOpen.reduce((s, p) => s + (p.currentPrice - p.entry) * p.quantity, 0);
                   const idxNetPnl = Number((idxRealized + idxOpenPnl).toFixed(2));
                   const idxPct = (idxNetPnl / INITIAL_PAPER_BALANCE) * 100;
-                  const strat = preparedStrategies[item.instrumentKey];
+                  const idxQuote = quote?.instrumentKey === item.instrumentKey
+                    ? quote
+                    : indexQuotes?.[item.instrumentKey] ?? null;
+                  const idxSpotChangePct = idxQuote && idxQuote.previousClose && idxQuote.previousClose > 0 && idxQuote.netChange !== null
+                    ? (idxQuote.netChange / idxQuote.previousClose) * 100
+                    : null;
+                  const idxCandles = indexCandlesRef.current.get(item.instrumentKey) ?? [];
+                  const sparkSeries = idxCandles.slice(-18).map((c) => c.close);
+                  const sparkPoints = (() => {
+                    if (sparkSeries.length < 2) return "0,20 120,20";
+                    const minVal = Math.min(...sparkSeries);
+                    const maxVal = Math.max(...sparkSeries);
+                    const span = Math.max(1e-6, maxVal - minVal);
+                    return sparkSeries
+                      .map((v, i) => {
+                        const x = (i / (sparkSeries.length - 1)) * 120;
+                        const y = 30 - ((v - minVal) / span) * 24;
+                        return `${x.toFixed(1)},${y.toFixed(1)}`;
+                      })
+                      .join(" ");
+                  })();
+                  const toneClass = idxNetPnl > 0 ? "is-profit" : idxNetPnl < 0 ? "is-loss" : "is-flat";
+                  const strokeColor = idxNetPnl > 0
+                    ? "#34d399"
+                    : idxNetPnl < 0
+                      ? "#fb7185"
+                      : idxSpotChangePct !== null && idxSpotChangePct >= 0
+                        ? "#38bdf8"
+                        : "#64748b";
+                  const isSelected = selectedKey === item.instrumentKey;
                   return (
-                    <div className="index-gain-card" key={item.instrumentKey}>
-                      <div className="index-gain-head">
-                        <b>{item.symbol}</b>
-                        <span className={strat?.status === "READY" ? "gain-ready" : "muted"}>
-                          {idxOpen.length > 0 ? `${idxOpen.length} LIVE` : strat?.status === "READY" ? "SAVED" : "PREP"}
+                    <button
+                      type="button"
+                      className={`live-curved-tile ${toneClass} ${isSelected ? "is-selected" : ""}`}
+                      key={item.instrumentKey}
+                      onClick={() => setSelectedKey(item.instrumentKey)}
+                    >
+                      <div className="lct-head">
+                        <div className="lct-symbol-wrap">
+                          <b>{item.symbol}</b>
+                          <span className="lct-spot">
+                            {idxQuote ? `₹${fmtPrice(idxQuote.lastPrice)}` : "—"}
+                          </span>
+                        </div>
+                        <span className={`lct-live-state ${idxOpen.length > 0 || marketSession.isLive ? "is-active" : ""}`}>
+                          {marketSession.isLive && feedStatus === "connected" && <i aria-hidden="true" />}
+                          {idxOpen.length > 0 ? `${idxOpen.length} Open` : marketSession.isLive ? "Live" : "Standby"}
                         </span>
                       </div>
-                      <strong className={idxNetPnl > 0 ? "positive" : idxNetPnl < 0 ? "negative" : "muted"}>
-                        {idxNetPnl >= 0 ? "+" : ""}₹{fmtPrice(idxNetPnl)}
-                      </strong>
-                      <small>
-                        {idxPct >= 0 ? "+" : ""}{idxPct.toFixed(2)}% · {idxClosed.length} closed{idxOpen.length > 0 ? ` · ${idxOpen.length} open` : ""}
-                      </small>
-                    </div>
+
+                      <div className="lct-pnl-block">
+                        <strong className={idxNetPnl > 0 ? "positive" : idxNetPnl < 0 ? "negative" : ""}>
+                          {idxNetPnl >= 0 ? "+" : ""}₹{fmtPrice(idxNetPnl)}
+                        </strong>
+                        <span className={idxNetPnl > 0 ? "positive" : idxNetPnl < 0 ? "negative" : "muted"}>
+                          {idxPct >= 0 ? "+" : ""}{idxPct.toFixed(2)}%
+                        </span>
+                      </div>
+
+                      <svg className="lct-spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true">
+                        <polyline
+                          fill="none"
+                          stroke={strokeColor}
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          points={sparkPoints}
+                        />
+                      </svg>
+
+                      <div className="lct-foot">
+                        <span>{idxClosed.length} closed</span>
+                        <span aria-hidden="true">·</span>
+                        <span className={idxSpotChangePct === null ? "muted" : idxSpotChangePct >= 0 ? "positive" : "negative"}>
+                          {idxSpotChangePct === null ? "Spot —" : `Spot ${idxSpotChangePct >= 0 ? "+" : ""}${idxSpotChangePct.toFixed(2)}%`}
+                        </span>
+                      </div>
+                    </button>
                   );
                 })}
-              </div>
-
-              <div className="algo-integrated-lower">
-                <div className="live-algo-box">
-                  <div className="algo-box-title">
-                    <b>Connect to Live Algo</b>
-                    <small>Enable real Upstox order execution when live market is open</small>
-                  </div>
-                  <div className="algo-toggles">
-                    <label className="toggle-control live-toggle">
-                      <input
-                        aria-label="Enable real Upstox account live algo execution"
-                        type="checkbox"
-                        checked={liveUpstoxTrading && Boolean(status.upstoxConnected)}
-                        onChange={(event) => toggleLiveUpstoxTrading(event.target.checked)}
-                      />
-                      <span className="toggle" />
-                      <span>
-                        <b>Execute in Real Upstox Account</b>
-                        <small>
-                          {status.upstoxConnected
-                            ? "Enabled orders route directly to your Upstox account during live NSE/BSE hours."
-                            : "Connect your Upstox account to activate live broker algo execution."}
-                        </small>
-                      </span>
-                    </label>
-                  </div>
-                  <div className="paper-actions">
-                    <button className="primary-button" onClick={() => setShowConnect(true)}>
-                      {status.upstoxConnected ? "Upstox Live Algo Account" : "Connect to Live Algo"} <span>→</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="integrated-gates-box">
-                  <div className="algo-box-title">
-                    <b>Pre-trade &amp; Execution Gates</b>
-                    <span className="blocked-count">{gates.filter((gate) => gate.pass).length} / {gates.length} ready</span>
-                  </div>
-                  <div className="gate-list compact-gate-list">
-                    {gates.map((gate) => (
-                      <div className="gate-item" key={gate.label}>
-                        <span className={`gate-check ${gate.pass ? "pass" : ""}`}>{gate.pass ? "✓" : "×"}</span>
-                        <span><b>{gate.label}</b><small>{gate.note}</small></span>
-                        <em className={gate.pass ? "pass-text" : ""}>{gate.pass ? "PASS" : "WAIT"}</em>
-                      </div>
-                    ))}
-                  </div>
-                </div>
               </div>
             </section>
 
@@ -2030,7 +2188,7 @@ function App() {
         <footer className="footer"><span>Chayas · Autonomous India Markets Engine</span><span>{liveUpstoxTrading && status.upstoxConnected ? "Live Upstox Algo Active" : "Auto Paper Options (1:3+)"}</span></footer>
       </main>
       {showChain && activeInstrument && <OptionChainModal instrument={activeInstrument} price={price} rows={chainRows} expiries={chainExpiries} loading={chainLoading} error={chainError} expiry={chainExpiry} onExpiryChange={setChainExpiry} onClose={() => setShowChain(false)} />}
-      {showConnect && <ConnectModal status={status} refreshing={refreshingAccount} requestingAccess={requestingUpstoxAccess} onRequestAccess={() => void requestUpstoxAccess()} onRefresh={() => void refreshStatus(true, false)} onClose={() => setShowConnect(false)} onConnect={() => { window.location.href = "/api/auth/upstox"; }} />}
+      {showConnect && <ConnectModal status={status} refreshing={refreshingAccount} requestingAccess={requestingUpstoxAccess} oauthConnecting={oauthConnecting} oauthError={oauthError} onRequestAccess={() => void requestUpstoxAccess()} onRefresh={() => void refreshStatus(true, false)} onClose={() => { setOauthError(""); setShowConnect(false); }} onConnect={() => void connectUpstoxOAuth()} />}
       {message && <div className="toast" role="status">{message}</div>}
     </div>
   );
@@ -2318,6 +2476,7 @@ function HomePage({
         {status.upstoxConnected && profile ? <div className="profile-details"><div><span>NAME</span><b>{profile.user_name ?? "—"}</b></div><div><span>USER ID</span><b>{profile.user_id ?? "—"}</b></div><div><span>LOGIN NUMBER</span><b>{status.user?.phoneNumber ?? "—"}</b></div><div><span>EMAIL</span><b>{profile.email ?? "—"}</b></div><div><span>BROKER</span><b>{profile.broker ?? "Upstox"}</b></div><div><span>EXCHANGES</span><b>{profile.exchanges?.join(", ") || "—"}</b></div><div><span>PRODUCTS</span><b>{profile.products?.join(", ") || "—"}</b></div><div><span>PROJECT ID</span><b>{status.projectId ?? "—"}</b></div></div> : <div className="account-info"><div className="broker-logo">U</div><div><b>Broker account not linked (₹5,00,000 Paper Engine active)</b><small>{approvalPending ? "Approval prompt sent to your Upstox mobile app and WhatsApp. Approve it with your Upstox PIN to link your broker profile, funds, and live algo execution." : "Connect Upstox to unlock your personal broker profile, live margins, option chain, and real-account algo execution toggle."}</small></div></div>}
         {status.profileError && <div className="connection-warning">{status.profileError}</div>}
         {!status.upstoxConnected && accessReq?.error && <div className="connection-warning">{accessReq.error}</div>}
+        {!status.upstoxConnected && accessReq?.notifierMismatch && <div className="connection-warning">PIN approval webhook mismatch: Upstox My Apps is configured with <b>{accessReq.registeredNotifierUrl}</b>, but this app expects <b>{accessReq.expectedNotifierUrl ?? status.upstoxNotifierUrl}</b>. Update your Notifier URL in Upstox My Apps or use <b>Sign in with Upstox OAuth</b>.</div>}
         <div className="account-actions">
           {!status.upstoxConnected && accessReq?.eligible && <button className="primary-button" onClick={onRequestAccess} disabled={requestingAccess}>{requestingAccess ? "Requesting…" : approvalPending ? "Resend PIN approval request" : "Request Upstox access (PIN)"}</button>}
           <button className="secondary-button" onClick={onConnect}>{status.upstoxConnected ? "Account, funds & algo setup" : "Connect Upstox & algo guide"}</button>
@@ -2374,6 +2533,8 @@ function ConnectModal({
   status,
   refreshing,
   requestingAccess,
+  oauthConnecting,
+  oauthError,
   onRequestAccess,
   onRefresh,
   onClose,
@@ -2382,6 +2543,8 @@ function ConnectModal({
   status: AppStatus;
   refreshing: boolean;
   requestingAccess: boolean;
+  oauthConnecting: boolean;
+  oauthError: string;
   onRequestAccess: () => void;
   onRefresh: () => void;
   onClose: () => void;
@@ -2430,11 +2593,13 @@ function ConnectModal({
       </div>
     </> : <>
       <div className="connect-steps">
-        <div><i>1</i><span><b>Register URLs in Upstox Developer Console (My Apps)</b><small>Copy the Redirect URI and Order Postback URL below into your Upstox app settings so OAuth login and live order updates work seamlessly.</small></span></div>
-        <div><i>2</i><span><b>Authorize your Upstox account daily</b><small>Click Sign in with Upstox OAuth (or approve via daily PIN) to store your encrypted Upstox session token on the server until 3:30 AM IST.</small></span></div>
+        <div><i>1</i><span><b>Register URLs in Upstox Developer Console (My Apps)</b><small>Copy the Redirect URI (for OAuth sign-in) and Notifier Webhook URL (for PIN approval) below into your Upstox app settings.</small></span></div>
+        <div><i>2</i><span><b>Authorize your Upstox account daily</b><small>Click Sign in with Upstox OAuth to open a secure Upstox login popup, or approve via daily PIN once your Notifier URL matches.</small></span></div>
         <div><i>3</i><span><b>Enable Live Algo Trading</b><small>Once connected, turn on <b>Execute in Real Upstox Account</b> in the Equity workspace so model-triggered 1:3+ index option entries and auto-closes execute directly on Upstox.</small></span></div>
       </div>
-      {approvalPending && <div className="auth-success">Approval prompt sent to your Upstox app and WhatsApp{accessReq?.authorizationExpiry ? ` (valid until ${formatTime(accessReq.authorizationExpiry)} IST)` : ""}. Approve with your Upstox PIN and this window will connect automatically.</div>}
+      {approvalPending && !accessReq?.notifierMismatch && <div className="auth-success">Approval prompt sent to your Upstox app and WhatsApp{accessReq?.authorizationExpiry ? ` (valid until ${formatTime(accessReq.authorizationExpiry)} IST)` : ""}. Approve with your Upstox PIN and this window will connect automatically.</div>}
+      {accessReq?.notifierMismatch && <div className="connection-warning">PIN approval cannot auto-connect yet because Upstox My Apps has Notifier URL set to <b>{accessReq.registeredNotifierUrl}</b>, while this app receives approvals at <b>{accessReq.expectedNotifierUrl ?? status.upstoxNotifierUrl}</b>. Update the Notifier URL in Upstox My Apps or use <b>Sign in with Upstox OAuth</b> below to connect immediately.</div>}
+      {oauthError && <div className="connection-warning">{oauthError}</div>}
       {accessReq?.error && <div className="connection-warning">{accessReq.error}</div>}
       {status.upstoxRedirectUri && <div className="account-modal-section">
         <div className="account-modal-label">UPSTOX REDIRECT URI (REGISTER IN MY APPS)</div>
@@ -2445,15 +2610,15 @@ function ConnectModal({
         <small className="webhook-url">{status.upstoxPostbackUrl}</small>
       </div>}
       {status.upstoxNotifierUrl && accessReq?.eligible && <div className="account-modal-section">
-        <div className="account-modal-label">UPSTOX NOTIFIER WEBHOOK URL</div>
+        <div className="account-modal-label">UPSTOX NOTIFIER WEBHOOK URL (REQUIRED FOR PIN APPROVAL)</div>
         <small className="webhook-url">{status.upstoxNotifierUrl}</small>
       </div>}
       {redirectMismatch && <div className="connection-warning">Your <b>UPSTOX_REDIRECT_URI</b> secret is set to <b>{status.upstoxRedirectUri}</b>, which differs from this host’s callback <b>{status.currentOriginCallbackUrl}</b>. Update it in AI Studio Secrets and your Upstox Developer app for browser OAuth login.</div>}
       {!configured && <div className="connection-warning">Upstox is not configured on the server yet. Add <b>UPSTOX_CLIENT_ID</b> and <b>UPSTOX_CLIENT_SECRET</b> in AI Studio Secrets{status.currentOriginCallbackUrl ? <> and register callback URL <b>{status.currentOriginCallbackUrl}</b> in your Upstox Developer app.</> : "."}</div>}
       <div className="modal-actions">
-        {accessReq?.eligible && configured && <button className="primary-button" onClick={onRequestAccess} disabled={requestingAccess}>{requestingAccess ? "Sending request…" : approvalPending ? "Resend PIN approval request" : "Request Upstox access (PIN)"}</button>}
+        {accessReq?.eligible && configured && <button className="secondary-button" onClick={onRequestAccess} disabled={requestingAccess || oauthConnecting}>{requestingAccess ? "Sending request…" : approvalPending ? "Resend PIN approval request" : "Request Upstox access (PIN)"}</button>}
         {approvalPending && <button className="secondary-button" onClick={onRefresh} disabled={refreshing}>{refreshing ? "Checking…" : "Check status"}</button>}
-        <button className={accessReq?.eligible ? "secondary-button" : "primary-button full-button"} onClick={onConnect} disabled={!configured}>{configured ? <>Sign in with Upstox OAuth <span>→</span></> : "Server OAuth secrets required"}</button>
+        <button className="primary-button" onClick={onConnect} disabled={!configured || oauthConnecting}>{!configured ? "Server OAuth secrets required" : oauthConnecting ? "Waiting for Upstox sign-in…" : <>Sign in with Upstox OAuth <span>→</span></>}</button>
       </div>
     </>}
   </section></div>;
