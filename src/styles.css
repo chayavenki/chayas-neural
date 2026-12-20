@@ -852,4 +852,167 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   .live-algo-step{flex-direction:column;align-items:flex-start}
 }
 
+/* =========================================================
+   USER PROFILE TRIGGER & MODAL (ADMIN / USER DETAILS)
+   ========================================================= */
+.account-mini.account-mini-button{
+  width:100%;
+  text-align:left;
+  cursor:pointer;
+  transition:border-color .16s cubic-bezier(.16,1,.3,1),background-color .16s cubic-bezier(.16,1,.3,1);
+}
+.account-mini.account-mini-button:hover{
+  border-color:rgba(56,189,248,.42);
+  background:rgba(15,24,38,.92);
+}
+.account-mini.account-mini-button:focus-visible{
+  outline:2px solid #38bdf8;
+  outline-offset:2px;
+}
+.account-mini .avatar img,
+.profile-topbar-avatar img,
+.profile-modal-avatar img{
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  border-radius:inherit;
+  display:block;
+}
+.account-mini-text{min-width:0;flex:1}
+.account-mini-text b,.account-mini-text small{
+  display:block;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+
+.profile-topbar-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  padding:4px 10px 4px 5px;
+  border-radius:10px;
+  background:rgba(15,23,36,.88);
+  border:1px solid rgba(148,163,184,.2);
+  color:#e6edf6;
+  cursor:pointer;
+  white-space:nowrap;
+  flex-shrink:0;
+  transition:border-color .16s cubic-bezier(.16,1,.3,1),background-color .16s cubic-bezier(.16,1,.3,1);
+}
+.profile-topbar-btn:hover{
+  border-color:rgba(56,189,248,.45);
+  background:rgba(20,31,48,.96);
+}
+.profile-topbar-btn:focus-visible{
+  outline:2px solid #38bdf8;
+  outline-offset:2px;
+}
+.profile-topbar-avatar{
+  width:26px;
+  height:26px;
+  border-radius:8px;
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+  background:linear-gradient(135deg,#0ea5e9,#2563eb);
+  color:#fff;
+  font:700 11px Manrope,sans-serif;
+  flex:none;
+}
+.profile-topbar-meta{
+  display:flex;
+  align-items:baseline;
+  gap:6px;
+  line-height:1;
+}
+.profile-topbar-meta b{
+  font:600 11.5px Manrope,sans-serif;
+  color:#f1f5f9;
+  max-width:120px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.profile-topbar-meta small{
+  font:700 10px "DM Mono",monospace;
+}
+.role-admin-text{color:#38bdf8}
+.role-user-text{color:#34d399}
+
+.profile-modal{
+  max-width:600px;
+  width:min(600px,94vw);
+  font-variant-numeric:tabular-nums;
+}
+.profile-modal-hero{
+  display:flex;
+  align-items:center;
+  gap:13px;
+  min-width:0;
+}
+.profile-modal-avatar{
+  width:46px;
+  height:46px;
+  border-radius:12px;
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+  flex:none;
+  background:linear-gradient(135deg,#0ea5e9,#2563eb);
+  color:#fff;
+  font:700 18px Manrope,sans-serif;
+}
+.profile-modal-sub{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  flex-wrap:wrap;
+  margin-top:3px;
+}
+.profile-role-banner{
+  margin:14px 0;
+  padding:12px 14px;
+  border-radius:10px;
+  border:1px solid rgba(148,163,184,.18);
+  background:rgba(12,20,32,.85);
+}
+.profile-role-banner.is-admin{
+  border-color:rgba(56,189,248,.34);
+  background:rgba(14,32,50,.55);
+}
+.profile-role-banner.is-user{
+  border-color:rgba(52,211,153,.3);
+  background:rgba(12,35,32,.5);
+}
+.profile-role-banner b{
+  display:block;
+  font:700 12px Manrope,sans-serif;
+  color:#f1f5f9;
+}
+.profile-role-banner small{
+  display:block;
+  margin-top:4px;
+  font-size:11px;
+  line-height:1.5;
+  color:#9fb1c8;
+}
+.profile-uid-val{
+  font-family:"DM Mono",monospace;
+  font-size:10px;
+  word-break:break-all;
+}
+.profile-broker-unlinked{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  padding:10px 12px;
+  border-radius:8px;
+  background:rgba(12,19,30,.72);
+  border:1px solid rgba(148,163,184,.14);
+  font-size:11px;
+  color:#94a3b8;
+}
+
 

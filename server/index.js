@@ -458,6 +458,11 @@ function appSessionValue(uid, expiresAt, identity = {}) {
     displayName: identity.displayName,
     role: identity.role,
     phoneNumber: identity.phoneNumber,
+    photoURL: identity.photoURL ?? null,
+    emailVerified: identity.emailVerified === true,
+    authMethod: identity.authMethod ?? (identity.role === "admin" ? "Google + Admin Code" : "Google"),
+    signedInAt: Number.isFinite(identity.signedInAt) ? identity.signedInAt : Date.now(),
+    accountStatus: identity.accountStatus ?? (identity.role === "admin" ? "active" : "approved"),
     pinConfigured: identity.pinConfigured === true,
     expiresAt,
     nonce: randomBytes(24).toString("base64url"),
@@ -661,6 +666,10 @@ async function verifyFirebaseIdToken(idToken) {
 }
 
 function clientIdentity(decoded, access) {
+  const rawPhoto = typeof decoded.picture === "string"
+    ? decoded.picture.trim().slice(0, 512)
+    : (typeof access.record?.photoURL === "string" ? access.record.photoURL.trim().slice(0, 512) : null);
+  const safePhoto = rawPhoto && /^https?:\/\//i.test(rawPhoto) ? rawPhoto : null;
   return {
     email: typeof decoded.email === "string" ? decoded.email.slice(0, 256) : access.record.email ?? null,
     displayName: typeof decoded.name === "string"
@@ -670,6 +679,11 @@ function clientIdentity(decoded, access) {
     phoneNumber: typeof decoded.phone_number === "string"
       ? decoded.phone_number
       : access.record.phoneNumber ?? null,
+    photoURL: safePhoto,
+    emailVerified: decoded.email_verified === true,
+    authMethod: access.role === "admin" ? "Google + Admin Code" : "Google",
+    signedInAt: Number.isFinite(decoded.auth_time) ? decoded.auth_time * 1000 : Date.now(),
+    accountStatus: access.role === "admin" ? "active" : (access.record?.status ?? "approved"),
     pinConfigured: access.pinConfigured,
   };
 }
@@ -1628,6 +1642,11 @@ async function serveApi(request, response, url) {
       displayName: session.displayName ?? null,
       role: session.role,
       phoneNumber: session.phoneNumber ?? null,
+      photoURL: session.photoURL ?? null,
+      emailVerified: session.emailVerified === true,
+      authMethod: session.authMethod ?? (session.role === "admin" ? "Google + Admin Code" : "Google"),
+      signedInAt: Number.isFinite(session.signedInAt) ? session.signedInAt : null,
+      accountStatus: session.accountStatus ?? (session.role === "admin" ? "active" : "approved"),
       pinConfigured: session.pinConfigured === true,
       expiresAt: session.expiresAt,
     };

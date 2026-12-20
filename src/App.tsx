@@ -97,6 +97,11 @@ type AppStatus = {
     displayName?: string | null;
     role?: "admin" | "user";
     phoneNumber?: string | null;
+    photoURL?: string | null;
+    emailVerified?: boolean;
+    authMethod?: string;
+    signedInAt?: number | null;
+    accountStatus?: string;
     pinConfigured?: boolean;
     expiresAt?: number;
   };
@@ -234,6 +239,7 @@ function App() {
   const [feedStatus, setFeedStatus] = useState<FeedStatus>("disconnected");
   const [showChain, setShowChain] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const [oauthConnecting, setOauthConnecting] = useState(false);
   const [oauthError, setOauthError] = useState("");
   const oauthPopupRef = useRef<Window | null>(null);
@@ -1803,9 +1809,29 @@ function App() {
           )}
         </nav>
         <div className="sidebar-spacer" />
-        <div className="account-mini">
-          <div className="avatar">{String(status.profile?.user_name || status.user?.displayName || status.user?.email || "A").slice(0, 1).toUpperCase()}</div><div><b>{status.profile?.user_name ?? status.user?.displayName ?? status.user?.email ?? "Account"}</b><small>{isAdminUser ? "Admin · " : ""}{status.upstoxConnected ? (liveUpstoxTrading ? "Upstox LIVE algo" : "Upstox linked") : "Live markets active"}</small></div><span className="status-dot online" />
-        </div>
+        <button
+          type="button"
+          className="account-mini account-mini-button"
+          onClick={() => setShowProfile(true)}
+          aria-label="View user profile and role details"
+        >
+          <div className="avatar">
+            {(status.user?.photoURL || firebaseAuth?.currentUser?.photoURL) ? (
+              <img
+                src={status.user?.photoURL ?? firebaseAuth?.currentUser?.photoURL ?? ""}
+                alt={status.user?.displayName ?? status.user?.email ?? "Profile"}
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              String(status.user?.displayName || status.profile?.user_name || status.user?.email || "A").slice(0, 1).toUpperCase()
+            )}
+          </div>
+          <div className="account-mini-text">
+            <b>{status.user?.displayName ?? status.profile?.user_name ?? status.user?.email ?? "Account"}</b>
+            <small>{isAdminUser ? "Admin" : "User"} · Profile ↗</small>
+          </div>
+          <span className="status-dot online" />
+        </button>
         <button className="sidebar-logout" onClick={() => void logout()}>Sign out</button>
         <div className="sidebar-foot">{liveUpstoxTrading && status.upstoxConnected ? "Upstox live algo enabled" : "₹5.00L Paper · Auto 1:3+"}</div>
       </aside>
@@ -1816,6 +1842,28 @@ function App() {
           <div className="top-actions">
             <span className={`feed-pill ${marketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {marketSession.isLive ? liveBadge : marketSession.statusLabel}</span>
             <span className="market-time">{marketSession.istTimeLabel}</span>
+            <button
+              type="button"
+              className="profile-topbar-btn"
+              onClick={() => setShowProfile(true)}
+              aria-label="Open user profile"
+            >
+              <span className="profile-topbar-avatar" aria-hidden="true">
+                {(status.user?.photoURL || firebaseAuth?.currentUser?.photoURL) ? (
+                  <img
+                    src={status.user?.photoURL ?? firebaseAuth?.currentUser?.photoURL ?? ""}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  String(status.user?.displayName || status.user?.email || "A").slice(0, 1).toUpperCase()
+                )}
+              </span>
+              <span className="profile-topbar-meta">
+                <b>{status.user?.displayName ?? status.user?.email?.split("@")[0] ?? "Account"}</b>
+                <small className={isAdminUser ? "role-admin-text" : "role-user-text"}>{isAdminUser ? "Admin" : "User"}</small>
+              </span>
+            </button>
             <button className="connect-button" onClick={() => setShowConnect(true)}>{status.upstoxConnected ? "Upstox Account" : "Connect Upstox"} <span>↗</span></button>
           </div>
         </header>
@@ -2189,6 +2237,17 @@ function App() {
       </main>
       {showChain && activeInstrument && <OptionChainModal instrument={activeInstrument} price={price} rows={chainRows} expiries={chainExpiries} loading={chainLoading} error={chainError} expiry={chainExpiry} onExpiryChange={setChainExpiry} onClose={() => setShowChain(false)} />}
       {showConnect && <ConnectModal status={status} refreshing={refreshingAccount} requestingAccess={requestingUpstoxAccess} oauthConnecting={oauthConnecting} oauthError={oauthError} onRequestAccess={() => void requestUpstoxAccess()} onRefresh={() => void refreshStatus(true, false)} onClose={() => { setOauthError(""); setShowConnect(false); }} onConnect={() => void connectUpstoxOAuth()} />}
+      {showProfile && (
+        <ProfileModal
+          status={status}
+          firebaseUser={firebaseAuth?.currentUser ?? null}
+          liveUpstoxTrading={liveUpstoxTrading}
+          onOpenAdmin={isAdminUser ? () => { setShowProfile(false); choosePage("admin"); } : undefined}
+          onOpenUpstox={() => { setShowProfile(false); setShowConnect(true); }}
+          onLogout={() => { setShowProfile(false); void logout(); }}
+          onClose={() => setShowProfile(false)}
+        />
+      )}
       {message && <div className="toast" role="status">{message}</div>}
     </div>
   );
@@ -2622,6 +2681,129 @@ function ConnectModal({
       </div>
     </>}
   </section></div>;
+}
+
+function ProfileModal({
+  status,
+  firebaseUser,
+  liveUpstoxTrading,
+  onOpenAdmin,
+  onOpenUpstox,
+  onLogout,
+  onClose,
+}: {
+  status: AppStatus;
+  firebaseUser: { photoURL?: string | null; metadata?: { creationTime?: string; lastSignInTime?: string } } | null;
+  liveUpstoxTrading: boolean;
+  onOpenAdmin?: () => void;
+  onOpenUpstox: () => void;
+  onLogout: () => void;
+  onClose: () => void;
+}) {
+  const user = status.user;
+  const isAdmin = user?.role === "admin";
+  const displayName = user?.displayName || status.profile?.user_name || user?.email?.split("@")[0] || "Signed-in Account";
+  const email = user?.email ?? status.profile?.email ?? "—";
+  const photoURL = user?.photoURL ?? firebaseUser?.photoURL ?? null;
+  const authMethod = user?.authMethod ?? (isAdmin ? "Google + Admin Code" : "Google");
+  const signedInMs = user?.signedInAt
+    ?? (firebaseUser?.metadata?.lastSignInTime ? Date.parse(firebaseUser.metadata.lastSignInTime) : null);
+  const accountCreated = firebaseUser?.metadata?.creationTime
+    ? new Date(firebaseUser.metadata.creationTime).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+    : null;
+  const formatIstDateTime = (ms: number | null | undefined) => {
+    if (!ms || !Number.isFinite(ms)) return "—";
+    return new Date(ms).toLocaleString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }) + " IST";
+  };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="modal profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+        <div className="modal-head">
+          <div className="profile-modal-hero">
+            <div className="profile-modal-avatar">
+              {photoURL ? (
+                <img src={photoURL} alt={displayName} referrerPolicy="no-referrer" />
+              ) : (
+                displayName.slice(0, 1).toUpperCase()
+              )}
+            </div>
+            <div>
+              <h2 id="profile-modal-title">{displayName}</h2>
+              <p className="profile-modal-sub">
+                <span>{email}</span>
+                <span aria-hidden="true">·</span>
+                <strong className={isAdmin ? "role-admin-text" : "role-user-text"}>
+                  {isAdmin ? "Logged in as Admin" : "Logged in as User"}
+                </strong>
+              </p>
+            </div>
+          </div>
+          <button className="icon-button" onClick={onClose} aria-label="Close user profile">×</button>
+        </div>
+
+        <div className={`profile-role-banner ${isAdmin ? "is-admin" : "is-user"}`}>
+          <div>
+            <b>{isAdmin ? "Administrator Access (Admin)" : "Standard Member Access (User)"}</b>
+            <small>
+              {isAdmin
+                ? "Full access to user approval management, 6-digit Admin code settings, Upstox PIN approval requests, and Live/Paper algo trading."
+                : "Approved member access to Equity Indices, Index Stocks, Commodities, ₹5,00,000 Paper Options engine, and personal Upstox OAuth connection."}
+            </small>
+          </div>
+        </div>
+
+        <div className="account-modal-section">
+          <div className="account-modal-label">USER PROFILE &amp; SESSION DETAILS</div>
+          <div className="profile-details compact-details">
+            <div><span>SIGNED IN AS</span><b className={isAdmin ? "role-admin-text" : "role-user-text"}>{isAdmin ? "Admin (Administrator)" : "User (Approved Member)"}</b></div>
+            <div><span>ACCOUNT STATUS</span><b className="positive">{isAdmin ? "Active · Verified Admin" : user?.accountStatus === "approved" ? "Approved · Active" : (user?.accountStatus ?? "Active")}</b></div>
+            <div><span>FULL NAME</span><b>{displayName}</b></div>
+            <div><span>EMAIL</span><b>{email}{user?.emailVerified ? " ✓" : ""}</b></div>
+            <div><span>LOGIN METHOD</span><b>{authMethod}</b></div>
+            <div><span>PHONE NUMBER</span><b>{user?.phoneNumber ?? "—"}</b></div>
+            <div><span>USER ID (UID)</span><b className="profile-uid-val">{user?.uid ?? "—"}</b></div>
+            <div><span>SIGNED IN AT</span><b>{formatIstDateTime(signedInMs)}</b></div>
+            <div><span>SESSION EXPIRES</span><b>{formatIstDateTime(user?.expiresAt)}</b></div>
+            {accountCreated && <div><span>ACCOUNT CREATED</span><b>{accountCreated}</b></div>}
+          </div>
+        </div>
+
+        <div className="account-modal-section">
+          <div className="account-modal-label">LINKED UPSTOX BROKER PROFILE</div>
+          {status.upstoxConnected ? (
+            <div className="profile-details compact-details">
+              <div><span>BROKER STATUS</span><b className="positive">{liveUpstoxTrading ? "Connected · Live Options ON" : "Connected · Live Ready"}</b></div>
+              <div><span>UPSTOX USER ID</span><b>{status.profile?.user_id ?? "—"}</b></div>
+              <div><span>UPSTOX NAME</span><b>{status.profile?.user_name ?? "—"}</b></div>
+              <div><span>UPSTOX EMAIL</span><b>{status.profile?.email ?? "—"}</b></div>
+              <div><span>EQUITY MARGIN</span><b>{fmtInr(status.funds?.equity?.available_margin)}</b></div>
+              <div><span>EXCHANGES</span><b>{status.profile?.exchanges?.join(", ") || "—"}</b></div>
+            </div>
+          ) : (
+            <div className="profile-broker-unlinked">
+              <span>No Upstox broker account linked yet (running ₹5,00,000 Paper Options engine).</span>
+              <button type="button" className="secondary-button" onClick={onOpenUpstox}>Connect Upstox <span>→</span></button>
+            </div>
+          )}
+        </div>
+
+        <div className="modal-actions">
+          {onOpenAdmin && <button type="button" className="secondary-button" onClick={onOpenAdmin}>Open Admin Panel</button>}
+          {status.upstoxConnected && <button type="button" className="secondary-button" onClick={onOpenUpstox}>Upstox Account</button>}
+          <button type="button" className="secondary-button" onClick={onLogout}>Sign out</button>
+          <button type="button" className="primary-button" onClick={onClose}>Close</button>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 export default App;
