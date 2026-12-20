@@ -1,0 +1,323 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all access by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'venki.chaya@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidModelCheckpoint(data) {
+      return data.keys().hasAll(['instrumentKey', 'state', 'updatedAt'])
+        && data.keys().hasOnly(['instrumentKey', 'state', 'updatedAt'])
+        && data.instrumentKey is string
+        && data.instrumentKey.size() >= 1
+        && data.instrumentKey.size() <= 200
+        && data.state is map
+        && data.state.keys().hasAll([
+          'version',
+          'instrumentKey',
+          'observedTicks',
+          'labeledSamples',
+          'firstLayer',
+          'firstBias',
+          'outputLayer',
+          'outputBias',
+          'logisticWeights',
+          'logisticBias',
+          'recentCorrect',
+          'logisticRecentCorrect',
+          'sampleHistory'
+        ])
+        && data.state.keys().hasOnly([
+          'version',
+          'instrumentKey',
+          'observedTicks',
+          'labeledSamples',
+          'firstLayer',
+          'firstBias',
+          'outputLayer',
+          'outputBias',
+          'logisticWeights',
+          'logisticBias',
+          'recentCorrect',
+          'logisticRecentCorrect',
+          'sampleHistory'
+        ])
+        && data.state.version == 1
+        && data.state.instrumentKey == data.instrumentKey
+        && data.state.observedTicks is int
+        && data.state.observedTicks >= 0
+        && data.state.labeledSamples is int
+        && data.state.labeledSamples >= 0
+        && data.state.firstLayer is list
+        && data.state.firstLayer.size() == 32
+        && data.state.firstBias is list
+        && data.state.firstBias.size() == 8
+        && data.state.outputLayer is list
+        && data.state.outputLayer.size() == 8
+        && data.state.outputBias is number
+        && data.state.logisticWeights is list
+        && data.state.logisticWeights.size() == 4
+        && data.state.logisticBias is number
+        && data.state.recentCorrect is list
+        && data.state.recentCorrect.size() <= 100
+        && data.state.logisticRecentCorrect is list
+        && data.state.logisticRecentCorrect.size() <= 100
+        && data.state.sampleHistory is list
+        && data.state.sampleHistory.size() <= 512
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAppUser(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'status', 'decidedBy', 'decidedAt', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.role in ['user', 'admin']
+        && data.status in ['pending', 'approved', 'denied']
+        && (!('decidedBy' in data) || (data.decidedBy is string && isValidId(data.decidedBy)))
+        && (!('decidedAt' in data) || data.decidedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminConfig(data) {
+      return data.keys().hasAll(['codeSalt', 'codeHash', 'configuredByUid', 'configuredByEmail', 'updatedAt'])
+        && data.keys().hasOnly(['codeSalt', 'codeHash', 'configuredByUid', 'configuredByEmail', 'updatedAt'])
+        && data.codeSalt is string
+        && data.codeSalt.size() >= 8
+        && data.codeSalt.size() <= 128
+        && data.codeHash is string
+        && data.codeHash.size() >= 32
+        && data.codeHash.size() <= 256
+        && data.configuredByUid is string
+        && isValidId(data.configuredByUid)
+        && data.configuredByUid == request.auth.uid
+        && data.configuredByEmail is string
+        && data.configuredByEmail.size() >= 3
+        && data.configuredByEmail.size() <= 254
+        && data.configuredByEmail == request.auth.token.email
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // Private user profiles: strictly owner-only get/create/update/delete; no listing.
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidUserProfile(incoming(), userId)
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      // Private per-instrument live tick model checkpoints.
+      match /models/{modelId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(modelId) && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(modelId)
+          && isOwner(userId)
+          && isValidModelCheckpoint(incoming());
+
+        allow update: if isSignedIn()
+          && isValidModelCheckpoint(incoming())
+          && isValidId(userId)
+          && isValidId(modelId)
+          && isOwner(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['state', 'updatedAt'])
+          && incoming().instrumentKey == existing().instrumentKey;
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(modelId) && isOwner(userId);
+      }
+    }
+
+    // Workspace access requests and approval status (Google login + Admin approval).
+    match /appUsers/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidAppUser(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('decidedBy' in incoming())
+        && !('decidedAt' in incoming())
+        && (
+          (incoming().role == 'user' && incoming().status == 'pending')
+          || (isAdmin() && incoming().role == 'admin' && incoming().status == 'approved')
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidAppUser(incoming(), userId)
+        && isValidId(userId)
+        && isAdmin()
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'decidedBy', 'decidedAt', 'updatedAt'])
+            && incoming().role == existing().role
+            && incoming().decidedBy == request.auth.uid
+            && incoming().decidedAt == request.time
+          )
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt'])
+            && incoming().role == 'admin'
+            && incoming().status == 'approved'
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Authoritative admin registry managed strictly by the bootstrapped administrator.
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isBootstrappedAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isBootstrappedAdmin()
+        && isValidAdminRecord(incoming(), userId)
+        && isValidId(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Admin-only static 6-digit access code hash (/adminConfig/access).
+    match /adminConfig/{configId} {
+      allow get: if isAdmin() && isValidId(configId) && configId == 'access';
+      allow list: if false;
+
+      allow create: if isAdmin()
+        && isValidId(configId)
+        && configId == 'access'
+        && isValidAdminConfig(incoming());
+
+      allow update: if isAdmin()
+        && isValidAdminConfig(incoming())
+        && isValidId(configId)
+        && configId == 'access'
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'codeSalt',
+          'codeHash',
+          'configuredByUid',
+          'configuredByEmail',
+          'updatedAt',
+          'staticCode'
+        ]);
+
+      allow delete: if false;
+    }
+  }
+}

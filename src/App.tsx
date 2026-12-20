@@ -1,0 +1,2462 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  GoogleAuthProvider,
+  onIdTokenChanged,
+  signInWithPopup,
+  signOut,
+  type Auth,
+} from "firebase/auth";
+import {
+  fmtCompact,
+  fmtPrice,
+  formatTime,
+  type Candle,
+  type Instrument,
+  type MarketGroup,
+  type OptionLeg,
+  type OptionStrike,
+  type Quote,
+  type Timeframe,
+} from "./market";
+import {
+  decideAppUserClient,
+  initializeFirebaseAuth,
+  listAppUsersClient,
+  loadModelStateClient,
+  saveModelStateClient,
+  type AppUserRecord,
+} from "./firebase";
+import { LiveTickModels } from "./models/liveTickModels";
+import {
+  MarketAgentCoordinator,
+  type AgentAnalysis,
+} from "./agents/marketAnalysisAgents";
+import {
+  buildIndexOptionTradePlan,
+  evaluateOptionPositionLifecycle,
+  getIndianMarketSession,
+  INITIAL_PAPER_BALANCE,
+  InterModelBus,
+  INTERNAL_DAILY_LOSS_LIMIT,
+  INTERNAL_RISK_PER_TRADE,
+  prepareHistoricalStrategy,
+  runInternalModelBus,
+  type AutoOptionPosition,
+  type ClosedOptionTrade,
+  type IndianMarketSession,
+  type InterModelDecision,
+  type NeuralTelemetryEvent,
+  type OptionContractInfo,
+  type PreparedIndexStrategy,
+  type ServerSynthesisSignal,
+} from "./agents/modelOrchestrator";
+import { NeuralNetworkCore } from "./components/NeuralNetworkCore";
+
+type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
+type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
+type Profile = {
+  user_name?: string;
+  user_id?: string;
+  email?: string;
+  broker?: string;
+  exchanges?: string[];
+  products?: string[];
+};
+type FundsSegment = {
+  available_margin?: number;
+  used_margin?: number;
+  payin_amount?: number;
+  span_margin?: number;
+  adhoc_margin?: number;
+  notional_cash?: number;
+  exposure_margin?: number;
+};
+type UpstoxFunds = {
+  equity?: FundsSegment;
+  commodity?: FundsSegment;
+};
+type UpstoxAccessRequest = {
+  eligible: boolean;
+  status: "idle" | "pending" | "approved" | "expired" | "error";
+  requestedAt?: number;
+  authorizationExpiry?: number | null;
+  notifierUrl?: string;
+  phoneNumber?: string | null;
+  error?: string | null;
+};
+type AppStatus = {
+  appReady: boolean;
+  authenticated: boolean;
+  user?: {
+    uid: string;
+    email?: string | null;
+    displayName?: string | null;
+    role?: "admin" | "user";
+    phoneNumber?: string | null;
+    pinConfigured?: boolean;
+    expiresAt?: number;
+  };
+  projectId?: string;
+  upstoxConfigured?: boolean;
+  upstoxOAuthConfigured?: boolean;
+  upstoxRedirectUri?: string;
+  currentOriginCallbackUrl?: string;
+  upstoxPostbackUrl?: string;
+  upstoxNotifierUrl?: string;
+  upstoxConnected?: boolean;
+  upstoxAccessRequest?: UpstoxAccessRequest;
+  profile?: Profile | null;
+  profileError?: string;
+  funds?: UpstoxFunds | null;
+  fundsError?: string;
+  error?: string;
+};
+
+function fmtInr(value: number | undefined | null): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    : "—";
+}
+type FeedOhlc = { interval?: string; high?: unknown; low?: unknown; vol?: unknown };
+type FeedInstrument = {
+  ltpc?: { ltp?: unknown; ltt?: unknown; cp?: unknown };
+  fullFeed?: {
+    marketFF?: { ltpc?: FeedInstrument["ltpc"]; marketOHLC?: { ohlc?: FeedOhlc[] }; vtt?: unknown; oi?: unknown };
+    indexFF?: { ltpc?: FeedInstrument["ltpc"]; marketOHLC?: { ohlc?: FeedOhlc[] } };
+  };
+};
+type StreamMessage = { type: string; status?: FeedStatus; error?: string; currentTs?: unknown; feeds?: Record<string, FeedInstrument> };
+
+class ApiError extends Error {
+  status: number;
+  code?: string;
+  setupRequired?: boolean;
+
+  constructor(message: string, status: number, payload?: Record<string, unknown>) {
+    super(message);
+    this.status = status;
+    this.code = typeof payload?.code === "string" ? payload.code : undefined;
+    this.setupRequired = payload?.setupRequired === true;
+  }
+}
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: {
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  const contentType = response.headers.get("content-type") ?? "";
+  const isJson = contentType.includes("application/json");
+  const result = isJson ? (await response.json().catch(() => ({}))) as Record<string, unknown> : {};
+  if (!response.ok) {
+    const errorText = typeof result.error === "string" ? result.error : `Request failed (${response.status}).`;
+    throw new ApiError(errorText, response.status, result);
+  }
+  if (!isJson) throw new ApiError(`Unexpected response from server (${response.status}).`, response.status);
+  return result as T;
+}
+
+function frameBucket(time: number, timeframe: Timeframe) {
+  const date = new Date(time);
+  if (timeframe === "1M") return new Date(date.getFullYear(), date.getMonth(), 1).getTime();
+  const duration: Record<Exclude<Timeframe, "1M">, number> = {
+    "5m": 5 * 60_000,
+    "15m": 15 * 60_000,
+    "30m": 30 * 60_000,
+    "1h": 60 * 60_000,
+    "4h": 4 * 60 * 60_000,
+    "1D": 24 * 60 * 60_000,
+  };
+  return Math.floor(time / duration[timeframe as Exclude<Timeframe, "1M">])
+    * duration[timeframe as Exclude<Timeframe, "1M">];
+}
+
+function feedNumber(value: unknown) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function authErrorMessage(error: unknown) {
+  const code = error && typeof error === "object" && "code" in error
+    ? String(error.code)
+    : "";
+  const known: Record<string, string> = {
+    "auth/too-many-requests": "Too many attempts. Wait a moment and try again.",
+    "auth/popup-blocked": "The Google sign-in popup was blocked. Allow popups for this site and try again.",
+    "auth/popup-closed-by-user": "Google sign-in was closed before it finished.",
+    "auth/operation-not-allowed": "Enable Google sign-in in Firebase Authentication settings.",
+    "auth/unauthorized-domain": "Add this app's hostname to Authorized domains in Firebase Authentication settings.",
+  };
+  if (known[code]) return known[code];
+  return error instanceof Error ? error.message : "Authentication failed. Try again.";
+}
+
+function App() {
+  const [page, setPage] = useState<Page>("equity");
+  const [firebaseAuth, setFirebaseAuth] = useState<Auth | null>(null);
+  const [status, setStatus] = useState<AppStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [refreshingAccount, setRefreshingAccount] = useState(false);
+  const [requestingUpstoxAccess, setRequestingUpstoxAccess] = useState(false);
+  const autoPromptedUpstoxRef = useRef(false);
+  const [loginError, setLoginError] = useState("");
+  const [loginErrorCode, setLoginErrorCode] = useState("");
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authNotice, setAuthNotice] = useState("");
+  const [adminCode, setAdminCode] = useState("");
+  const [adminCodeConfirm, setAdminCodeConfirm] = useState("");
+  const [adminSetupRequired, setAdminSetupRequired] = useState(false);
+  const [pendingRequestCount, setPendingRequestCount] = useState(0);
+  const [pageError, setPageError] = useState("");
+  const [message, setMessage] = useState("");
+  const [groupInstruments, setGroupInstruments] = useState<Record<MarketGroup, Instrument[]>>({
+    equity: [],
+    stocks: [],
+    commodity: [],
+  });
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [selectedKey, setSelectedKey] = useState("");
+  const timeframe: Timeframe = "5m";
+  const [search, setSearch] = useState("");
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [indexQuotes, setIndexQuotes] = useState<Record<string, Quote>>({});
+  const [, setModelSnapshot] = useState<unknown>(null);
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [, setHistoryLoading] = useState(false);
+  const [feedStatus, setFeedStatus] = useState<FeedStatus>("disconnected");
+  const [showChain, setShowChain] = useState(false);
+  const [showConnect, setShowConnect] = useState(false);
+  const [chainExpiry, setChainExpiry] = useState("");
+  const [chainExpiries, setChainExpiries] = useState<string[]>([]);
+  const [chainRows, setChainRows] = useState<OptionStrike[]>([]);
+  const [chainLoading, setChainLoading] = useState(false);
+  const [chainError, setChainError] = useState("");
+  const [liveUpstoxTrading, setLiveUpstoxTrading] = useState(false);
+  const [positions, setPositions] = useState<AutoOptionPosition[]>([]);
+  const [closedTrades, setClosedTrades] = useState<ClosedOptionTrade[]>([]);
+  const [indexDecisions, setIndexDecisions] = useState<Record<string, InterModelDecision>>({});
+  const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
+  const [neuralEvents, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
+  const [marketSession, setMarketSession] = useState<IndianMarketSession>(() => getIndianMarketSession());
+  const [candlesLoadedCount, setCandlesLoadedCount] = useState(0);
+  const [totalLabeledTicks, setTotalLabeledTicks] = useState(0);
+  const [realizedLoss, setRealizedLoss] = useState(0);
+  const [realizedPnl, setRealizedPnl] = useState(0);
+  const socketRef = useRef<WebSocket | null>(null);
+  const reconnectRef = useRef<number | null>(null);
+  const quoteRef = useRef<Quote | null>(null);
+  const indexQuoteRef = useRef<Record<string, Quote>>({});
+  const candlesRef = useRef<Candle[]>(candles);
+  const indexCandlesRef = useRef(new Map<string, Candle[]>());
+  const indexDailyCandlesRef = useRef(new Map<string, Candle[]>());
+  const preparedStrategiesRef = useRef<Record<string, PreparedIndexStrategy>>({});
+  preparedStrategiesRef.current = preparedStrategies;
+  const standbyLoggedRef = useRef(false);
+  const modelBusRef = useRef(new InterModelBus());
+  const serverSignalsRef = useRef(new Map<string, ServerSynthesisSignal>());
+  const serverSignalFetchAtRef = useRef(new Map<string, number>());
+  const openingIndexRef = useRef(new Set<string>());
+  const closingPositionRef = useRef(new Set<string>());
+  const cooldownUntilRef = useRef(new Map<string, number>());
+  const positionsRef = useRef<AutoOptionPosition[]>(positions);
+  positionsRef.current = positions;
+  const modelSetRef = useRef(new Map<string, LiveTickModels>());
+  const agentCoordinatorsRef = useRef(new Map<string, MarketAgentCoordinator>());
+  const modelLoadPromisesRef = useRef(new Map<string, Promise<LiveTickModels>>());
+  const modelSavedLabelsRef = useRef(new Map<string, number>());
+  const modelSaveTimersRef = useRef(new Map<string, number>());
+  const modelSavePromisesRef = useRef(new Map<string, Promise<void>>());
+  const modelSaveAttemptAtRef = useRef(new Map<string, number>());
+  const modelStorageStatusRef = useRef(new Map<string, "loading" | "ready" | "unavailable">());
+  const agentAnalysesRef = useRef(new Map<string, AgentAnalysis>());
+  const accountUidRef = useRef("");
+  const interactiveAuthRef = useRef(false);
+  const adminSetupTokenRef = useRef("");
+  const [, setAgentAnalysis] = useState<AgentAnalysis | null>(null);
+  const timeframeRef = useRef(timeframe);
+  indexQuoteRef.current = indexQuotes;
+  quoteRef.current = quote;
+  candlesRef.current = candles;
+  const activeInstrument = useMemo(
+    () => Object.values(groupInstruments).flat().find((item) => item.instrumentKey === selectedKey) ?? null,
+    [groupInstruments, selectedKey],
+  );
+  const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
+  activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
+  const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
+  const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
+  const activeInstruments = groupInstruments[currentGroup];
+  const filteredInstruments = activeInstruments;
+  const quoteChange = quote?.netChange ?? (
+    quote?.previousClose !== null && quote?.previousClose !== undefined
+      ? quote.lastPrice - quote.previousClose
+      : null
+  );
+  const changePercent = quote?.previousClose && quoteChange !== null
+    ? quoteChange / quote.previousClose * 100
+    : null;
+  const price = quote?.lastPrice ?? null;
+  const openRisk = positions.reduce((total, position) => total + position.risk, 0);
+  const openUnrealizedPnl = positions.reduce((total, pos) => total + (pos.currentPrice - pos.entry) * pos.quantity, 0);
+  const deployedCapital = positions.reduce((total, pos) => total + pos.entry * pos.quantity, 0);
+  const paperBalance = Number((INITIAL_PAPER_BALANCE + realizedPnl + openUnrealizedPnl).toFixed(2));
+  const totalPaperGain = Number((realizedPnl + openUnrealizedPnl).toFixed(2));
+  const totalPaperGainPct = (totalPaperGain / INITIAL_PAPER_BALANCE) * 100;
+  const availablePaperCapital = Math.max(0, Number((INITIAL_PAPER_BALANCE + realizedPnl - deployedCapital).toFixed(2)));
+  const remainingDailyBudget = Math.max(0, INTERNAL_DAILY_LOSS_LIMIT - realizedLoss - openRisk);
+  const dailyGatePass = realizedLoss + openRisk <= INTERNAL_DAILY_LOSS_LIMIT;
+  const quoteFresh = quote !== null && Date.now() - quote.receivedAt < 60_000;
+  const readyStrategyCount = Object.values(preparedStrategies).filter((s) => s.status === "READY").length;
+  const gates = [
+    {
+      label: "Indian market live (09:15–15:30 IST)",
+      pass: marketSession.isLive,
+      note: marketSession.isLive
+        ? `NSE/BSE live · ${marketSession.istTimeLabel}`
+        : `Closed (${marketSession.istTimeLabel}) · ${marketSession.nextOpenLabel}`,
+    },
+    {
+      label: "Historical strategies prepared & saved",
+      pass: readyStrategyCount > 0,
+      note: readyStrategyCount > 0
+        ? `${readyStrategyCount}/${groupInstruments.equity.length || 5} index blueprints stored safely`
+        : "Analyzing historical 5m & 1D candles",
+    },
+    {
+      label: "Live market feed",
+      pass: feedStatus === "connected" && quoteFresh,
+      note: feedStatus === "connected" && quoteFresh
+        ? `Live tick ${formatTime(quote?.lastTradeTime ?? quote?.receivedAt ?? null)} IST`
+        : "Syncing market data stream",
+    },
+    {
+      label: "₹5,00,000 paper risk & 1:3+ engine",
+      pass: dailyGatePass && availablePaperCapital > 0,
+      note: dailyGatePass
+        ? `₹${remainingDailyBudget.toLocaleString("en-IN")} daily risk left · internal 1:3+ rules`
+        : "Daily loss protection cap reached",
+    },
+    {
+      label: "Upstox real live execution",
+      pass: Boolean(status?.upstoxConnected && liveUpstoxTrading),
+      note: status?.upstoxConnected
+        ? (liveUpstoxTrading ? "LIVE UPSTOX ALGO ENABLED (runs during live market)" : "Upstox linked · toggle below to execute live")
+        : "Connect Upstox below for real broker execution",
+    },
+  ];
+
+  const pushNeuralEvent = useCallback((event: Omit<NeuralTelemetryEvent, "id" | "timestamp">) => {
+    const now = Date.now();
+    setNeuralEvents((current) => {
+      if (current[0] && current[0].tag === event.tag && current[0].symbol === event.symbol && current[0].headline === event.headline && now - current[0].timestamp < 15_000) {
+        return current;
+      }
+      const next: NeuralTelemetryEvent = {
+        ...event,
+        id: `${event.tag}-${event.symbol}-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: now,
+      };
+      return [next, ...current].slice(0, 20);
+    });
+  }, []);
+
+  const loadTickModel = useCallback((instrumentKey: string) => {
+    const existing = modelSetRef.current.get(instrumentKey);
+    if (existing) return Promise.resolve(existing);
+    const pending = modelLoadPromisesRef.current.get(instrumentKey);
+    if (pending) return pending;
+    modelStorageStatusRef.current.set(instrumentKey, "loading");
+    const loading = loadModelStateClient(instrumentKey)
+      .then((state) => {
+        const model = new LiveTickModels(instrumentKey);
+        if (state !== null) model.restoreState(state);
+        modelSetRef.current.set(instrumentKey, model);
+        modelSavedLabelsRef.current.set(instrumentKey, model.snapshot().labeledSamples);
+        modelStorageStatusRef.current.set(instrumentKey, "ready");
+        if (activeInstrumentKeyRef.current === instrumentKey) setModelStorageStatus("ready");
+        return model;
+      })
+      .catch((error: unknown) => {
+        const model = new LiveTickModels(instrumentKey);
+        modelSetRef.current.set(instrumentKey, model);
+        modelSavedLabelsRef.current.set(instrumentKey, 0);
+        modelStorageStatusRef.current.set(instrumentKey, "unavailable");
+        if (activeInstrumentKeyRef.current === instrumentKey) setModelStorageStatus("unavailable");
+        setPageError(`Could not load this instrument's saved model state. Starting a fresh session; persistence is unavailable. ${error instanceof Error ? error.message : ""}`.trim());
+        return model;
+      });
+    modelLoadPromisesRef.current.set(instrumentKey, loading);
+    return loading;
+  }, []);
+
+  const saveTickModel = useCallback(async (instrumentKey: string, model: LiveTickModels) => {
+    const pending = modelSavePromisesRef.current.get(instrumentKey);
+    if (pending) await pending;
+    const state = model.exportState();
+    const write = saveModelStateClient(instrumentKey, state).then(() => {
+      modelSavedLabelsRef.current.set(instrumentKey, state.labeledSamples);
+      modelStorageStatusRef.current.set(instrumentKey, "ready");
+      modelSaveAttemptAtRef.current.delete(instrumentKey);
+      if (activeInstrumentKeyRef.current === instrumentKey) setModelStorageStatus("ready");
+    });
+    modelSavePromisesRef.current.set(instrumentKey, write);
+    try {
+      await write;
+    } finally {
+      if (modelSavePromisesRef.current.get(instrumentKey) === write) {
+        modelSavePromisesRef.current.delete(instrumentKey);
+      }
+    }
+  }, []);
+
+  const scheduleModelSave = useCallback((instrumentKey: string, model: LiveTickModels) => {
+    const snapshot = model.snapshot();
+    const savedLabels = modelSavedLabelsRef.current.get(instrumentKey) ?? 0;
+    const lastAttempt = modelSaveAttemptAtRef.current.get(instrumentKey) ?? 0;
+    if (snapshot.labeledSamples - savedLabels < 25
+      || modelSaveTimersRef.current.has(instrumentKey)
+      || modelSavePromisesRef.current.has(instrumentKey)
+      || Date.now() - lastAttempt < 60_000) return;
+    const timer = window.setTimeout(() => {
+      modelSaveTimersRef.current.delete(instrumentKey);
+      modelSaveAttemptAtRef.current.set(instrumentKey, Date.now());
+      void saveTickModel(instrumentKey, model).catch((error: unknown) => {
+          modelStorageStatusRef.current.set(instrumentKey, "unavailable");
+          if (activeInstrumentKeyRef.current === instrumentKey) setModelStorageStatus("unavailable");
+          setPageError(`Could not save trained model data to Firestore. ${error instanceof Error ? error.message : "Check database configuration."}`);
+        });
+    }, 3_000);
+    modelSaveTimersRef.current.set(instrumentKey, timer);
+  }, [saveTickModel]);
+
+  const flushModelCheckpoints = useCallback(async () => {
+    for (const timer of modelSaveTimersRef.current.values()) window.clearTimeout(timer);
+    modelSaveTimersRef.current.clear();
+    await Promise.all([...modelSetRef.current.entries()].map(async ([instrumentKey, model]) => {
+      try {
+        await saveTickModel(instrumentKey, model);
+      } catch (error) {
+        setPageError(`Could not persist ${instrumentKey} model state before account change. ${error instanceof Error ? error.message : ""}`.trim());
+      }
+    }));
+  }, [saveTickModel]);
+
+  const clearAccountState = useCallback(() => {
+    socketRef.current?.close();
+    socketRef.current = null;
+    for (const timer of modelSaveTimersRef.current.values()) window.clearTimeout(timer);
+    modelSaveTimersRef.current.clear();
+    modelSavePromisesRef.current.clear();
+    modelSaveAttemptAtRef.current.clear();
+    modelSetRef.current.clear();
+    modelLoadPromisesRef.current.clear();
+    modelSavedLabelsRef.current.clear();
+    modelStorageStatusRef.current.clear();
+    agentCoordinatorsRef.current.clear();
+    agentAnalysesRef.current.clear();
+    modelBusRef.current.clear();
+    indexCandlesRef.current.clear();
+    indexDailyCandlesRef.current.clear();
+    preparedStrategiesRef.current = {};
+    standbyLoggedRef.current = false;
+    serverSignalsRef.current.clear();
+    serverSignalFetchAtRef.current.clear();
+    openingIndexRef.current.clear();
+    closingPositionRef.current.clear();
+    cooldownUntilRef.current.clear();
+    quoteRef.current = null;
+    indexQuoteRef.current = {};
+    setQuote(null);
+    setIndexQuotes({});
+    setCandles([]);
+    setPositions([]);
+    setClosedTrades([]);
+    setIndexDecisions({});
+    setPreparedStrategies({});
+    setNeuralEvents([]);
+    setCandlesLoadedCount(0);
+    setTotalLabeledTicks(0);
+    setRealizedLoss(0);
+    setRealizedPnl(0);
+    setLiveUpstoxTrading(false);
+    setModelSnapshot(null);
+    setAgentAnalysis(null);
+    setModelStorageStatus("loading");
+    setFeedStatus("disconnected");
+    setStatus({ appReady: true, authenticated: false });
+    autoPromptedUpstoxRef.current = false;
+  }, []);
+
+  const refreshStatus = useCallback(async (forceRefresh = false, autoRequest = false) => {
+    if (forceRefresh) setRefreshingAccount(true);
+    setStatusLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (forceRefresh) params.set("refresh", "1");
+      if (autoRequest) params.set("autoRequest", "1");
+      const query = params.toString();
+      const current = await api<AppStatus>(query ? `/api/status?${query}` : "/api/status");
+      setStatus(current);
+      setPageError("");
+      if (!current.upstoxConnected) {
+        setLiveUpstoxTrading(false);
+      }
+      if (current.authenticated && !current.upstoxConnected && current.upstoxAccessRequest?.status === "pending" && !autoPromptedUpstoxRef.current) {
+        autoPromptedUpstoxRef.current = true;
+        setMessage("Upstox PIN approval requested. Approve the notification in your Upstox app or WhatsApp to connect.");
+      }
+      return current;
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Could not load server status.");
+      return null;
+    } finally {
+      setStatusLoading(false);
+      if (forceRefresh) setRefreshingAccount(false);
+    }
+  }, []);
+
+  const requestUpstoxAccess = useCallback(async () => {
+    setRequestingUpstoxAccess(true);
+    setPageError("");
+    try {
+      const result = await api<{ connected?: boolean; message?: string }>("/api/auth/upstox/request-access", {
+        method: "POST",
+      });
+      if (result.message) setMessage(result.message);
+      await refreshStatus(true, false);
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Could not request Upstox access.");
+      await refreshStatus(false, false);
+    } finally {
+      setRequestingUpstoxAccess(false);
+    }
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    void refreshStatus(false, true);
+    const query = new URLSearchParams(window.location.search);
+    if (query.has("connected")) setMessage("Upstox connected. Loading account and market data.");
+    if (query.has("connection_error")) setMessage("Upstox authorization was cancelled or failed. Try connecting again.");
+    if (query.has("connected") || query.has("connection_error")) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    if (!status?.authenticated || status.upstoxConnected || status.upstoxAccessRequest?.status !== "pending") return;
+    let stopped = false;
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      if (stopped || document.hidden) return;
+      if (Date.now() - startedAt > 5 * 60 * 1000) {
+        window.clearInterval(timer);
+        return;
+      }
+      void api<AppStatus>("/api/status").then((next) => {
+        if (stopped) return;
+        setStatus(next);
+        if (next.upstoxConnected) {
+          setMessage("Upstox connected automatically after PIN approval.");
+          setShowConnect(false);
+        }
+      }).catch(() => {
+        // Ignore transient poll errors while waiting for webhook delivery
+      });
+    }, 4_000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [status?.authenticated, status?.upstoxConnected, status?.upstoxAccessRequest?.status]);
+
+  useEffect(() => {
+    let disposed = false;
+    void initializeFirebaseAuth()
+      .then((auth) => {
+        if (!disposed) setFirebaseAuth(auth);
+      })
+      .catch((error: unknown) => {
+        if (!disposed) setPageError(error instanceof Error ? error.message : "Could not load authentication configuration.");
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseAuth) return;
+    const unsubscribe = onIdTokenChanged(firebaseAuth, async (user) => {
+      if (interactiveAuthRef.current) return;
+      try {
+        if (!user) {
+          if (accountUidRef.current) {
+            await flushModelCheckpoints();
+            accountUidRef.current = "";
+            clearAccountState();
+            await api("/api/logout", { method: "POST" }).catch(() => undefined);
+          }
+          return;
+        }
+        const current = await refreshStatus();
+        if (current?.authenticated && current.user?.uid === user.uid) {
+          accountUidRef.current = user.uid;
+        } else {
+          if (accountUidRef.current) {
+            await flushModelCheckpoints();
+            accountUidRef.current = "";
+            clearAccountState();
+          }
+          await signOut(firebaseAuth).catch(() => undefined);
+        }
+      } catch {
+        // Ignore transient token sync errors
+      }
+    });
+    return unsubscribe;
+  }, [clearAccountState, firebaseAuth, flushModelCheckpoints, refreshStatus]);
+
+  useEffect(() => {
+    if (!status?.authenticated || status.user?.role !== "admin") {
+      setPendingRequestCount(0);
+      return;
+    }
+    let cancelled = false;
+    void listAppUsersClient()
+      .then((users) => {
+        if (!cancelled) {
+          setPendingRequestCount(users.filter((item) => item.status === "pending").length);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [status?.authenticated, status?.user?.role]);
+
+  useEffect(() => {
+    const expiresAt = status?.authenticated ? status.user?.expiresAt : undefined;
+    if (!expiresAt) return;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        await api("/api/logout", { method: "POST" }).catch(() => undefined);
+        accountUidRef.current = "";
+        adminSetupTokenRef.current = "";
+        clearAccountState();
+        if (firebaseAuth) await signOut(firebaseAuth).catch(() => undefined);
+        setLoginError("");
+        setLoginErrorCode("");
+        setAuthNotice("Your session expired. Sign in again with Google.");
+        setStatus({ appReady: true, authenticated: false });
+      })();
+    }, Math.max(0, expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [clearAccountState, firebaseAuth, status?.authenticated, status?.user?.expiresAt]);
+
+  useEffect(() => {
+    timeframeRef.current = timeframe;
+  }, [timeframe]);
+
+  // Live Indian market hours ticker (re-evaluates every 15s for 09:15–15:30 IST transition)
+  useEffect(() => {
+    const syncSession = () => setMarketSession(getIndianMarketSession());
+    syncSession();
+    const timer = window.setInterval(syncSession, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Restore persisted ₹5,00,000 paper wallet and safely saved historical strategies per user
+  useEffect(() => {
+    const uid = status?.authenticated ? status.user?.uid : "";
+    if (!uid) return;
+    try {
+      const savedStratRaw = window.localStorage.getItem(`chayas_strategies_v1_${uid}`);
+      if (savedStratRaw) {
+        const parsed = JSON.parse(savedStratRaw) as Record<string, PreparedIndexStrategy>;
+        if (parsed && typeof parsed === "object") {
+          setPreparedStrategies(parsed);
+          preparedStrategiesRef.current = parsed;
+        }
+      }
+      const savedWalletRaw = window.localStorage.getItem(`chayas_paper_wallet_v1_${uid}`);
+      if (savedWalletRaw) {
+        const wallet = JSON.parse(savedWalletRaw) as {
+          realizedPnl?: number;
+          realizedLoss?: number;
+          closedTrades?: ClosedOptionTrade[];
+        };
+        if (typeof wallet.realizedPnl === "number" && Number.isFinite(wallet.realizedPnl)) {
+          setRealizedPnl(wallet.realizedPnl);
+        }
+        if (typeof wallet.realizedLoss === "number" && Number.isFinite(wallet.realizedLoss)) {
+          setRealizedLoss(wallet.realizedLoss);
+        }
+        if (Array.isArray(wallet.closedTrades)) {
+          setClosedTrades(wallet.closedTrades.slice(0, 60));
+        }
+      }
+    } catch {
+      // Ignore malformed localStorage cache
+    }
+  }, [status?.authenticated, status?.user?.uid]);
+
+  // Persist paper wallet realized P&L and closed trade history
+  useEffect(() => {
+    const uid = status?.authenticated ? status.user?.uid : "";
+    if (!uid) return;
+    try {
+      window.localStorage.setItem(
+        `chayas_paper_wallet_v1_${uid}`,
+        JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 60) }),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [closedTrades, realizedLoss, realizedPnl, status?.authenticated, status?.user?.uid]);
+
+  useEffect(() => {
+    setModelSnapshot(activeInstrument
+      ? modelSetRef.current.get(activeInstrument.instrumentKey)?.snapshot() ?? null
+      : null);
+    setAgentAnalysis(activeInstrument
+      ? agentAnalysesRef.current.get(activeInstrument.instrumentKey) ?? null
+      : null);
+    setModelStorageStatus(activeInstrument
+      ? modelStorageStatusRef.current.get(activeInstrument.instrumentKey) ?? "loading"
+      : "loading");
+  }, [activeInstrument?.instrumentKey]);
+
+  useEffect(() => {
+    if (!status?.authenticated) return;
+    const trimmedSearch = search.trim();
+    const controller = new AbortController();
+    const delay = currentGroup === "stocks" && trimmedSearch.length >= 2 ? 300 : 0;
+    setCatalogLoading(true);
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ group: currentGroup });
+      if (currentGroup === "stocks" && trimmedSearch.length >= 2) params.set("q", trimmedSearch);
+      void api<{ instruments: Instrument[] }>(`/api/instruments?${params}`, { signal: controller.signal })
+        .then(({ instruments }) => {
+          const safeInstruments = Array.isArray(instruments) ? instruments : [];
+          setGroupInstruments((current) => ({ ...current, [currentGroup]: safeInstruments }));
+          setPageError("");
+          if (safeInstruments.length > 0 && !safeInstruments.some((item) => item.instrumentKey === selectedKey)) {
+            setSelectedKey(safeInstruments[0].instrumentKey);
+          }
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          setPageError(error instanceof Error ? error.message : "Could not load the Upstox instrument master.");
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setCatalogLoading(false);
+        });
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [currentGroup, search, selectedKey, status?.authenticated]);
+
+  useEffect(() => {
+    setQuote(null);
+    quoteRef.current = null;
+    setCandles([]);
+    if (!status?.authenticated || !activeInstrument) return;
+    const controller = new AbortController();
+    const loadQuote = () => api<{ quotes: Record<string, Quote> }>(
+      `/api/quotes?keys=${encodeURIComponent(activeInstrument.instrumentKey)}`,
+      { signal: controller.signal },
+    ).then((result) => {
+      const quotesMap = result && typeof result.quotes === "object" && result.quotes !== null ? result.quotes : {};
+      const next = quotesMap[activeInstrument.instrumentKey];
+      if (next) {
+        setQuote(next);
+        quoteRef.current = next;
+        setIndexQuotes((current) => ({ ...current, [activeInstrument.instrumentKey]: next }));
+      } else {
+        setPageError("Market feed returned no quote for the selected instrument.");
+      }
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setPageError(error instanceof Error ? error.message : "Could not load quote.");
+    });
+    void loadQuote();
+    const timer = window.setInterval(loadQuote, 15_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [activeInstrument, status?.authenticated, status?.upstoxConnected]);
+
+  useEffect(() => {
+    const visibleKeys = [...new Set([
+      ...groupInstruments.equity.map((item) => item.instrumentKey),
+      ...(groupInstruments[currentGroup] ?? []).slice(0, 15).map((item) => item.instrumentKey),
+    ])];
+    if (!status?.authenticated || visibleKeys.length === 0) return;
+    const controller = new AbortController();
+    const loadIndexQuotes = () => api<{ quotes: Record<string, Quote> }>(
+      `/api/quotes?keys=${encodeURIComponent(visibleKeys.join(","))}`,
+      { signal: controller.signal },
+    ).then((result) => {
+      const quotesMap = result && typeof result.quotes === "object" && result.quotes !== null ? result.quotes : {};
+      setIndexQuotes((current) => ({ ...current, ...quotesMap }));
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setPageError(error instanceof Error ? error.message : "Could not load market quotes.");
+    });
+    void loadIndexQuotes();
+    const timer = window.setInterval(loadIndexQuotes, 15_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [currentGroup, groupInstruments, status?.authenticated, status?.upstoxConnected]);
+
+  useEffect(() => {
+    if (!status?.authenticated || !activeInstrument) {
+      setHistoryLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setHistoryLoading(true);
+    const params = new URLSearchParams({
+      instrumentKey: activeInstrument.instrumentKey,
+      timeframe,
+    });
+    void api<{ candles: Candle[] }>(`/api/candles?${params}`, { signal: controller.signal })
+      .then(({ candles: loaded }) => {
+        setCandles(Array.isArray(loaded) ? loaded : []);
+        setPageError("");
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setCandles([]);
+          setPageError(error instanceof Error ? error.message : "Could not load historical candles.");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setHistoryLoading(false);
+      });
+    return () => controller.abort();
+  }, [activeInstrument, timeframe, status?.authenticated, status?.upstoxConnected]);
+
+  useEffect(() => {
+    if (!status?.authenticated || !activeInstrument) {
+      setFeedStatus("disconnected");
+      return;
+    }
+    let disposed = false;
+    let retryDelay = 1000;
+    const connect = () => {
+      if (disposed) return;
+      setFeedStatus("connecting");
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      socketRef.current = socket;
+      socket.onopen = async () => {
+        retryDelay = 1000;
+        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        try {
+          await Promise.all(keys.map((key) => loadTickModel(key)));
+          if (disposed || socket.readyState !== WebSocket.OPEN) return;
+          socket.send(JSON.stringify({ type: "subscribe", keys }));
+        } catch (error) {
+          setFeedStatus("error");
+          setPageError(error instanceof Error ? error.message : "Could not initialize persisted model state.");
+          socket.close();
+        }
+      };
+      socket.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data) as StreamMessage;
+          if (message.type === "status") {
+            setFeedStatus(message.status ?? "connecting");
+            return;
+          }
+          if (message.type === "error") {
+            setFeedStatus("error");
+            setPageError(message.error ?? "Upstox market feed error.");
+            return;
+          }
+          if (message.type !== "feed") return;
+          const currentTs = feedNumber(message.currentTs);
+          for (const [instrumentKey, data] of Object.entries(message.feeds ?? {})) {
+            const marketFeed = data?.fullFeed?.marketFF;
+            const full = marketFeed ?? data?.fullFeed?.indexFF;
+            const ltpc = data?.ltpc ?? full?.ltpc;
+            const lastPrice = feedNumber(ltpc?.ltp);
+            if (lastPrice === null) continue;
+            const tradeTs = feedNumber(ltpc?.ltt);
+            const tickTime = currentTs !== null
+              ? (currentTs > 1e14 ? currentTs / 1e6 : currentTs)
+              : tradeTs !== null ? (tradeTs > 1e14 ? tradeTs / 1e6 : tradeTs) : Date.now();
+            const tickModel = modelSetRef.current.get(instrumentKey) ?? new LiveTickModels(instrumentKey);
+            modelSetRef.current.set(instrumentKey, tickModel);
+            const model = tickModel.observe(lastPrice, tickTime);
+            scheduleModelSave(instrumentKey, tickModel);
+            if (instrumentKey === activeInstrument.instrumentKey) setModelSnapshot(model);
+            let tickSum = 0;
+            for (const m of modelSetRef.current.values()) tickSum += m.snapshot().labeledSamples;
+            setTotalLabeledTicks(tickSum);
+            const previous = instrumentKey === activeInstrument.instrumentKey
+              ? quoteRef.current
+              : indexQuoteRef.current[instrumentKey];
+            const previousClose = feedNumber(ltpc?.cp) ?? previous?.previousClose ?? null;
+            const dayOhlc = full?.marketOHLC?.ohlc?.find((item) => item.interval?.toLowerCase() === "1d");
+            const nextQuote: Quote = {
+              instrumentKey,
+              lastPrice,
+              previousClose,
+              netChange: previousClose === null ? null : lastPrice - previousClose,
+              volume: feedNumber(marketFeed?.vtt) ?? feedNumber(dayOhlc?.vol) ?? previous?.volume ?? null,
+              openInterest: feedNumber(marketFeed?.oi) ?? previous?.openInterest ?? null,
+              previousOpenInterest: previous?.previousOpenInterest ?? null,
+              high: feedNumber(dayOhlc?.high) ?? previous?.high ?? null,
+              low: feedNumber(dayOhlc?.low) ?? previous?.low ?? null,
+              lastTradeTime: tradeTs !== null ? (tradeTs > 1e14 ? tradeTs / 1e6 : tradeTs) : tickTime,
+              receivedAt: Date.now(),
+            };
+            let coordinator = agentCoordinatorsRef.current.get(instrumentKey);
+            if (!coordinator) {
+              coordinator = new MarketAgentCoordinator();
+              agentCoordinatorsRef.current.set(instrumentKey, coordinator);
+            }
+            const contextCandles = instrumentKey === activeInstrument.instrumentKey ? candlesRef.current : [];
+            void coordinator.analyze({
+              instrumentKey,
+              price: lastPrice,
+              time: tickTime,
+              candles: [...contextCandles],
+              quote: nextQuote,
+              model,
+            }, (analysis) => {
+              agentAnalysesRef.current.set(instrumentKey, analysis);
+              if (instrumentKey === activeInstrument.instrumentKey) setAgentAnalysis(analysis);
+            });
+            if (instrumentKey === activeInstrument.instrumentKey) {
+              quoteRef.current = nextQuote;
+              setQuote(nextQuote);
+              const tickBucket = frameBucket(tickTime, timeframeRef.current);
+              setCandles((current) => {
+                if (current.length === 0) return current;
+                const last = current[current.length - 1];
+                const lastBucket = frameBucket(last.time, timeframeRef.current);
+                if (tickBucket < lastBucket) return current;
+                const updated: Candle = tickBucket === lastBucket
+                  ? { ...last, high: Math.max(last.high, lastPrice), low: Math.min(last.low, lastPrice), close: lastPrice, oi: nextQuote.openInterest ?? last.oi }
+                  : { time: tickBucket, open: lastPrice, high: lastPrice, low: lastPrice, close: lastPrice, volume: 0, oi: nextQuote.openInterest ?? 0 };
+                return tickBucket === lastBucket ? [...current.slice(0, -1), updated] : [...current, updated];
+              });
+            }
+            if (groupInstruments.equity.some((item) => item.instrumentKey === instrumentKey)) {
+              setIndexQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
+            }
+          }
+        } catch {
+          setFeedStatus("error");
+          setPageError("Received an invalid market-feed message.");
+        }
+      };
+      socket.onerror = () => setFeedStatus("error");
+      socket.onclose = () => {
+        if (socketRef.current === socket) socketRef.current = null;
+        if (!disposed) {
+          setFeedStatus("disconnected");
+          reconnectRef.current = window.setTimeout(connect, retryDelay);
+          retryDelay = Math.min(30_000, retryDelay * 2);
+        }
+      };
+    };
+    connect();
+    return () => {
+      disposed = true;
+      if (reconnectRef.current !== null) window.clearTimeout(reconnectRef.current);
+      socketRef.current?.close();
+      socketRef.current = null;
+    };
+  }, [activeInstrument, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
+
+  useEffect(() => {
+    if (!showChain || !activeInstrument || !status?.upstoxConnected) return;
+    const controller = new AbortController();
+    setChainLoading(true);
+    setChainError("");
+    const params = new URLSearchParams({ instrumentKey: activeInstrument.instrumentKey });
+    if (chainExpiry) params.set("expiry", chainExpiry);
+    const loadChain = () => api<{ strikes: OptionStrike[]; expiry: string; expiries: string[] }>(`/api/option-chain?${params}`, { signal: controller.signal })
+      .then(({ strikes, expiry, expiries }) => {
+        setChainRows(Array.isArray(strikes) ? strikes : []);
+        setChainExpiries(Array.isArray(expiries) ? expiries : []);
+        if (expiry !== chainExpiry) setChainExpiry(expiry);
+        setChainError("");
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setChainRows([]);
+          setChainError(error instanceof Error ? error.message : "Could not load the option chain.");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setChainLoading(false);
+      });
+    void loadChain();
+    const timer = window.setInterval(loadChain, 15_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [activeInstrument, chainExpiry, showChain, status?.upstoxConnected]);
+
+  useEffect(() => {
+    setChainExpiry("");
+    setChainExpiries([]);
+  }, [activeInstrument?.instrumentKey]);
+
+  // Load historical 5m + 1D candles across all 5 indices, run 24-combination historical analysis, and save strategies safely
+  useEffect(() => {
+    if (!status?.authenticated || groupInstruments.equity.length === 0) return;
+    let disposed = false;
+    const uid = status.user?.uid ?? "";
+
+    const loadAndPrepareStrategies = async () => {
+      const preparedNext: Record<string, PreparedIndexStrategy> = { ...preparedStrategiesRef.current };
+      let loadedCount = 0;
+
+      await Promise.all(groupInstruments.equity.map(async (indexItem) => {
+        try {
+          const [res5m, res1D] = await Promise.all([
+            api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: indexItem.instrumentKey, timeframe: "5m" })}`).catch(() => ({ candles: [] as Candle[] })),
+            api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: indexItem.instrumentKey, timeframe: "1D" })}`).catch(() => ({ candles: [] as Candle[] })),
+          ]);
+          if (disposed) return;
+          const candles5m = Array.isArray(res5m.candles) ? res5m.candles : [];
+          const candles1D = Array.isArray(res1D.candles) ? res1D.candles : [];
+          if (candles5m.length > 0) indexCandlesRef.current.set(indexItem.instrumentKey, candles5m);
+          if (candles1D.length > 0) indexDailyCandlesRef.current.set(indexItem.instrumentKey, candles1D);
+          if (candles5m.length > 0 || candles1D.length > 0) loadedCount += 1;
+
+          const strategy = prepareHistoricalStrategy({
+            underlyingKey: indexItem.instrumentKey,
+            symbol: indexItem.symbol,
+            candles5m,
+            candles1D,
+          });
+          const prev = preparedStrategiesRef.current[indexItem.instrumentKey];
+          preparedNext[indexItem.instrumentKey] = strategy;
+
+          if (strategy.status === "READY" && (!prev || prev.status !== "READY" || prev.bias !== strategy.bias || prev.passingCombinations !== strategy.passingCombinations)) {
+            pushNeuralEvent({
+              tag: "STRATEGY",
+              symbol: indexItem.symbol,
+              headline: `Prepared & saved ${strategy.bias.toUpperCase()} blueprint (${strategy.passingCombinations}/${strategy.combinationsTested} combos)`,
+              detail: `${strategy.bestCombinationLabel} · CE ≥ ₹${fmtPrice(strategy.ceTrigger)} / PE ≤ ₹${fmtPrice(strategy.peTrigger)}`,
+            });
+          }
+        } catch {
+          // Ignore transient individual candle fetch errors
+        }
+      }));
+
+      if (disposed) return;
+      setCandlesLoadedCount(loadedCount);
+      setPreparedStrategies(preparedNext);
+      preparedStrategiesRef.current = preparedNext;
+
+      if (uid) {
+        try {
+          window.localStorage.setItem(`chayas_strategies_v1_${uid}`, JSON.stringify(preparedNext));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+
+      const sessionNow = getIndianMarketSession();
+      if (!sessionNow.isLive && !standbyLoggedRef.current && loadedCount > 0) {
+        standbyLoggedRef.current = true;
+        pushNeuralEvent({
+          tag: "STANDBY",
+          symbol: "NSE/BSE",
+          headline: `Market closed — ${loadedCount} index strategies saved safely`,
+          detail: `${sessionNow.nextOpenLabel} · zero trades while market closed`,
+        });
+      }
+    };
+
+    void loadAndPrepareStrategies();
+    const timer = window.setInterval(() => {
+      void loadAndPrepareStrategies();
+    }, 60_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [groupInstruments.equity, pushNeuralEvent, status?.authenticated, status?.user?.uid]);
+
+  const executeOptionExit = useCallback(async (position: AutoOptionPosition, exitPrice: number, exitReason: string) => {
+    if (closingPositionRef.current.has(position.id)) return;
+    closingPositionRef.current.add(position.id);
+    try {
+      let exitOrderId: string | undefined;
+      if (position.mode === "LIVE_UPSTOX") {
+        const orderRes = await api<{ orderId: string }>("/api/upstox/order", {
+          method: "POST",
+          body: JSON.stringify({
+            liveConfirmed: true,
+            instrumentKey: position.instrumentKey,
+            transactionType: "SELL",
+            orderType: "MARKET",
+            product: "I",
+            quantity: position.quantity,
+            tag: "chayas_exit",
+          }),
+        });
+        exitOrderId = orderRes.orderId;
+      }
+      const pnl = Number(((exitPrice - position.entry) * position.quantity).toFixed(2));
+      const achievedR = position.riskPerUnit > 0 ? Number(((exitPrice - position.entry) / position.riskPerUnit).toFixed(2)) : 0;
+      const closed: ClosedOptionTrade = {
+        id: position.id,
+        underlyingKey: position.underlyingKey,
+        underlyingSymbol: position.underlyingSymbol,
+        tradingSymbol: position.tradingSymbol,
+        optionType: position.optionType,
+        quantity: position.quantity,
+        entry: position.entry,
+        exitPrice,
+        pnl,
+        achievedR,
+        targetR: position.targetR,
+        enhanced: position.enhanced,
+        mode: position.mode,
+        exitReason,
+        exitOrderId,
+        openedAt: position.openedAt,
+        closedAt: Date.now(),
+      };
+      cooldownUntilRef.current.set(position.underlyingKey, Date.now() + 30_000);
+      setPositions((current) => current.filter((item) => item.id !== position.id));
+      setClosedTrades((current) => [closed, ...current].slice(0, 60));
+      setRealizedPnl((current) => Number((current + pnl).toFixed(2)));
+      if (pnl < 0) setRealizedLoss((current) => Number((current + Math.abs(pnl)).toFixed(2)));
+      pushNeuralEvent({
+        tag: "TRADE",
+        symbol: position.underlyingSymbol,
+        headline: `Closed ${position.tradingSymbol} (${pnl >= 0 ? "+" : ""}₹${fmtPrice(pnl)})`,
+        detail: `${exitReason} · ${achievedR >= 0 ? "+" : ""}${achievedR}R`,
+      });
+      setMessage(
+        `${position.mode === "LIVE_UPSTOX" ? "LIVE UPSTOX" : "PAPER"} auto-closed ${position.tradingSymbol} at ₹${fmtPrice(exitPrice)} (${exitReason} · ${pnl >= 0 ? "+" : ""}₹${fmtPrice(pnl)})`,
+      );
+    } catch (error) {
+      setPageError(error instanceof Error ? `Exit failed for ${position.tradingSymbol}: ${error.message}` : `Exit failed for ${position.tradingSymbol}.`);
+    } finally {
+      closingPositionRef.current.delete(position.id);
+    }
+  }, [pushNeuralEvent]);
+
+  // Internal 5-index model bus & STRICT LIVE MARKET HOURS automatic 1:3+ execution
+  useEffect(() => {
+    if (!status?.authenticated || groupInstruments.equity.length === 0) return;
+    let disposed = false;
+
+    const evaluateAllIndices = async () => {
+      const sessionNow = getIndianMarketSession();
+      const nextDecisions: Record<string, InterModelDecision> = {};
+      for (const indexItem of groupInstruments.equity) {
+        const indexQuote = indexQuoteRef.current[indexItem.instrumentKey]
+          ?? (quoteRef.current?.instrumentKey === indexItem.instrumentKey ? quoteRef.current : null);
+        const indexCandles = indexCandlesRef.current.get(indexItem.instrumentKey)
+          ?? (activeInstrumentKeyRef.current === indexItem.instrumentKey ? candlesRef.current : []);
+        const tickSnap = modelSetRef.current.get(indexItem.instrumentKey)?.snapshot() ?? null;
+        const agentSnap = agentAnalysesRef.current.get(indexItem.instrumentKey) ?? null;
+        const serverSig = serverSignalsRef.current.get(indexItem.instrumentKey) ?? null;
+        const preparedStrat = preparedStrategiesRef.current[indexItem.instrumentKey] ?? null;
+
+        const decision = runInternalModelBus({
+          bus: modelBusRef.current,
+          underlyingKey: indexItem.instrumentKey,
+          symbol: indexItem.symbol,
+          quote: indexQuote,
+          candles: indexCandles,
+          tickModel: tickSnap,
+          agentAnalysis: agentSnap,
+          preparedStrategy: preparedStrat,
+          serverSignal: serverSig,
+        });
+        nextDecisions[indexItem.instrumentKey] = decision;
+
+        // Background inter-model synthesis worker (only during live market or fresh prep)
+        const lastServerAt = serverSignalFetchAtRef.current.get(indexItem.instrumentKey) ?? 0;
+        if (sessionNow.isLive && indexQuote && indexCandles.length >= 5 && Date.now() - lastServerAt > 90_000) {
+          serverSignalFetchAtRef.current.set(indexItem.instrumentKey, Date.now());
+          void api<{ available: boolean; signal: ServerSynthesisSignal | null }>("/api/models/synthesize", {
+            method: "POST",
+            body: JSON.stringify({
+              context: {
+                symbol: indexItem.symbol,
+                price: indexQuote.lastPrice,
+                netChange: indexQuote.netChange,
+                candles: indexCandles.slice(-8).map((c) => ({ o: c.open, h: c.high, l: c.low, c: c.close })),
+                localDecision: { bias: decision.bias, confidence: decision.confidence, stretchPotential: decision.stretchPotential },
+              },
+            }),
+          }).then((res) => {
+            if (res?.available && res.signal) {
+              serverSignalsRef.current.set(indexItem.instrumentKey, res.signal);
+            }
+          }).catch(() => undefined);
+        }
+
+        // CRITICAL MARKET-HOURS GUARD: Never open paper or live option trades when Indian market is closed!
+        if (!sessionNow.isLive) continue;
+        if (!dailyGatePass || !indexQuote || indexCandles.length < 3) continue;
+        if (decision.action === "HOLD" || !decision.optionType) continue;
+        if (positionsRef.current.some((pos) => pos.underlyingKey === indexItem.instrumentKey)) continue;
+        if (openingIndexRef.current.has(indexItem.instrumentKey)) continue;
+        if ((cooldownUntilRef.current.get(indexItem.instrumentKey) ?? 0) > Date.now()) continue;
+
+        openingIndexRef.current.add(indexItem.instrumentKey);
+        try {
+          pushNeuralEvent({
+            tag: "CONSENSUS",
+            symbol: indexItem.symbol,
+            headline: `Live ${decision.action.replace("_", " ")} aligned (${decision.agreementLabel} models)`,
+            detail: `${decision.combinationsMatched}/${decision.combinationsEvaluated} combos · stretch ${(decision.stretchPotential * 100).toFixed(0)}%`,
+          });
+          const resolveParams = new URLSearchParams({
+            underlyingKey: indexItem.instrumentKey,
+            spot: String(indexQuote.lastPrice),
+            optionType: decision.optionType,
+          });
+          const resolved = await api<{ contract: OptionContractInfo; quote: Quote | null }>(`/api/options/resolve?${resolveParams}`);
+          if (disposed || !resolved?.contract || !resolved.quote?.lastPrice) continue;
+          const openRiskNow = positionsRef.current.reduce((sum, pos) => sum + pos.risk, 0);
+          const deployedNow = positionsRef.current.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
+          const remainingBudgetNow = Math.max(0, INTERNAL_DAILY_LOSS_LIMIT - realizedLoss - openRiskNow);
+          const availableCapNow = Math.max(0, INITIAL_PAPER_BALANCE + realizedPnl - deployedNow);
+          const plan = buildIndexOptionTradePlan({
+            contract: resolved.contract,
+            entryPrice: resolved.quote.lastPrice,
+            maxRiskPerTrade: INTERNAL_RISK_PER_TRADE,
+            remainingDailyBudget: remainingBudgetNow,
+            availableCapital: availableCapNow,
+            stretchPotential: decision.stretchPotential,
+          });
+          if (!plan) continue;
+          if (positionsRef.current.some((pos) => pos.underlyingKey === indexItem.instrumentKey)) continue;
+
+          const useLiveUpstox = Boolean(liveUpstoxTrading && status?.upstoxConnected);
+          let brokerOrderId: string | undefined;
+          if (useLiveUpstox) {
+            const orderRes = await api<{ orderId: string }>("/api/upstox/order", {
+              method: "POST",
+              body: JSON.stringify({
+                liveConfirmed: true,
+                instrumentKey: resolved.contract.instrumentKey,
+                transactionType: "BUY",
+                orderType: "MARKET",
+                product: "I",
+                quantity: plan.quantity,
+                tag: "chayas_entry",
+              }),
+            });
+            brokerOrderId = orderRes.orderId;
+          }
+
+          const newPosition: AutoOptionPosition = {
+            id: `${resolved.contract.instrumentKey}:${Date.now()}`,
+            underlyingKey: indexItem.instrumentKey,
+            underlyingSymbol: indexItem.symbol,
+            instrumentKey: resolved.contract.instrumentKey,
+            tradingSymbol: resolved.contract.tradingSymbol,
+            optionType: resolved.contract.optionType,
+            strikePrice: resolved.contract.strikePrice,
+            expiry: resolved.contract.expiry,
+            lotSize: resolved.contract.lotSize,
+            quantity: plan.quantity,
+            entry: plan.entry,
+            currentPrice: plan.entry,
+            peakPrice: plan.entry,
+            initialStop: plan.stop,
+            activeStop: plan.stop,
+            baseTarget: plan.baseTarget,
+            activeTarget: plan.activeTarget,
+            riskPerUnit: plan.riskPerUnit,
+            targetR: plan.targetR,
+            enhanced: false,
+            risk: plan.totalRisk,
+            mode: useLiveUpstox ? "LIVE_UPSTOX" : "PAPER",
+            brokerOrderId,
+            openedAt: Date.now(),
+            lastUpdatedAt: Date.now(),
+          };
+          setPositions((current) => (
+            current.some((item) => item.underlyingKey === indexItem.instrumentKey)
+              ? current
+              : [newPosition, ...current]
+          ));
+          pushNeuralEvent({
+            tag: "TRADE",
+            symbol: indexItem.symbol,
+            headline: `Auto-opened ${resolved.contract.tradingSymbol} (${plan.quantity} qty)`,
+            detail: `Entry ₹${fmtPrice(plan.entry)} · SL ₹${fmtPrice(plan.stop)} · 1:3 Target ₹${fmtPrice(plan.baseTarget)}`,
+          });
+          setMessage(
+            `${useLiveUpstox ? "LIVE UPSTOX" : "PAPER"} auto-opened ${resolved.contract.tradingSymbol} (${plan.quantity} qty · 1:3 target ₹${fmtPrice(plan.baseTarget)})`,
+          );
+        } catch (error) {
+          if (liveUpstoxTrading && error instanceof Error) {
+            setPageError(`Upstox live order error (${indexItem.symbol}): ${error.message}`);
+          }
+        } finally {
+          openingIndexRef.current.delete(indexItem.instrumentKey);
+        }
+      }
+      if (!disposed) setIndexDecisions(nextDecisions);
+    };
+
+    void evaluateAllIndices();
+    const timer = window.setInterval(() => {
+      void evaluateAllIndices();
+    }, 6_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [
+    dailyGatePass,
+    groupInstruments.equity,
+    indexQuotes,
+    liveUpstoxTrading,
+    marketSession.isLive,
+    pushNeuralEvent,
+    realizedLoss,
+    realizedPnl,
+    status?.authenticated,
+    status?.upstoxConnected,
+  ]);
+
+  useEffect(() => {
+    if (!status?.authenticated || positions.length === 0) return;
+    let disposed = false;
+
+    const monitorOpenOptionPositions = async () => {
+      const openList = positionsRef.current;
+      if (openList.length === 0) return;
+      const optionKeys = [...new Set(openList.map((pos) => pos.instrumentKey))];
+      try {
+        const res = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(optionKeys.join(","))}`);
+        if (disposed) return;
+        const quotesMap = res?.quotes ?? {};
+        const exitsToRun: Array<{ pos: AutoOptionPosition; price: number; reason: string }> = [];
+        const enhancedMessages: string[] = [];
+
+        setPositions((current) => current.map((pos) => {
+          const liveQuote = quotesMap[pos.instrumentKey];
+          if (!liveQuote || !Number.isFinite(liveQuote.lastPrice) || liveQuote.lastPrice <= 0) return pos;
+          const decision = indexDecisions[pos.underlyingKey] ?? null;
+          const evalResult = evaluateOptionPositionLifecycle(pos, liveQuote.lastPrice, decision);
+          if (evalResult.enhancedJustNow) {
+            enhancedMessages.push(
+              `Profit target enhanced on ${pos.tradingSymbol} to 1:${evalResult.updated.targetR} (₹${fmtPrice(evalResult.updated.activeTarget)}) with trailing profit lock at ₹${fmtPrice(evalResult.updated.activeStop)}.`,
+            );
+            pushNeuralEvent({
+              tag: "TRADE",
+              symbol: pos.underlyingSymbol,
+              headline: `Enhanced ${pos.tradingSymbol} target to 1:${evalResult.updated.targetR}`,
+              detail: `Trailing lock ₹${fmtPrice(evalResult.updated.activeStop)} · TGT ₹${fmtPrice(evalResult.updated.activeTarget)}`,
+            });
+          }
+          if (evalResult.shouldClose) {
+            exitsToRun.push({ pos: evalResult.updated, price: liveQuote.lastPrice, reason: evalResult.exitReason });
+          }
+          return evalResult.updated;
+        }));
+
+        if (enhancedMessages.length > 0) setMessage(enhancedMessages[0]);
+        for (const exit of exitsToRun) {
+          void executeOptionExit(exit.pos, exit.price, exit.reason);
+        }
+      } catch {
+        // Ignore transient option quote polling errors
+      }
+    };
+
+    void monitorOpenOptionPositions();
+    const timer = window.setInterval(() => {
+      void monitorOpenOptionPositions();
+    }, 5_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [executeOptionExit, indexDecisions, positions.length, pushNeuralEvent, status?.authenticated]);
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  function choosePage(next: Page) {
+    setPage(next);
+    setSearch("");
+  }
+
+  function switchAuthMode(nextMode: "signin" | "signup") {
+    setAuthMode(nextMode);
+    setLoginError("");
+    setLoginErrorCode("");
+    setAuthNotice("");
+    setAdminSetupRequired(false);
+    setAdminCodeConfirm("");
+    adminSetupTokenRef.current = "";
+    if (firebaseAuth?.currentUser) void signOut(firebaseAuth).catch(() => undefined);
+  }
+
+  async function signInWithGoogle() {
+    if (!firebaseAuth) {
+      setLoginError("Firebase authentication is not configured for this deployment.");
+      return;
+    }
+    setAuthBusy(true);
+    interactiveAuthRef.current = true;
+    setLoginError("");
+    setLoginErrorCode("");
+    setAuthNotice("");
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      const credential = await signInWithPopup(firebaseAuth, provider);
+      const idToken = await credential.user.getIdToken(true);
+      await api("/api/auth/session", {
+        method: "POST",
+        body: JSON.stringify({ idToken }),
+      });
+      accountUidRef.current = credential.user.uid;
+      setPage("equity");
+      await refreshStatus(false, true);
+    } catch (error) {
+      await signOut(firebaseAuth).catch(() => undefined);
+      if (error instanceof ApiError && error.code === "pending") {
+        setAuthNotice(error.message);
+        setLoginError("");
+        setLoginErrorCode("pending");
+      } else {
+        setLoginError(authErrorMessage(error));
+        setLoginErrorCode(error instanceof ApiError ? (error.code ?? "") : "");
+      }
+    } finally {
+      interactiveAuthRef.current = false;
+      setAuthBusy(false);
+    }
+  }
+
+  async function registerWithGoogle() {
+    if (!firebaseAuth) {
+      setLoginError("Firebase authentication is not configured for this deployment.");
+      return;
+    }
+    setAuthBusy(true);
+    interactiveAuthRef.current = true;
+    setLoginError("");
+    setLoginErrorCode("");
+    setAuthNotice("");
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      const credential = await signInWithPopup(firebaseAuth, provider);
+      const idToken = await credential.user.getIdToken(true);
+      const result = await api<{ status?: string; message?: string }>("/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          idToken,
+          name: credential.user.displayName ?? "",
+        }),
+      });
+      await signOut(firebaseAuth).catch(() => undefined);
+      setAuthNotice(
+        result.message
+          || "Login request sent to Admin. You will be able to login using Google once the Admin approves your request.",
+      );
+      if (result.status === "approved") {
+        setAuthMode("signin");
+      }
+    } catch (error) {
+      await signOut(firebaseAuth).catch(() => undefined);
+      setLoginError(authErrorMessage(error));
+    } finally {
+      interactiveAuthRef.current = false;
+      setAuthBusy(false);
+    }
+  }
+
+  async function loginAsAdminWithGoogle(event: React.FormEvent) {
+    event.preventDefault();
+    if (!firebaseAuth) {
+      setLoginError("Firebase authentication is not configured for this deployment.");
+      return;
+    }
+    const cleanCode = adminCode.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setLoginError("Enter the 6-digit Admin code.");
+      return;
+    }
+    if (adminSetupRequired && cleanCode !== adminCodeConfirm.trim()) {
+      setLoginError("Enter the same 6-digit Admin code in both fields to save it in Firestore.");
+      return;
+    }
+    setAuthBusy(true);
+    interactiveAuthRef.current = true;
+    setLoginError("");
+    setLoginErrorCode("");
+    setAuthNotice("");
+    try {
+      // Always clear any cached Firebase session so Admin login via code requires fresh Google authentication every time
+      if (firebaseAuth.currentUser) {
+        await signOut(firebaseAuth).catch(() => undefined);
+      }
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      const credential = await signInWithPopup(firebaseAuth, provider);
+      const idToken = await credential.user.getIdToken(true);
+      const uid = credential.user.uid;
+      await api("/api/auth/admin/login", {
+        method: "POST",
+        body: JSON.stringify({
+          idToken,
+          code: cleanCode,
+          setupCode: adminSetupRequired,
+        }),
+      });
+      adminSetupTokenRef.current = "";
+      setAdminSetupRequired(false);
+      setAdminCode("");
+      setAdminCodeConfirm("");
+      accountUidRef.current = uid;
+      setPage("admin");
+      await refreshStatus(false, true);
+    } catch (error) {
+      adminSetupTokenRef.current = "";
+      await signOut(firebaseAuth).catch(() => undefined);
+      if (error instanceof ApiError && error.setupRequired) {
+        setAdminSetupRequired(true);
+        setAdminCodeConfirm("");
+        setAuthNotice(error.message);
+        setLoginError("");
+      } else {
+        setAdminSetupRequired(false);
+        setAdminCodeConfirm("");
+        setLoginError(authErrorMessage(error));
+      }
+    } finally {
+      interactiveAuthRef.current = false;
+      setAuthBusy(false);
+    }
+  }
+
+  function cancelAdminSetup() {
+    adminSetupTokenRef.current = "";
+    setAdminSetupRequired(false);
+    setAdminCode("");
+    setAdminCodeConfirm("");
+    setLoginError("");
+    setAuthNotice("");
+    if (firebaseAuth?.currentUser) void signOut(firebaseAuth).catch(() => undefined);
+  }
+
+  async function logout() {
+    try {
+      await Promise.all([...modelSetRef.current.entries()].map(async ([instrumentKey, model]) => {
+        try {
+          await saveTickModel(instrumentKey, model);
+        } catch (error) {
+          setPageError(`Could not persist ${instrumentKey} model state before sign out. ${error instanceof Error ? error.message : ""}`.trim());
+        }
+      }));
+      for (const timer of modelSaveTimersRef.current.values()) window.clearTimeout(timer);
+      modelSaveTimersRef.current.clear();
+      accountUidRef.current = "";
+      adminSetupTokenRef.current = "";
+      setPendingRequestCount(0);
+      await api("/api/logout", { method: "POST" });
+      if (firebaseAuth) await signOut(firebaseAuth);
+      clearAccountState();
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Could not sign out.");
+    }
+  }
+
+  function toggleLiveUpstoxTrading(nextEnabled: boolean) {
+    if (nextEnabled && !status?.upstoxConnected) {
+      setShowConnect(true);
+      setMessage("Connect your Upstox account first to enable live Upstox algo trading.");
+      return;
+    }
+    setLiveUpstoxTrading(nextEnabled);
+    setMessage(
+      nextEnabled
+        ? "Real Upstox live algo trading ENABLED. Model-triggered entries and auto-closes will execute in your Upstox account."
+        : "Switched back to automated Paper Options mode. Real Upstox order execution is OFF.",
+    );
+  }
+
+  function closePosition(position: AutoOptionPosition) {
+    void executeOptionExit(position, position.currentPrice || position.entry, "Manual Close");
+  }
+
+  if (statusLoading && status === null) {
+    return <GatePage title="Connecting to Chayas" detail="Checking private workspace configuration…" />;
+  }
+  if (!status?.appReady) {
+    return <GatePage title="Workspace setup required" detail={status?.error ?? pageError ?? "Configure the server environment before continuing."} />;
+  }
+  if (!status.authenticated) {
+    return (
+      <div className="auth-page">
+        <section className="auth-card">
+          <div className="brand auth-brand"><div className="brand-mark">C</div><div><strong>Chayas</strong><small>INDIA MARKETS · AI ANALYSIS</small></div></div>
+          <div className="auth-mode" role="tablist" aria-label="Account action">
+            <button type="button" role="tab" aria-selected={authMode === "signin"} className={authMode === "signin" ? "active" : ""} onClick={() => switchAuthMode("signin")}>Sign in</button>
+            <button type="button" role="tab" aria-selected={authMode === "signup"} className={authMode === "signup" ? "active" : ""} onClick={() => switchAuthMode("signup")}>Admin</button>
+          </div>
+          <h1>{authMode === "signin" ? "Sign in with Google" : adminSetupRequired ? "Set static Admin code" : "Admin login"}</h1>
+          <p>{authMode === "signin"
+            ? "Approved users can sign in directly with Google. New users can register with Google below to send an access request to the Admin."
+            : adminSetupRequired
+              ? "Confirm your 6-digit static Admin code below to store it securely in Firestore and enter with Admin privileges."
+              : "Enter your 6-digit static Admin code and authenticate with Google for Admin privileges."}</p>
+          {!firebaseAuth && <div className="auth-error" role="alert">{pageError || "Firebase authentication configuration is missing or still loading. Refresh to retry."}</div>}
+          {loginError && <div className="auth-error" role="alert">{loginError}</div>}
+          {authNotice && <div className="auth-success" role="status">{authNotice}</div>}
+
+          {authMode === "signin" ? (
+            <>
+              <form className="google-signin-form" onSubmit={(event) => { event.preventDefault(); void signInWithGoogle(); }}>
+                <button className="google-button" type="submit" disabled={authBusy || !firebaseAuth}><span aria-hidden="true">G</span>{authBusy ? "Signing in…" : "Continue with Google"}</button>
+              </form>
+              <div className="auth-divider"><span>new to Chayas?</span></div>
+              {loginErrorCode === "admin-code-required" ? (
+                <button className="secondary-button full-button auth-submit" type="button" onClick={() => switchAuthMode("signup")} disabled={authBusy}>
+                  Open Admin tab →
+                </button>
+              ) : (
+                <button className="secondary-button full-button auth-submit" type="button" onClick={() => void registerWithGoogle()} disabled={authBusy || !firebaseAuth}>
+                  {authBusy ? "Submitting request…" : "Register with Google (Send request to Admin)"}
+                </button>
+              )}
+              <small className="auth-footnote">Google Sign-In only — no SMS charges. Access is granted immediately after the Admin approves your request.</small>
+            </>
+          ) : (
+            <>
+              <form onSubmit={(event) => void loginAsAdminWithGoogle(event)}>
+                <div className="auth-section-label">{adminSetupRequired ? "SAVE STATIC ADMIN CODE TO DB" : "ADMINISTRATOR ACCESS"}</div>
+                <label>6-digit Admin code
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    placeholder="Enter 6-digit code"
+                    value={adminCode}
+                    onChange={(event) => setAdminCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                    required
+                    minLength={6}
+                    maxLength={6}
+                  />
+                </label>
+                {adminSetupRequired && (
+                  <label>Confirm 6-digit Admin code
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      placeholder="Re-enter 6-digit code"
+                      value={adminCodeConfirm}
+                      onChange={(event) => setAdminCodeConfirm(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                      required
+                      minLength={6}
+                      maxLength={6}
+                    />
+                  </label>
+                )}
+                <button className="primary-button full-button" type="submit" disabled={authBusy || !firebaseAuth || adminCode.length !== 6}>
+                  {authBusy
+                    ? "Authenticating with Google…"
+                    : adminSetupRequired
+                      ? "Save code & Re-authenticate with Google"
+                      : "Verify Code & Authenticate with Google"}
+                </button>
+                {adminSetupRequired && (
+                  <button className="auth-link" type="button" onClick={cancelAdminSetup} disabled={authBusy}>Cancel</button>
+                )}
+              </form>
+              <small className="auth-footnote">Entering with the 6-digit Admin code always requires fresh Google re-authentication and verification against Firestore before granting Admin privileges.</small>
+            </>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  const isAdminUser = status.user?.role === "admin";
+  const currentPageTitle = page === "home"
+    ? "Overview"
+    : page === "admin"
+      ? "Admin"
+      : page === "equity"
+        ? "Equity Indices"
+        : page === "stocks"
+          ? "Index Stocks"
+          : "Commodities";
+  const liveBadge = feedStatus === "connected"
+    ? (status.upstoxConnected ? "LIVE · UPSTOX" : "LIVE · INDIA MARKETS")
+    : feedStatus === "connecting"
+      ? "CONNECTING FEED"
+      : "MARKET FEED IDLE";
+  const canOpenOptions = currentGroup !== "commodity";
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand"><div className="brand-mark">C</div><div><strong>Chayas</strong><small>INDIA MARKETS · AI ANALYSIS</small></div></div>
+        <div className="side-label">WORKSPACE</div>
+        <nav className="main-nav" aria-label="Main navigation">
+          <NavButton active={page === "home"} icon="⌂" label="Home" onClick={() => choosePage("home")} />
+          <NavButton active={page === "equity"} icon="◫" label="Equity" onClick={() => choosePage("equity")} />
+          <NavButton active={page === "stocks"} icon="▤" label="Index Stocks" onClick={() => choosePage("stocks")} />
+          <NavButton active={page === "commodity"} icon="◇" label="Commodity" onClick={() => choosePage("commodity")} />
+          {isAdminUser && (
+            <NavButton
+              active={page === "admin"}
+              icon="⛨"
+              label={pendingRequestCount > 0 ? `Admin (${pendingRequestCount})` : "Admin"}
+              onClick={() => choosePage("admin")}
+            />
+          )}
+        </nav>
+        <div className="sidebar-spacer" />
+        <div className="account-mini">
+          <div className="avatar">{String(status.profile?.user_name || status.user?.displayName || status.user?.email || "A").slice(0, 1).toUpperCase()}</div><div><b>{status.profile?.user_name ?? status.user?.displayName ?? status.user?.email ?? "Account"}</b><small>{isAdminUser ? "Admin · " : ""}{status.upstoxConnected ? (liveUpstoxTrading ? "Upstox LIVE algo" : "Upstox linked") : "Live markets active"}</small></div><span className="status-dot online" />
+        </div>
+        <button className="sidebar-logout" onClick={() => void logout()}>Sign out</button>
+        <div className="sidebar-foot">{liveUpstoxTrading && status.upstoxConnected ? "Upstox live algo enabled" : "₹5.00L Paper · Auto 1:3+"}</div>
+      </aside>
+
+      <main className="main">
+        <header className="topbar">
+          <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{currentPageTitle}</strong></div>
+          <div className="top-actions">
+            <span className={`feed-pill ${marketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {marketSession.isLive ? liveBadge : marketSession.statusLabel}</span>
+            <span className="market-time">{marketSession.istTimeLabel}</span>
+            <button className="connect-button" onClick={() => setShowConnect(true)}>{status.upstoxConnected ? "Upstox Account" : "Connect Upstox"} <span>↗</span></button>
+          </div>
+        </header>
+
+        <div className="notice"><span>ⓘ</span><div><b>Real Indian market data is active automatically.</b> {marketSession.isLive ? "NSE/BSE live market is open — models are scanning saved strategies and executing 1:3+ options on your ₹5,00,000 paper balance." : `Indian markets are currently closed (${marketSession.istTimeLabel}). Models analyze historical candles and keep strategies saved safely until live open (${marketSession.nextOpenLabel}).`}</div><button onClick={() => setShowConnect(true)}>{status.upstoxConnected ? "Upstox Account" : "Connect Upstox"}</button></div>
+        {pageError && <div className="page-error" role="alert">{pageError}<button onClick={() => setPageError("")} aria-label="Dismiss error">×</button></div>}
+
+        {page === "admin" && isAdminUser ? (
+          <AdminPage
+            currentUid={status.user?.uid ?? ""}
+            firebaseAuth={firebaseAuth}
+            onPendingCountChange={setPendingRequestCount}
+            onToast={setMessage}
+          />
+        ) : page === "home" ? (
+          <HomePage
+            status={status}
+            positions={positions}
+            paperBalance={paperBalance}
+            totalPaperGain={totalPaperGain}
+            marketSession={marketSession}
+            readyStrategyCount={readyStrategyCount}
+            instruments={groupInstruments.equity}
+            quotes={indexQuotes}
+            pendingRequestCount={pendingRequestCount}
+            requestingAccess={requestingUpstoxAccess}
+            onRequestAccess={() => void requestUpstoxAccess()}
+            onConnect={() => setShowConnect(true)}
+            onNavigate={choosePage}
+            onRefreshStatus={() => void refreshStatus(true, false)}
+          />
+        ) : (
+          <div className="content">
+            <div className="page-heading">
+              <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · EQUITY INDICES" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCKS" : "INDIA MARKETS · MCX COMMODITIES"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
+              <div className="heading-actions">
+                <button className="secondary-button" disabled={!canOpenOptions || !status.upstoxConnected || !activeInstrument} title={status.upstoxConnected ? "Open live option chain" : "Connect Upstox account to view option chain & Greeks"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
+                <button className="secondary-button" onClick={() => void refreshStatus()}>↻ <span>Refresh</span></button>
+              </div>
+            </div>
+
+            <section className="instrument-strip" aria-label="Instruments">
+              {page === "stocks" && <label className="instrument-search"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search NSE/BSE stocks (e.g. RELIANCE, TCS)" aria-label="Search Indian stocks" /></label>}
+              {filteredInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
+              {catalogLoading && <span className="empty-search">Loading instruments…</span>}
+              {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No matching Indian stocks found.</span>}
+            </section>
+
+            <section className="instrument-summary">
+              <div className="instrument-title">
+                <div className="symbol-badge">{activeInstrument?.symbol?.slice(0, 2) ?? "—"}</div>
+                <div><h2>{activeInstrument?.name ?? "Select an instrument"}</h2><span>{activeInstrument?.symbol ?? "—"} <i className="bullet" /> {activeInstrument?.exchange ?? "—"}</span></div>
+              </div>
+              <div className="quote">
+                <strong>{quote ? `₹${fmtPrice(quote.lastPrice)}` : "—"}</strong>
+                <span className={quoteChange === null ? "muted" : quoteChange >= 0 ? "positive" : "negative"}>
+                  {quoteChange === null ? "Loading live quote…" : `${quoteChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(quoteChange))} (${changePercent?.toFixed(2) ?? "—"}%)`}
+                </span>
+              </div>
+              <div className="quote-stats">
+                <Stat label="DAY HIGH" value={quote?.high === null || quote?.high === undefined ? "—" : `₹${fmtPrice(quote.high)}`} />
+                <Stat label="DAY LOW" value={quote?.low === null || quote?.low === undefined ? "—" : `₹${fmtPrice(quote.low)}`} />
+                <Stat label="OPEN INTEREST Δ" value={quote?.openInterest !== null && quote?.openInterest !== undefined && quote.previousOpenInterest !== null ? fmtCompact(quote.openInterest - quote.previousOpenInterest) : "—"} />
+                <Stat label="VOLUME" value={quote?.volume === null || quote?.volume === undefined ? "—" : fmtCompact(quote.volume)} />
+              </div>
+            </section>
+
+            <NeuralNetworkCore
+              marketSession={marketSession}
+              strategies={preparedStrategies}
+              decisions={indexDecisions}
+              events={neuralEvents}
+              totalIndexCount={groupInstruments.equity.length}
+              candlesLoadedCount={candlesLoadedCount}
+              totalLabeledTicks={totalLabeledTicks}
+              gatesPassing={gates.filter((g) => g.pass).length}
+              gatesTotal={gates.length}
+              openPositionsCount={positions.length}
+              paperBalance={paperBalance}
+              liveUpstoxActive={Boolean(liveUpstoxTrading && status.upstoxConnected)}
+            />
+
+            <section className="panel unified-algo-panel" aria-label="Algo and Paper Trade">
+              <div className="panel-head">
+                <div>
+                  <h3>Algo &amp; Paper Trade</h3>
+                  <span className="panel-subtitle">Per-index paper trading profit &amp; loss on ₹5,00,000 balance · all strategy &amp; risk rules managed internally</span>
+                </div>
+                <span className={liveUpstoxTrading && status.upstoxConnected ? "live-algo-pill" : "paper-pill"}>
+                  <i /> {liveUpstoxTrading && status.upstoxConnected ? "LIVE UPSTOX ALGO" : marketSession.isLive ? "PAPER LIVE · ₹5L" : "MARKET CLOSED · ₹5L"}
+                </span>
+              </div>
+
+              <div className="paper-wallet-strip">
+                <div className="wallet-kpi">
+                  <span>PAPER BALANCE</span>
+                  <b>₹{fmtPrice(paperBalance)}</b>
+                </div>
+                <div className="wallet-kpi">
+                  <span>STARTING CAPITAL</span>
+                  <b>₹{INITIAL_PAPER_BALANCE.toLocaleString("en-IN")}</b>
+                </div>
+                <div className="wallet-kpi">
+                  <span>TOTAL PAPER P&amp;L</span>
+                  <b className={totalPaperGain >= 0 ? "positive" : "negative"}>
+                    {totalPaperGain >= 0 ? "+" : ""}₹{fmtPrice(totalPaperGain)} ({totalPaperGainPct >= 0 ? "+" : ""}{totalPaperGainPct.toFixed(2)}%)
+                  </b>
+                </div>
+                <div className="wallet-kpi">
+                  <span>AVAILABLE CAPITAL</span>
+                  <b>₹{fmtPrice(availablePaperCapital)}</b>
+                </div>
+              </div>
+
+              <div className="index-gains-grid" aria-label="Per-index paper gains">
+                {groupInstruments.equity.map((item) => {
+                  const idxClosed = closedTrades.filter(
+                    (t) => t.underlyingKey === item.instrumentKey || t.underlyingSymbol === item.symbol,
+                  );
+                  const idxOpen = positions.filter((p) => p.underlyingKey === item.instrumentKey);
+                  const idxRealized = idxClosed.reduce((s, t) => s + t.pnl, 0);
+                  const idxOpenPnl = idxOpen.reduce((s, p) => s + (p.currentPrice - p.entry) * p.quantity, 0);
+                  const idxNetPnl = Number((idxRealized + idxOpenPnl).toFixed(2));
+                  const idxPct = (idxNetPnl / INITIAL_PAPER_BALANCE) * 100;
+                  const strat = preparedStrategies[item.instrumentKey];
+                  return (
+                    <div className="index-gain-card" key={item.instrumentKey}>
+                      <div className="index-gain-head">
+                        <b>{item.symbol}</b>
+                        <span className={strat?.status === "READY" ? "gain-ready" : "muted"}>
+                          {idxOpen.length > 0 ? `${idxOpen.length} LIVE` : strat?.status === "READY" ? "SAVED" : "PREP"}
+                        </span>
+                      </div>
+                      <strong className={idxNetPnl > 0 ? "positive" : idxNetPnl < 0 ? "negative" : "muted"}>
+                        {idxNetPnl >= 0 ? "+" : ""}₹{fmtPrice(idxNetPnl)}
+                      </strong>
+                      <small>
+                        {idxPct >= 0 ? "+" : ""}{idxPct.toFixed(2)}% · {idxClosed.length} closed{idxOpen.length > 0 ? ` · ${idxOpen.length} open` : ""}
+                      </small>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="algo-integrated-lower">
+                <div className="live-algo-box">
+                  <div className="algo-box-title">
+                    <b>Connect to Live Algo</b>
+                    <small>Enable real Upstox order execution when live market is open</small>
+                  </div>
+                  <div className="algo-toggles">
+                    <label className="toggle-control live-toggle">
+                      <input
+                        aria-label="Enable real Upstox account live algo execution"
+                        type="checkbox"
+                        checked={liveUpstoxTrading && Boolean(status.upstoxConnected)}
+                        onChange={(event) => toggleLiveUpstoxTrading(event.target.checked)}
+                      />
+                      <span className="toggle" />
+                      <span>
+                        <b>Execute in Real Upstox Account</b>
+                        <small>
+                          {status.upstoxConnected
+                            ? "Enabled orders route directly to your Upstox account during live NSE/BSE hours."
+                            : "Connect your Upstox account to activate live broker algo execution."}
+                        </small>
+                      </span>
+                    </label>
+                  </div>
+                  <div className="paper-actions">
+                    <button className="primary-button" onClick={() => setShowConnect(true)}>
+                      {status.upstoxConnected ? "Upstox Live Algo Account" : "Connect to Live Algo"} <span>→</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="integrated-gates-box">
+                  <div className="algo-box-title">
+                    <b>Pre-trade &amp; Execution Gates</b>
+                    <span className="blocked-count">{gates.filter((gate) => gate.pass).length} / {gates.length} ready</span>
+                  </div>
+                  <div className="gate-list compact-gate-list">
+                    {gates.map((gate) => (
+                      <div className="gate-item" key={gate.label}>
+                        <span className={`gate-check ${gate.pass ? "pass" : ""}`}>{gate.pass ? "✓" : "×"}</span>
+                        <span><b>{gate.label}</b><small>{gate.note}</small></span>
+                        <em className={gate.pass ? "pass-text" : ""}>{gate.pass ? "PASS" : "WAIT"}</em>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="panel positions-panel">
+              <div className="panel-head">
+                <div>
+                  <h3>Open Auto Index Option Trades</h3>
+                  <span className="panel-subtitle">
+                    {marketSession.isLive
+                      ? "Live market active — models scan saved strategies & combinations for automatic 1:3+ option entries"
+                      : "Market closed — models have prepared & safely saved historical strategies; auto-trades start at 09:15 IST"}
+                  </span>
+                </div>
+                <span className="position-count">{marketSession.isLive ? `${positions.length} OPEN` : "MARKET CLOSED"}</span>
+              </div>
+              {!marketSession.isLive && positions.length === 0 ? (
+                <div className="market-standby-box">
+                  <b>Indian Markets Currently Closed ({marketSession.istTimeLabel})</b>
+                  <p>
+                    No paper or live trades are opened outside NSE/BSE live hours (Mon–Fri, 09:15–15:30 IST).
+                    Models have analyzed historical candles across {readyStrategyCount} of {groupInstruments.equity.length || 5} indices and saved strategies safely.
+                    Once the live market opens ({marketSession.nextOpenLabel}), all combinations will be evaluated automatically from your ₹5,00,000 paper balance.
+                  </p>
+                </div>
+              ) : positions.length === 0 ? (
+                <div className="empty-positions">Live market is active. Models are scanning saved strategies and live combinations for aligned 1:3+ setups across NIFTY, SENSEX, BANKNIFTY, MIDCPNIFTY &amp; FINNIFTY.</div>
+              ) : (
+                <div className="position-list">
+                  {positions.map((position) => {
+                    const pnl = (position.currentPrice - position.entry) * position.quantity;
+                    const currR = position.riskPerUnit > 0 ? (position.currentPrice - position.entry) / position.riskPerUnit : 0;
+                    return (
+                      <div className="position-row option-pos-row" key={position.id}>
+                        <div>
+                          <b>{position.tradingSymbol}</b>
+                          <small className="muted"> {position.mode === "LIVE_UPSTOX" ? `LIVE #${position.brokerOrderId ?? ""}` : "PAPER AUTO"} · {position.quantity} qty</small>
+                        </div>
+                        <span className={position.mode === "LIVE_UPSTOX" ? "live-algo-pill" : "tag-neutral"}>
+                          {position.optionType} · 1:{position.targetR}{position.enhanced ? "+" : ""}
+                        </span>
+                        <span>Entry ₹{fmtPrice(position.entry)}</span>
+                        <span>LTP <b>₹{fmtPrice(position.currentPrice)}</b></span>
+                        <span className="negative">SL ₹{fmtPrice(position.activeStop)}</span>
+                        <span className="positive">TGT ₹{fmtPrice(position.activeTarget)}</span>
+                        <span className={pnl >= 0 ? "positive" : "negative"}>
+                          <b>{pnl >= 0 ? "+" : ""}₹{fmtPrice(pnl)}</b> ({currR >= 0 ? "+" : ""}{currR.toFixed(1)}R)
+                        </span>
+                        <button onClick={() => closePosition(position)}>Close</button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {closedTrades.length > 0 && (
+              <section className="panel positions-panel">
+                <div className="panel-head">
+                  <div>
+                    <h3>Auto-Closed Option Trades</h3>
+                    <span className="panel-subtitle">Completed 1:3 / Enhanced &gt;1:3 / Trailing Stop trades</span>
+                  </div>
+                  <span className={realizedPnl >= 0 ? "paper-pill" : "blocked-count"}>{realizedPnl >= 0 ? "+" : ""}₹{fmtPrice(realizedPnl)}</span>
+                </div>
+                <div className="position-list">
+                  {closedTrades.map((trade) => (
+                    <div className="position-row option-pos-row" key={`${trade.id}-${trade.closedAt}`}>
+                      <div>
+                        <b>{trade.tradingSymbol}</b>
+                        <small className="muted"> {trade.mode === "LIVE_UPSTOX" ? "LIVE UPSTOX" : "PAPER"} · {trade.quantity} qty</small>
+                      </div>
+                      <span className="tag-neutral">{trade.exitReason}</span>
+                      <span>Entry ₹{fmtPrice(trade.entry)}</span>
+                      <span>Exit ₹{fmtPrice(trade.exitPrice)}</span>
+                      <span className={trade.pnl >= 0 ? "positive" : "negative"}>
+                        <b>{trade.pnl >= 0 ? "+" : ""}₹{fmtPrice(trade.pnl)}</b> ({trade.achievedR >= 0 ? "+" : ""}{trade.achievedR}R)
+                      </span>
+                      <span className="muted">{formatTime(trade.closedAt)} IST</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+        <footer className="footer"><span>Chayas · Autonomous India Markets Engine</span><span>{liveUpstoxTrading && status.upstoxConnected ? "Live Upstox Algo Active" : "Auto Paper Options (1:3+)"}</span></footer>
+      </main>
+      {showChain && activeInstrument && <OptionChainModal instrument={activeInstrument} price={price} rows={chainRows} expiries={chainExpiries} loading={chainLoading} error={chainError} expiry={chainExpiry} onExpiryChange={setChainExpiry} onClose={() => setShowChain(false)} />}
+      {showConnect && <ConnectModal status={status} refreshing={refreshingAccount} requestingAccess={requestingUpstoxAccess} onRequestAccess={() => void requestUpstoxAccess()} onRefresh={() => void refreshStatus(true, false)} onClose={() => setShowConnect(false)} onConnect={() => { window.location.href = "/api/auth/upstox"; }} />}
+      {message && <div className="toast" role="status">{message}</div>}
+    </div>
+  );
+}
+
+function GatePage({ title, detail }: { title: string; detail: string }) {
+  return <div className="auth-page"><section className="auth-card"><div className="brand auth-brand"><div className="brand-mark">C</div><div><strong>Chayas</strong><small>INDIA MARKETS · AI ANALYSIS</small></div></div><h1>{title}</h1><p>{detail}</p></section></div>;
+}
+
+function NavButton({ active, icon, label, onClick }: { active: boolean; icon: string; label: string; onClick: () => void }) {
+  return <button className={`nav-button ${active ? "active" : ""}`} onClick={onClick}><span>{icon}</span>{label}{active && <i />}</button>;
+}
+
+function InstrumentCard({ item, active, onClick, quote }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null }) {
+  return <button className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return <div className="stat"><span>{label}</span><b>{value}</b></div>;
+}
+
+function OptionLegCell({ leg, format }: { leg: OptionLeg | null; format: (value: number | null, compact?: boolean) => string }) {
+  if (!leg) return <span>—</span>;
+  return <span className="chain-option-value">
+    {leg.ltp === null ? "—" : `₹${format(leg.ltp)}`}
+    <small>Δ {format(leg.delta)} · Γ {format(leg.gamma)} · Θ {format(leg.theta)} · ν {format(leg.vega)}</small>
+    <small>Bid {format(leg.bid)} / Ask {format(leg.ask)} · IV {format(leg.iv)}</small>
+  </span>;
+}
+
+function AdminPage({
+  currentUid,
+  firebaseAuth,
+  onPendingCountChange,
+  onToast,
+}: {
+  currentUid: string;
+  firebaseAuth: Auth | null;
+  onPendingCountChange: (count: number) => void;
+  onToast: (text: string) => void;
+}) {
+  const [users, setUsers] = useState<AppUserRecord[]>([]);
+  const [filter, setFilter] = useState<"pending" | "approved" | "denied" | "all">("pending");
+  const [loading, setLoading] = useState(true);
+  const [busyUid, setBusyUid] = useState("");
+  const [error, setError] = useState("");
+  const [envOverride, setEnvOverride] = useState(false);
+  const [currentCode, setCurrentCode] = useState("");
+  const [newCode, setNewCode] = useState("");
+  const [confirmCode, setConfirmCode] = useState("");
+  const [codeBusy, setCodeBusy] = useState(false);
+  const [codeError, setCodeError] = useState("");
+  const [codeSuccess, setCodeSuccess] = useState("");
+
+  const loadUsers = useCallback(async () => {
+    setLoading(true);
+    try {
+      const loaded = await listAppUsersClient();
+      setUsers(loaded);
+      onPendingCountChange(loaded.filter((item) => item.status === "pending").length);
+      setError("");
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Could not load registered users.");
+    } finally {
+      setLoading(false);
+    }
+  }, [onPendingCountChange]);
+
+  useEffect(() => {
+    void loadUsers();
+    void api<{ envOverride?: boolean }>("/api/auth/admin/code-status")
+      .then((res) => setEnvOverride(res.envOverride === true))
+      .catch(() => undefined);
+  }, [loadUsers]);
+
+  async function decide(uid: string, nextStatus: "approved" | "denied") {
+    setBusyUid(uid);
+    setError("");
+    try {
+      await decideAppUserClient(uid, nextStatus);
+      await loadUsers();
+      onToast(nextStatus === "approved"
+        ? "User approved. They can now sign in with Google."
+        : "User access declined.");
+    } catch (decisionError) {
+      setError(decisionError instanceof Error ? decisionError.message : "Could not update user status.");
+    } finally {
+      setBusyUid("");
+    }
+  }
+
+  async function updateStaticAdminCode(event: React.FormEvent) {
+    event.preventDefault();
+    if (!/^\d{6}$/.test(newCode) || newCode !== confirmCode) {
+      setCodeError("Enter the same 6-digit numeric code in both new code fields.");
+      return;
+    }
+    const idToken = firebaseAuth?.currentUser ? await firebaseAuth.currentUser.getIdToken(true) : "";
+    if (!idToken) {
+      setCodeError("Sign in again to update the Admin code.");
+      return;
+    }
+    setCodeBusy(true);
+    setCodeError("");
+    setCodeSuccess("");
+    try {
+      await api("/api/auth/admin/code", {
+        method: "POST",
+        body: JSON.stringify({
+          idToken,
+          currentCode: currentCode.trim(),
+          newCode: newCode.trim(),
+        }),
+      });
+      setCurrentCode("");
+      setNewCode("");
+      setConfirmCode("");
+      setCodeSuccess("Static 6-digit Admin code updated in Firestore DB (adminConfig/access).");
+    } catch (saveError) {
+      setCodeError(saveError instanceof Error ? saveError.message : "Could not update the Admin code.");
+    } finally {
+      setCodeBusy(false);
+    }
+  }
+
+  const pendingCount = users.filter((item) => item.status === "pending").length;
+  const approvedCount = users.filter((item) => item.status === "approved").length;
+  const deniedCount = users.filter((item) => item.status === "denied").length;
+  const visibleUsers = filter === "all" ? users : users.filter((item) => item.status === filter);
+
+  return (
+    <div className="content home-content">
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">ADMINISTRATION · ACCESS CONTROL</div>
+          <h1>Login requests &amp; user approvals</h1>
+          <p>Approve registered Google users so they can sign in, or manage the static 6-digit Admin code stored in Firestore.</p>
+        </div>
+        <div className="heading-actions">
+          <button className="secondary-button" onClick={() => void loadUsers()} disabled={loading}>↻ <span>{loading ? "Refreshing…" : "Refresh"}</span></button>
+        </div>
+      </div>
+
+      <section className="panel admin-panel">
+        <div className="panel-head">
+          <div>
+            <h3>Registered Google users</h3>
+            <span className="panel-subtitle">Users cannot sign in with Google until you approve their request here.</span>
+          </div>
+          <span className={pendingCount ? "admin-alert" : "tag-neutral"}>{pendingCount} PENDING</span>
+        </div>
+
+        <div className="admin-filters" role="tablist" aria-label="Filter users by status">
+          <button type="button" role="tab" aria-selected={filter === "pending"} className={filter === "pending" ? "active" : ""} onClick={() => setFilter("pending")}>Pending ({pendingCount})</button>
+          <button type="button" role="tab" aria-selected={filter === "approved"} className={filter === "approved" ? "active" : ""} onClick={() => setFilter("approved")}>Approved ({approvedCount})</button>
+          <button type="button" role="tab" aria-selected={filter === "denied"} className={filter === "denied" ? "active" : ""} onClick={() => setFilter("denied")}>Declined ({deniedCount})</button>
+          <button type="button" role="tab" aria-selected={filter === "all"} className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>All ({users.length})</button>
+        </div>
+
+        {error && <div className="auth-error" role="alert">{error}</div>}
+        {loading ? (
+          <div className="empty-positions">Loading access requests from Firestore…</div>
+        ) : visibleUsers.length === 0 ? (
+          <div className="empty-positions">
+            {filter === "pending" ? "No pending Google login requests right now." : "No users in this category."}
+          </div>
+        ) : (
+          <div className="admin-registrations">
+            {visibleUsers.map((user) => (
+              <div className="admin-registration" key={user.uid}>
+                <div>
+                  <b>{user.displayName} {user.role === "admin" && <span className="demo-label">ADMIN</span>}</b>
+                  <small>{user.email}</small>
+                </div>
+                <div>
+                  <span className={user.status === "approved" ? "paper-pill" : user.status === "pending" ? "admin-alert" : "tag-neutral"}>{user.status.toUpperCase()}</span>
+                  <small>{user.createdAtMs ? `${new Date(user.createdAtMs).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST` : "—"}</small>
+                </div>
+                <div className="admin-actions">
+                  {user.uid === currentUid ? (
+                    <small className="muted">Current Admin</small>
+                  ) : (
+                    <>
+                      {user.status !== "approved" && (
+                        <button className="primary-button" type="button" disabled={busyUid === user.uid} onClick={() => void decide(user.uid, "approved")}>
+                          {busyUid === user.uid ? "Saving…" : "Approve"}
+                        </button>
+                      )}
+                      {user.status !== "denied" && (
+                        <button className="admin-deny" type="button" disabled={busyUid === user.uid} onClick={() => void decide(user.uid, "denied")}>
+                          {user.status === "approved" ? "Revoke" : "Deny"}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="panel security-panel">
+        <div className="panel-head">
+          <div>
+            <h3>Static 6-digit Admin code</h3>
+            <span className="panel-subtitle">
+              {envOverride
+                ? "Currently managed by the ADMIN_ACCESS_CODE environment secret."
+                : "Stored hashed in Firestore DB (adminConfig/access) and required on the Register tab for Admin login."}
+            </span>
+          </div>
+          <span className="paper-pill">{envOverride ? "ENV SECRET" : "FIRESTORE DB"}</span>
+        </div>
+        {!envOverride && (
+          <form className="pin-form admin-code-form" onSubmit={(event) => void updateStaticAdminCode(event)}>
+            <label>Current 6-digit code
+              <input type="password" inputMode="numeric" autoComplete="current-password" value={currentCode} onChange={(event) => setCurrentCode(event.target.value.replace(/\D/g, "").slice(0, 6))} minLength={6} maxLength={6} required />
+            </label>
+            <label>New 6-digit code
+              <input type="password" inputMode="numeric" autoComplete="new-password" value={newCode} onChange={(event) => setNewCode(event.target.value.replace(/\D/g, "").slice(0, 6))} minLength={6} maxLength={6} required />
+            </label>
+            <label>Confirm new code
+              <input type="password" inputMode="numeric" autoComplete="new-password" value={confirmCode} onChange={(event) => setConfirmCode(event.target.value.replace(/\D/g, "").slice(0, 6))} minLength={6} maxLength={6} required />
+            </label>
+            <button className="secondary-button" type="submit" disabled={codeBusy}>{codeBusy ? "Updating…" : "Update static code"}</button>
+          </form>
+        )}
+        {codeError && <div className="auth-error" role="alert">{codeError}</div>}
+        {codeSuccess && <div className="auth-success" role="status">{codeSuccess}</div>}
+      </section>
+    </div>
+  );
+}
+
+function HomePage({
+  status,
+  positions,
+  paperBalance,
+  totalPaperGain,
+  marketSession,
+  readyStrategyCount,
+  instruments,
+  quotes,
+  pendingRequestCount,
+  requestingAccess,
+  onRequestAccess,
+  onConnect,
+  onNavigate,
+  onRefreshStatus,
+}: {
+  status: AppStatus;
+  positions: AutoOptionPosition[];
+  paperBalance: number;
+  totalPaperGain: number;
+  marketSession: IndianMarketSession;
+  readyStrategyCount: number;
+  instruments: Instrument[];
+  quotes: Record<string, Quote>;
+  pendingRequestCount: number;
+  requestingAccess: boolean;
+  onRequestAccess: () => void;
+  onConnect: () => void;
+  onNavigate: (page: Page) => void;
+  onRefreshStatus: () => void;
+}) {
+  const profile = status.profile;
+  const equityFunds = status.funds?.equity;
+  const commodityFunds = status.funds?.commodity;
+  const accessReq = status.upstoxAccessRequest;
+  const approvalPending = !status.upstoxConnected && accessReq?.status === "pending";
+  return <div className="content home-content">
+    <div className="page-heading"><div><div className="eyebrow">YOUR TRADING WORKSPACE</div><h1>{profile?.user_name ? `Welcome, ${profile.user_name}` : status.user?.displayName ? `Welcome, ${status.user.displayName}` : "Account overview"}</h1><p>{status.user?.email ?? "Signed in with Google."}{status.user?.role === "admin" ? " · Administrator session" : ""} ₹5,00,000 Paper Options engine &amp; Neural Core ready; connect Upstox to enable live broker algo execution.</p></div><button className="primary-button" onClick={onConnect}>{status.upstoxConnected ? "Upstox Account" : approvalPending ? "Approval status" : "Connect Upstox"} <span>→</span></button></div>
+    {status.user?.role === "admin" && (
+      <section className="panel admin-shortcut">
+        <div>
+          <b>Admin access queue</b>
+          <small>{pendingRequestCount > 0 ? `${pendingRequestCount} Google login request${pendingRequestCount === 1 ? "" : "s"} awaiting your approval.` : "No pending Google login requests right now."}</small>
+        </div>
+        <button className="primary-button" onClick={() => onNavigate("admin")}>Open Admin tab <span>→</span></button>
+      </section>
+    )}
+    <section className="home-cards">
+      <div className="panel account-panel"><div className="panel-head"><div><h3>Upstox broker &amp; algo link</h3><span className="panel-subtitle">Connect Upstox to view funds, option chain &amp; enable live algo orders</span></div><span className={status.upstoxConnected ? "paper-pill" : approvalPending ? "admin-alert" : "tag-neutral"}>{status.upstoxConnected ? "CONNECTED" : approvalPending ? "PIN APPROVAL PENDING" : "OPTIONAL"}</span></div>
+        {status.upstoxConnected && profile ? <div className="profile-details"><div><span>NAME</span><b>{profile.user_name ?? "—"}</b></div><div><span>USER ID</span><b>{profile.user_id ?? "—"}</b></div><div><span>LOGIN NUMBER</span><b>{status.user?.phoneNumber ?? "—"}</b></div><div><span>EMAIL</span><b>{profile.email ?? "—"}</b></div><div><span>BROKER</span><b>{profile.broker ?? "Upstox"}</b></div><div><span>EXCHANGES</span><b>{profile.exchanges?.join(", ") || "—"}</b></div><div><span>PRODUCTS</span><b>{profile.products?.join(", ") || "—"}</b></div><div><span>PROJECT ID</span><b>{status.projectId ?? "—"}</b></div></div> : <div className="account-info"><div className="broker-logo">U</div><div><b>Broker account not linked (₹5,00,000 Paper Engine active)</b><small>{approvalPending ? "Approval prompt sent to your Upstox mobile app and WhatsApp. Approve it with your Upstox PIN to link your broker profile, funds, and live algo execution." : "Connect Upstox to unlock your personal broker profile, live margins, option chain, and real-account algo execution toggle."}</small></div></div>}
+        {status.profileError && <div className="connection-warning">{status.profileError}</div>}
+        {!status.upstoxConnected && accessReq?.error && <div className="connection-warning">{accessReq.error}</div>}
+        <div className="account-actions">
+          {!status.upstoxConnected && accessReq?.eligible && <button className="primary-button" onClick={onRequestAccess} disabled={requestingAccess}>{requestingAccess ? "Requesting…" : approvalPending ? "Resend PIN approval request" : "Request Upstox access (PIN)"}</button>}
+          <button className="secondary-button" onClick={onConnect}>{status.upstoxConnected ? "Account, funds & algo setup" : "Connect Upstox & algo guide"}</button>
+          {approvalPending && <button className="secondary-button" onClick={onRefreshStatus}>Check status</button>}
+        </div>
+      </div>
+      <div className="panel account-panel"><div className="panel-head"><div><h3>{status.funds ? "Upstox funds & paper wallet" : "Paper Trading Wallet (₹5 Lakhs)"}</h3><span className="panel-subtitle">{status.funds ? "Live Upstox margin + ₹5,00,000 automated paper balance" : "Automated 1:3+ options wallet · trades execute only during live NSE/BSE hours"}</span></div><span className="paper-pill">{marketSession.isLive ? "MARKET LIVE" : `${readyStrategyCount}/5 SAVED`}</span></div>
+        {status.funds ? <div className="balance-block"><span>EQUITY AVAILABLE MARGIN</span><b>{fmtInr(equityFunds?.available_margin)}</b><div className="profile-details funds-grid"><div><span>PAPER BALANCE</span><b>₹{fmtPrice(paperBalance)}</b></div><div><span>PAPER P&amp;L</span><b className={totalPaperGain >= 0 ? "positive" : "negative"}>{totalPaperGain >= 0 ? "+" : ""}₹{fmtPrice(totalPaperGain)}</b></div><div><span>COMMODITY AVAILABLE</span><b>{fmtInr(commodityFunds?.available_margin)}</b></div><div><span>EQUITY USED</span><b>{fmtInr(equityFunds?.used_margin)}</b></div></div></div> : <div className="balance-block"><span>PAPER TRADING BALANCE</span><b>₹{fmtPrice(paperBalance)}</b><small>Starting capital ₹5,00,000 · Net P&amp;L {totalPaperGain >= 0 ? "+" : ""}₹{fmtPrice(totalPaperGain)} · {marketSession.isLive ? "Live auto-trading active" : marketSession.nextOpenLabel}</small></div>}
+        <div className="home-stat-row"><span>Open auto option trades <b>{positions.length}</b></span><span>Saved strategies <b className="positive">{readyStrategyCount} / {instruments.length || 5}</b></span></div>
+      </div>
+    </section>
+    <section className="panel home-market"><div className="panel-head"><div><h3>Indian market watch</h3><span className="panel-subtitle">Live index quotes feeding the internal 5-index neural strategy loop</span></div><button className="text-button" onClick={() => onNavigate("equity")}>Open Equity &amp; Neural Workspace →</button></div><div className="home-market-grid">{instruments.map((item) => {const quote = quotes?.[item.instrumentKey]; return <div className="home-market-card" key={item.instrumentKey}><span>{item.symbol}</span><b>{quote ? `₹${fmtPrice(quote.lastPrice)}` : "—"}</b><small>{quote ? formatTime(quote.lastTradeTime ?? quote.receivedAt) + " IST" : "Loading quote…"}</small></div>;})}</div>{instruments.length === 0 && <div className="empty-positions">Loading Indian index watch…</div>}</section>
+    <section className="panel onboarding-panel"><div className="onboarding-icon">ⓘ</div><div><h3>Historical Strategy Preparation &amp; Live-Hours Auto Trading</h3><p>Outside market hours, internal models analyze historical candles across NIFTY, SENSEX, BANKNIFTY, MIDCPNIFTY, and FINNIFTY and safely store multi-combination strategies. Once NSE/BSE markets open (Mon–Fri, 09:15–15:30 IST), models evaluate all live combinations and automatically take 1:3+ index option trades on your ₹5,00,000 paper balance (or real Upstox account when enabled).</p></div></section>
+  </div>;
+}
+
+function OptionChainModal({
+  instrument,
+  price,
+  rows,
+  expiries,
+  loading,
+  error,
+  expiry,
+  onExpiryChange,
+  onClose,
+}: {
+  instrument: Instrument;
+  price: number | null;
+  rows: OptionStrike[];
+  expiries: string[];
+  loading: boolean;
+  error: string;
+  expiry: string;
+  onExpiryChange: (expiry: string) => void;
+  onClose: () => void;
+}) {
+  const visibleRows = price === null ? rows : rows.filter((row) => Math.abs(row.strike - price) <= 500);
+  const value = (number: number | null, compact = false) => number === null ? "—" : compact ? fmtCompact(number) : fmtPrice(number);
+  const atTheMoneyStrike = visibleRows.length > 0 && price !== null
+    ? visibleRows.reduce((nearest, item) => Math.abs(item.strike - price) < Math.abs(nearest.strike - price) ? item : nearest).strike
+    : null;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal option-modal" role="dialog" aria-modal="true" aria-labelledby="chain-title">
+    <div className="modal-head"><div><h2 id="chain-title">Upstox option chain · {instrument.symbol}</h2><p>Provider strikes within ±₹500 of the latest underlying quote.</p></div><button className="icon-button" onClick={onClose} aria-label="Close option chain">×</button></div>
+    <div className="chain-controls"><label>Expiry<select value={expiry} onChange={(event) => onExpiryChange(event.target.value)}>{expiries.map((date) => <option value={date} key={date}>{date}</option>)}</select></label><span>Underlying <b>{price === null ? "—" : `₹${fmtPrice(price)}`}</b></span></div>
+    {error && <div className="page-error">{error}</div>}
+    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels"><span>CALL OI</span><span>CALL LTP / GREEKS</span><span>STRIKE</span><span>PUT LTP / GREEKS</span><span>PUT OI</span></div>{visibleRows.map((row) => <div className={`chain-row ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><span>{value(row.call?.oi ?? null, true)}</span><OptionLegCell leg={row.call} format={value} /><b>{fmtPrice(row.strike)}</b><OptionLegCell leg={row.put} format={value} /><span>{value(row.put?.oi ?? null, true)}</span></div>)}</div>}
+    {!loading && !error && visibleRows.length === 0 && <div className="chart-empty">No provider strikes are available in this range. The selected underlying may not support this option-chain endpoint.</div>}
+    <div className="modal-foot">Greeks and market depth appear only when returned by the Upstox option-chain API. This is data display, not a trade recommendation.</div>
+  </section></div>;
+}
+
+function ConnectModal({
+  status,
+  refreshing,
+  requestingAccess,
+  onRequestAccess,
+  onRefresh,
+  onClose,
+  onConnect,
+}: {
+  status: AppStatus;
+  refreshing: boolean;
+  requestingAccess: boolean;
+  onRequestAccess: () => void;
+  onRefresh: () => void;
+  onClose: () => void;
+  onConnect: () => void;
+}) {
+  const configured = status.upstoxOAuthConfigured !== false;
+  const equity = status.funds?.equity;
+  const commodity = status.funds?.commodity;
+  const accessReq = status.upstoxAccessRequest;
+  const approvalPending = !status.upstoxConnected && accessReq?.status === "pending";
+  const redirectMismatch = Boolean(
+    status.upstoxRedirectUri
+    && status.currentOriginCallbackUrl
+    && status.upstoxRedirectUri !== status.currentOriginCallbackUrl,
+  );
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal connect-modal" role="dialog" aria-modal="true" aria-labelledby="connect-title">
+    <div className="modal-head"><div><div className="broker-logo">U</div><h2 id="connect-title">{status.upstoxConnected ? "Upstox account & funds" : approvalPending ? "Approve Upstox access" : "Connect Upstox"}</h2><p>{status.upstoxConnected ? `Connected via Upstox${status.projectId ? ` · Project ${status.projectId}` : ""}` : `Login number: ${status.user?.phoneNumber ?? status.user?.email ?? "Signed-in account"}${status.projectId ? ` · Project ${status.projectId}` : ""}`}</p></div><button className="icon-button" onClick={onClose} aria-label="Close connection dialog">×</button></div>
+    {status.upstoxConnected ? <>
+      <div className="account-modal-section">
+        <div className="account-modal-label">UPSTOX PROFILE</div>
+        <div className="profile-details compact-details">
+          <div><span>NAME</span><b>{status.profile?.user_name ?? "—"}</b></div>
+          <div><span>USER ID</span><b>{status.profile?.user_id ?? "—"}</b></div>
+          <div><span>LOGIN NUMBER</span><b>{status.user?.phoneNumber ?? "—"}</b></div>
+          <div><span>EMAIL</span><b>{status.profile?.email ?? "—"}</b></div>
+          <div><span>BROKER</span><b>{status.profile?.broker ?? "Upstox"}</b></div>
+          <div><span>EXCHANGES</span><b>{status.profile?.exchanges?.join(", ") || "—"}</b></div>
+          <div><span>PRODUCTS</span><b>{status.profile?.products?.join(", ") || "—"}</b></div>
+        </div>
+        {status.profileError && <div className="connection-warning">{status.profileError}</div>}
+      </div>
+      <div className="account-modal-section">
+        <div className="account-modal-label">FUNDS &amp; MARGIN</div>
+        {status.funds ? <div className="profile-details compact-details">
+          <div><span>EQUITY AVAILABLE</span><b>{fmtInr(equity?.available_margin)}</b></div>
+          <div><span>EQUITY USED</span><b>{fmtInr(equity?.used_margin)}</b></div>
+          <div><span>EQUITY PAY-IN</span><b>{fmtInr(equity?.payin_amount)}</b></div>
+          <div><span>EQUITY SPAN / EXPOSURE</span><b>{fmtInr((equity?.span_margin ?? 0) + (equity?.exposure_margin ?? 0))}</b></div>
+          <div><span>COMMODITY AVAILABLE</span><b>{fmtInr(commodity?.available_margin)}</b></div>
+          <div><span>COMMODITY USED</span><b>{fmtInr(commodity?.used_margin)}</b></div>
+        </div> : <div className="connection-warning">{status.fundsError || "Funds & margin data is unavailable from Upstox right now."}</div>}
+      </div>
+      <div className="modal-actions">
+        <button className="secondary-button" onClick={onRefresh} disabled={refreshing}>{refreshing ? "Refreshing…" : "Refresh details"}</button>
+        <button className="primary-button" onClick={onClose}>Close</button>
+      </div>
+    </> : <>
+      <div className="connect-steps">
+        <div><i>1</i><span><b>Register URLs in Upstox Developer Console (My Apps)</b><small>Copy the Redirect URI and Order Postback URL below into your Upstox app settings so OAuth login and live order updates work seamlessly.</small></span></div>
+        <div><i>2</i><span><b>Authorize your Upstox account daily</b><small>Click Sign in with Upstox OAuth (or approve via daily PIN) to store your encrypted Upstox session token on the server until 3:30 AM IST.</small></span></div>
+        <div><i>3</i><span><b>Enable Live Algo Trading</b><small>Once connected, turn on <b>Execute in Real Upstox Account</b> in the Equity workspace so model-triggered 1:3+ index option entries and auto-closes execute directly on Upstox.</small></span></div>
+      </div>
+      {approvalPending && <div className="auth-success">Approval prompt sent to your Upstox app and WhatsApp{accessReq?.authorizationExpiry ? ` (valid until ${formatTime(accessReq.authorizationExpiry)} IST)` : ""}. Approve with your Upstox PIN and this window will connect automatically.</div>}
+      {accessReq?.error && <div className="connection-warning">{accessReq.error}</div>}
+      {status.upstoxRedirectUri && <div className="account-modal-section">
+        <div className="account-modal-label">UPSTOX REDIRECT URI (REGISTER IN MY APPS)</div>
+        <small className="webhook-url">{status.upstoxRedirectUri}</small>
+      </div>}
+      {status.upstoxPostbackUrl && <div className="account-modal-section">
+        <div className="account-modal-label">ORDER POSTBACK WEBHOOK URL (FOR ALGO UPDATES)</div>
+        <small className="webhook-url">{status.upstoxPostbackUrl}</small>
+      </div>}
+      {status.upstoxNotifierUrl && accessReq?.eligible && <div className="account-modal-section">
+        <div className="account-modal-label">UPSTOX NOTIFIER WEBHOOK URL</div>
+        <small className="webhook-url">{status.upstoxNotifierUrl}</small>
+      </div>}
+      {redirectMismatch && <div className="connection-warning">Your <b>UPSTOX_REDIRECT_URI</b> secret is set to <b>{status.upstoxRedirectUri}</b>, which differs from this host’s callback <b>{status.currentOriginCallbackUrl}</b>. Update it in AI Studio Secrets and your Upstox Developer app for browser OAuth login.</div>}
+      {!configured && <div className="connection-warning">Upstox is not configured on the server yet. Add <b>UPSTOX_CLIENT_ID</b> and <b>UPSTOX_CLIENT_SECRET</b> in AI Studio Secrets{status.currentOriginCallbackUrl ? <> and register callback URL <b>{status.currentOriginCallbackUrl}</b> in your Upstox Developer app.</> : "."}</div>}
+      <div className="modal-actions">
+        {accessReq?.eligible && configured && <button className="primary-button" onClick={onRequestAccess} disabled={requestingAccess}>{requestingAccess ? "Sending request…" : approvalPending ? "Resend PIN approval request" : "Request Upstox access (PIN)"}</button>}
+        {approvalPending && <button className="secondary-button" onClick={onRefresh} disabled={refreshing}>{refreshing ? "Checking…" : "Check status"}</button>}
+        <button className={accessReq?.eligible ? "secondary-button" : "primary-button full-button"} onClick={onConnect} disabled={!configured}>{configured ? <>Sign in with Upstox OAuth <span>→</span></> : "Server OAuth secrets required"}</button>
+      </div>
+    </>}
+  </section></div>;
+}
+
+export default App;

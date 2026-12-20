@@ -1,0 +1,6 @@
+{
+  "name": "Chayas Cloud App",
+  "description": "Web application connected to Google Cloud project chayas-518219 with Firebase Authentication and Cloud Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

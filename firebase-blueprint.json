@@ -1,0 +1,218 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private profile document for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the user.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "ModelCheckpoint": {
+      "title": "Live Tick Model Checkpoint",
+      "description": "Serialized per-instrument model checkpoint stored privately per user.",
+      "type": "object",
+      "properties": {
+        "instrumentKey": {
+          "type": "string",
+          "description": "Upstox instrument key for the model.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "state": {
+          "type": "object",
+          "description": "Validated live tick model weights and bounded sample history."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the checkpoint was saved."
+        }
+      },
+      "required": ["instrumentKey", "state", "updatedAt"]
+    },
+    "AppUser": {
+      "title": "Workspace Access Registration",
+      "description": "Google sign-in access request and approval status managed by administrators.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google account.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"],
+          "description": "Workspace role assigned to the account."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "denied"],
+          "description": "Approval status controlling Google sign-in access."
+        },
+        "decidedBy": {
+          "type": "string",
+          "description": "UID of the administrator who last updated approval status.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last approval decision."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the access request was submitted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "Trusted Administrator Record",
+      "description": "Authoritative registry of administrator UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin entry was updated."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "AdminAccessConfig": {
+      "title": "Admin Static Access Code Configuration",
+      "description": "Admin-only document storing the hashed 6-digit static Admin login code.",
+      "type": "object",
+      "properties": {
+        "codeSalt": {
+          "type": "string",
+          "description": "Random salt used for scrypt hashing.",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "codeHash": {
+          "type": "string",
+          "description": "Hex-encoded scrypt hash of the 6-digit static Admin code.",
+          "minLength": 32,
+          "maxLength": 256
+        },
+        "configuredByUid": {
+          "type": "string",
+          "description": "UID of the administrator who configured the static code.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "configuredByEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email of the administrator who configured the static code.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the static Admin code was saved."
+        }
+      },
+      "required": ["codeSalt", "codeHash", "configuredByUid", "configuredByEmail", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents accessible strictly by the owning verified user."
+    },
+    "/users/{userId}/models/{modelId}": {
+      "schema": { "$ref": "#/entities/ModelCheckpoint" },
+      "description": "Private per-instrument live tick model checkpoints accessible strictly by the owning user."
+    },
+    "/appUsers/{userId}": {
+      "schema": { "$ref": "#/entities/AppUser" },
+      "description": "Google sign-in registration requests and approval statuses; readable by owner or admin, listable and approvable strictly by admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authoritative admin UID registry managed strictly by the bootstrapped administrator."
+    },
+    "/adminConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AdminAccessConfig" },
+      "description": "Admin-only configuration storing the hashed 6-digit static Admin login code at /adminConfig/access."
+    }
+  }
+}
