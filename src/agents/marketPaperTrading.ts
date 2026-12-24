@@ -64,7 +64,9 @@ export function createPaperMarketPosition(
   const riskBudget = Math.min(5_000, availableCapital * 0.01);
   const capitalBudget = Math.min(availableCapital * 0.2, 50_000);
   const riskQty = Math.floor(riskBudget / stopDistance / lotSize) * lotSize;
-  const capitalQty = Math.floor(capitalBudget / quote.lastPrice / lotSize) * lotSize;
+  // MCX futures are margined products; reserve a conservative 20% of notional in the paper wallet.
+  const capitalPerUnit = quote.lastPrice * (instrument.group === "commodity" ? 0.2 : 1);
+  const capitalQty = Math.floor(capitalBudget / capitalPerUnit / lotSize) * lotSize;
   const quantity = Math.min(riskQty, capitalQty);
   if (quantity < lotSize) return null;
   const stop = side === "LONG" ? quote.lastPrice - stopDistance : quote.lastPrice + stopDistance;
