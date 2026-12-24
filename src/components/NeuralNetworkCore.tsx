@@ -170,7 +170,7 @@ export function NeuralNetworkCore({
           <div className="nc-visual-stage">
             <span className="nc-lane-pill lane-top">history/ · {candlesLoadedCount} indices · 5m + 1D</span>
             <span className="nc-lane-pill lane-right">combos/ · {combosPassed} passing</span>
-            <span className="nc-lane-pill lane-bottom">execute/ · {marketSession.isLive ? "1:3+ auto live" : "standby · ready"}</span>
+            <span className="nc-lane-pill lane-bottom">execute/ · {liveExecutionActive ? "live route enabled" : marketSession.isLive ? "paper · live route locked" : "standby · ready"}</span>
 
             <svg className="nc-quantum-svg" viewBox="0 0 420 290" role="img" aria-label="Quantum Neural Core and Endless Loop diagram">
               <defs>
@@ -229,7 +229,7 @@ export function NeuralNetworkCore({
               <text x="210" y="137" textAnchor="middle" className="nc-svg-title">CHAYAS</text>
               <text x="210" y="151" textAnchor="middle" className="nc-svg-sub">QUANTUM CORE</text>
               <text x="210" y="165" textAnchor="middle" className="nc-svg-state">
-                {marketSession.isLive ? "LIVE AUTO" : "PREP READY"}
+                {liveExecutionActive ? "LIVE AUTO" : marketSession.isLive ? "PAPER ACTIVE" : "PREP READY"}
               </text>
             </svg>
           </div>
