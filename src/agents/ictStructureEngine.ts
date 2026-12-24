@@ -123,10 +123,10 @@ export function evaluateIctStructure(candles: readonly Candle[], price: number):
     ? bullishFvg ? (last.low + older[0].high) / 2 : (last.high + older[0].low) / 2
     : equilibrium;
   flags.consequentEncroachment = Math.abs(price - consequentEncroachment) <= atr * 0.25;
-  // OHLC/OLHC sequencing is descriptive only: both possible intrabar paths are
-  // retained as flags rather than pretending the bar reveals its true tick path.
-  flags.ohlc = last.close >= last.open;
-  flags.olhc = last.close < last.open;
+  // OHLC/OLHC are intrabar path sequences. A completed OHLCV candle cannot
+  // reveal which extreme occurred first, so do not fabricate either signal.
+  flags.ohlc = false;
+  flags.olhc = false;
 
   const score = clamp(
     (flags.liquiditySweep ? 0.18 : 0) + (flags.displacement ? 0.18 : 0)
@@ -138,7 +138,7 @@ export function evaluateIctStructure(candles: readonly Candle[], price: number):
   const directionalConfirmations = flags.liquiditySweep && flags.displacement
     && flags.marketStructureShift && (flags.fairValueGap || flags.orderBlock);
   const action = directionalConfirmations && bias !== "neutral" && score >= 0.62
-    && (bias === "bullish" ? price <= equilibrium + atr * 0.35 : price >= equilibrium - atr * 0.35)
+    && (bias === "bullish" ? price <= equilibrium + atr * 1.5 : price >= equilibrium - atr * 1.5)
     ? bias === "bullish" ? "LONG" : "SHORT"
     : "HOLD";
   const features = [
