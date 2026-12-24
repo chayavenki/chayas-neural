@@ -2471,9 +2471,12 @@ async function serveApi(request, response, url) {
       }
     }
     try {
+      const previous = await document.get();
+      const previousSettings = previous.exists ? previous.data() : {};
       await document.set({
         uid: session.uid,
         liveAlgoEnabled: body.enabled,
+        liveExitEnabled: body.enabled || previousSettings?.liveExitEnabled === true,
         sessionExpiresAt: session.expiresAt,
         brokerUserId: profileCache.get(session.uid)?.profile?.user_id ?? null,
         updatedAt: FieldValue.serverTimestamp(),
@@ -2494,28 +2497,34 @@ async function serveApi(request, response, url) {
     if (!session || !upstoxLiveTradingIsApproved()) {
       return sendJson(response, 403, { error: "Live order execution is locked until this deployment is approved and configured for Upstox retail algo requirements. Paper mode remains active." });
     }
+    const body = await readJsonBody(request, 16 * 1024);
+    const transactionType = sanitizeShortString(body?.transactionType, 8).toUpperCase();
+    const tag = sanitizeShortString(body?.tag, 20) || "chayas_algo";
+    const isManagedExit = transactionType === "SELL" && tag === "chayas_exit";
     const liveAuthorization = await firestore().collection("brokerSettings").doc(sessionBrokerSettingsId(session)).get();
     const liveSettings = liveAuthorization.exists ? liveAuthorization.data() : {};
-    if (liveSettings?.liveAlgoEnabled !== true
-      || Number(liveSettings?.sessionExpiresAt) !== Number(session.expiresAt)
-      || Number(session.expiresAt) <= Date.now()) {
+    const sameSession = Number(liveSettings?.sessionExpiresAt) === Number(session.expiresAt)
+      && Number(session.expiresAt) > Date.now();
+    const entryAuthorized = sameSession && liveSettings?.liveAlgoEnabled === true;
+    const exitAuthorized = sameSession && liveSettings?.liveExitEnabled === true && isManagedExit;
+    if (!entryAuthorized && !exitAuthorized) {
       return sendJson(response, 403, { error: "Live orders are not authorized for this signed-in session. Enable live trading explicitly or continue in paper mode." });
     }
     const token = resolveSessionUpstoxToken(request, response, session);
     if (!token) {
       return sendJson(response, 401, { error: "Connect your own Upstox account before placing live broker orders." });
     }
-    const body = await readJsonBody(request, 16 * 1024);
     if (body?.liveConfirmed !== true) {
       return sendJson(response, 400, { error: "Live Upstox execution must be explicitly enabled." });
     }
+    if (!entryAuthorized && !isManagedExit) {
+      return sendJson(response, 403, { error: "Live mode is disabled; only managed exit orders are permitted." });
+    }
     const instrumentKey = sanitizeShortString(body?.instrumentKey, 80);
-    const transactionType = sanitizeShortString(body?.transactionType, 8).toUpperCase();
     const orderType = sanitizeShortString(body?.orderType, 16).toUpperCase() || "MARKET";
     const product = sanitizeShortString(body?.product, 4).toUpperCase() || "I";
     const quantity = Number(body?.quantity);
     const price = Number(body?.price) || 0;
-    const tag = sanitizeShortString(body?.tag, 20) || "chayas_algo";
     if (!["BUY", "SELL"].includes(transactionType)) {
       return sendJson(response, 400, { error: "transactionType must be BUY or SELL." });
     }
