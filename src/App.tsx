@@ -154,7 +154,8 @@ type FeedInstrument = {
     indexFF?: { ltpc?: FeedInstrument["ltpc"]; marketOHLC?: { ohlc?: FeedOhlc[] } };
   };
 };
-type StreamMessage = { type: string; status?: FeedStatus; error?: string; currentTs?: unknown; feeds?: Record<string, FeedInstrument> };
+type PortfolioUpdate = { update_type?: string; status?: string; trading_symbol?: string; order_id?: string; transaction_type?: string; filled_quantity?: number | string; status_message?: string };
+type StreamMessage = { type: string; status?: FeedStatus; error?: string; currentTs?: unknown; feeds?: Record<string, FeedInstrument>; update?: PortfolioUpdate };
 
 class ApiError extends Error {
   status: number;
@@ -272,6 +273,8 @@ function App() {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [, setHistoryLoading] = useState(false);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>("disconnected");
+  const [portfolioFeedStatus, setPortfolioFeedStatus] = useState<FeedStatus>("disconnected");
+  const [lastPortfolioUpdate, setLastPortfolioUpdate] = useState<PortfolioUpdate | null>(null);
   const [showChain, setShowChain] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -1207,6 +1210,15 @@ function App() {
           const message = JSON.parse(event.data) as StreamMessage;
           if (message.type === "status") {
             setFeedStatus(message.status ?? "connecting");
+            return;
+          }
+          if (message.type === "portfolio_status") {
+            setPortfolioFeedStatus(message.status ?? "connecting");
+            return;
+          }
+          if (message.type === "portfolio_update") {
+            if (message.update) setLastPortfolioUpdate(message.update);
+            setPortfolioFeedStatus("connected");
             return;
           }
           if (message.type === "error") {
@@ -2415,6 +2427,19 @@ function App() {
                 >
                   {status.upstoxConnected ? "Upstox Account" : "Connect Upstox"} <span>→</span>
                 </button>
+              </div>
+
+              <div className="live-algo-step-divider" aria-hidden="true" />
+              <div className="live-algo-step-info" role="status" aria-live="polite">
+                <span className="live-algo-step-num">↗</span>
+                <div>
+                  <b>Upstox order &amp; portfolio push: {status.upstoxConnected ? portfolioFeedStatus : "disconnected"}</b>
+                  <small>
+                    {lastPortfolioUpdate
+                      ? `Latest: ${lastPortfolioUpdate.update_type ?? "update"} · ${lastPortfolioUpdate.trading_symbol ?? lastPortfolioUpdate.order_id ?? "Upstox"} · ${lastPortfolioUpdate.status ?? "received"}`
+                      : "Order, position and holding updates arrive over Upstox Portfolio Stream Feed."}
+                  </small>
+                </div>
               </div>
 
               <div className="live-algo-step-divider" aria-hidden="true" />
