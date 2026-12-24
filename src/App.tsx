@@ -1583,7 +1583,7 @@ function App() {
               paperMarketOpeningRef.current.add(instrument.instrumentKey);
               try {
                 const candlesRes = await api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: instrument.instrumentKey, timeframe: "5m" })}`);
-                cached = { candles: Array.isArray(candlesRes.candles) ? candlesRes.candles : [], loadedAt: Date.now() };
+                cached = { candles: (Array.isArray(candlesRes.candles) ? candlesRes.candles : []).slice().sort((left, right) => left.time - right.time), loadedAt: Date.now() };
                 paperMarketCandleCacheRef.current.set(instrument.instrumentKey, cached);
               } catch {
                 continue;
@@ -1601,7 +1601,7 @@ function App() {
             if (!dailyCached || Date.now() - dailyCached.loadedAt > 15 * 60_000) {
               try {
                 const dailyRes = await api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: instrument.instrumentKey, timeframe: "1D" })}`);
-                dailyCached = { candles: Array.isArray(dailyRes.candles) ? dailyRes.candles : [], loadedAt: Date.now() };
+                dailyCached = { candles: (Array.isArray(dailyRes.candles) ? dailyRes.candles : []).slice().sort((left, right) => left.time - right.time), loadedAt: Date.now() };
                 paperMarketCandleCacheRef.current.set(dailyCacheKey, dailyCached);
               } catch {
                 continue;
@@ -2281,7 +2281,7 @@ function App() {
                   <div>
                     <h3>{page === "stocks" ? "Stock Options" : "Commodity Options"} Paper Trades</h3>
                     <span className="panel-subtitle">
-                      Automatic 5-minute EMA and breakout signals · 1:3 risk/reward · no broker orders
+                      OI-ranked candidates · 5m breakout + daily trend confirmation · 1:3 risk/reward · paper only
                     </span>
                   </div>
                   <span className="position-count">
@@ -2290,22 +2290,39 @@ function App() {
                 </div>
                 {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length === 0 ? (
                   <div className="empty-positions">
-                    No open paper trades in this category. The scanner waits for a confirmed breakout, fresh market quotes and the applicable market session; it will not force trades when no setup qualifies.
+                    No active trades. The scanner ranks liquid contracts using live OI change and volume, then requires fresh quotes, 5-minute price structure and an agreeing daily trend. Missing OI or history blocks entry.
                   </div>
                 ) : (
-                  <div className="position-list">
+                  <div className="index-gains-grid live-curved-grid" aria-label="Active paper trade tiles">
                     {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).map((position) => {
                       const pnl = (position.currentPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1);
                       return (
-                        <div className="position-row option-pos-row" key={position.id}>
-                          <div><b>{position.symbol}</b><small className="muted"> PAPER · {position.exchange} · {position.optionType} {position.strikePrice ? fmtPrice(position.strikePrice) : ""} · {position.expiry ?? "—"} · {position.quantity} qty</small></div>
-                          <span className="tag-neutral">{position.side}</span>
-                          <span>Entry ₹{fmtPrice(position.entry)}</span>
-                          <span>LTP <b>₹{fmtPrice(position.currentPrice)}</b></span>
-                          <span className="negative">SL ₹{fmtPrice(position.stop)}</span>
-                          <span className="positive">TGT ₹{fmtPrice(position.target)}</span>
-                          <span className={pnl >= 0 ? "positive" : "negative"}><b>{pnl >= 0 ? "+" : ""}₹{fmtPrice(pnl)}</b></span>
-                        </div>
+                        <article className={`live-curved-tile ${pnl >= 0 ? "is-profit" : "is-loss"}`} key={position.id}>
+                          <div className="lct-head">
+                            <div className="lct-symbol-wrap">
+                              <b>{position.symbol}</b>
+                              <span className="lct-spot">{position.optionType} {position.strikePrice ? fmtPrice(position.strikePrice) : ""} · {position.expiry ?? "—"}</span>
+                            </div>
+                            <span className="lct-live-state is-active">PAPER · {position.side}</span>
+                          </div>
+                          <div className="lct-pnl-block">
+                            <strong className={pnl >= 0 ? "positive" : "negative"}>{pnl >= 0 ? "+" : ""}₹{fmtPrice(pnl)}</strong>
+                            <span>{position.quantity} qty · {position.exchange}</span>
+                          </div>
+                          <div className="lct-foot">
+                            <span>Entry ₹{fmtPrice(position.entry)}</span>
+                            <span>LTP ₹{fmtPrice(position.currentPrice)}</span>
+                          </div>
+                          <div className="lct-foot">
+                            <span className="negative">SL ₹{fmtPrice(position.stop)}</span>
+                            <span className="positive">TGT ₹{fmtPrice(position.target)}</span>
+                          </div>
+                          <div className="lct-foot">
+                            <span>OI {position.openInterest ? fmtCompact(position.openInterest) : "—"}</span>
+                            <span>OI Δ {position.oiChange !== undefined ? fmtCompact(position.oiChange) : "—"}</span>
+                            <span>Vol {position.volume ? fmtCompact(position.volume) : "—"}</span>
+                          </div>
+                        </article>
                       );
                     })}
                   </div>
