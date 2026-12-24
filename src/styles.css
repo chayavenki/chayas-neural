@@ -1174,3 +1174,70 @@ html[data-theme="light"] .onboarding-panel p{color:#536981}
 .theme-toggle{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:32px;padding:0 10px;border:1px solid #35465b;border-radius:7px;background:#182435;color:#e5edf8;font-size:11px;font-weight:650;white-space:nowrap}
 .theme-toggle:hover{border-color:#7894bd;background:#213149}
 .theme-toggle span:first-child{font-size:15px;line-height:1}
+
+
+/* Mobile navigation: keep the workspace full-width and use an off-canvas drawer. */
+.mobile-nav-toggle,.mobile-nav-backdrop{display:none}
+@media(max-width:760px){
+  .sidebar{
+    width:min( min(300px, 86vw), 300px);
+    padding:20px 14px 15px;
+    transform:translateX(-105%);
+    transition:transform .22s ease;
+    z-index:30;
+    box-shadow:12px 0 34px rgba(0,0,0,.22);
+    overflow-y:auto;
+    overscroll-behavior:contain;
+  }
+  .sidebar.mobile-nav-open{transform:translateX(0)}
+  .mobile-nav-backdrop{
+    display:block;
+    position:fixed;
+    inset:0;
+    z-index:29;
+    border:0;
+    border-radius:0;
+    background:rgba(8,15,25,.56);
+    cursor:pointer;
+  }
+  .main{margin-left:0;width:100%;min-width:0}
+  .topbar{
+    min-height:58px;
+    height:auto;
+    padding:10px 12px;
+    gap:10px;
+    flex-wrap:wrap;
+  }
+  .mobile-nav-toggle{
+    display:inline-grid;
+    place-items:center;
+    flex:0 0 36px;
+    width:36px;
+    height:36px;
+    border:1px solid var(--stroke);
+    border-radius:8px;
+    background:var(--panel);
+    color:var(--text);
+    font-size:20px;
+    line-height:1;
+  }
+  .breadcrumb{flex:1;min-width:0;gap:6px;font-size:10px}
+  .breadcrumb strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .top-actions{width:100%;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+  .top-actions .market-time{display:none}
+  .top-actions .feed-pill{font-size:8px;padding:5px 6px}
+  .top-actions .profile-topbar-meta b{max-width:76px}
+  .top-actions .theme-toggle{min-height:30px;padding:0 8px;font-size:10px}
+  .top-actions .connect-button{font-size:9px;padding:8px}
+  .content{width:100%;max-width:100%;padding:18px 12px 28px}
+  .notice{margin-left:12px;margin-right:12px;flex-wrap:wrap}
+  .page-heading{gap:12px;align-items:flex-start;flex-wrap:wrap}
+  .heading-actions{max-width:100%;flex-wrap:wrap}
+}
+@media(max-width:420px){
+  .topbar{padding:9px 10px}
+  .top-actions{justify-content:flex-start}
+  .top-actions .feed-pill{max-width:100%;overflow:hidden}
+  .top-actions .profile-topbar-btn{margin-left:auto}
+  .content{padding-left:10px;padding-right:10px}
+}
