@@ -803,6 +803,7 @@ function App() {
           realizedPnl?: number;
           realizedLoss?: number;
           closedTrades?: ClosedOptionTrade[];
+          positions?: AutoOptionPosition[];
         };
         if (typeof wallet.realizedPnl === "number" && Number.isFinite(wallet.realizedPnl)) {
           setRealizedPnl(wallet.realizedPnl);
@@ -812,6 +813,13 @@ function App() {
         }
         if (Array.isArray(wallet.closedTrades)) {
           setClosedTrades(wallet.closedTrades.slice(0, 60));
+        }
+        if (Array.isArray(wallet.positions)) {
+          const safePositions = wallet.positions.filter((position) => position && position.mode === "PAPER"
+            && Number.isFinite(position.entry) && Number.isFinite(position.activeStop)
+            && Number.isFinite(position.activeTarget) && position.quantity > 0);
+          setPositions(safePositions);
+          positionsRef.current = safePositions;
         }
       }
     } catch {
@@ -836,16 +844,16 @@ function App() {
   // Persist paper wallet realized P&L and closed trade history
   useEffect(() => {
     const uid = status?.authenticated ? status.user?.uid : "";
-    if (!uid) return;
+    if (!uid || paperMarketHydratedUid !== uid) return;
     try {
       window.localStorage.setItem(
         `chayas_paper_wallet_v1_${uid}`,
-        JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 60) }),
+        JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 60), positions }),
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [closedTrades, realizedLoss, realizedPnl, status?.authenticated, status?.user?.uid]);
+  }, [closedTrades, positions, paperMarketHydratedUid, realizedLoss, realizedPnl, status?.authenticated, status?.user?.uid]);
 
   useEffect(() => {
     setModelSnapshot(activeInstrument
@@ -1147,7 +1155,7 @@ function App() {
 
   // Load historical 5m + 1D candles across all 5 indices, run 24-combination historical analysis, and save strategies safely
   useEffect(() => {
-    if (!status?.authenticated || groupInstruments.equity.length === 0) return;
+    if (!status?.authenticated || paperMarketHydratedUid !== (status.user?.uid ?? "") || groupInstruments.equity.length === 0) return;
     let disposed = false;
     const uid = status.user?.uid ?? "";
 
@@ -1223,7 +1231,7 @@ function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [groupInstruments.equity, pushNeuralEvent, status?.authenticated, status?.user?.uid]);
+  }, [groupInstruments.equity, paperMarketHydratedUid, pushNeuralEvent, status?.authenticated, status?.user?.uid]);
 
   const executeOptionExit = useCallback(async (position: AutoOptionPosition, exitPrice: number, exitReason: string) => {
     if (closingPositionRef.current.has(position.id)) return;
@@ -1606,7 +1614,8 @@ function App() {
 
         setPositions((current) => current.map((pos) => {
           const liveQuote = quotesMap[pos.instrumentKey];
-          if (!liveQuote || !Number.isFinite(liveQuote.lastPrice) || liveQuote.lastPrice <= 0) return pos;
+          if (!liveQuote || !Number.isFinite(liveQuote.lastPrice) || liveQuote.lastPrice <= 0
+            || !Number.isFinite(liveQuote.receivedAt) || Date.now() - liveQuote.receivedAt > 120_000) return pos;
           const decision = indexDecisions[pos.underlyingKey] ?? null;
           const evalResult = evaluateOptionPositionLifecycle(pos, liveQuote.lastPrice, decision);
           if (evalResult.enhancedJustNow) {
@@ -1621,7 +1630,15 @@ function App() {
             });
           }
           if (evalResult.shouldClose) {
-            exitsToRun.push({ pos: evalResult.updated, price: liveQuote.lastPrice, reason: evalResult.exitReason });
+            const isStopExit = /stop|breakeven/i.test(evalResult.exitReason);
+            const isTargetExit = /target/i.test(evalResult.exitReason);
+            const paperExitPrice = isStopExit ? evalResult.updated.activeStop
+              : isTargetExit ? evalResult.updated.activeTarget : liveQuote.lastPrice;
+            exitsToRun.push({
+              pos: evalResult.updated,
+              price: evalResult.updated.mode === "PAPER" ? paperExitPrice : liveQuote.lastPrice,
+              reason: evalResult.exitReason,
+            });
           }
           return evalResult.updated;
         }));
