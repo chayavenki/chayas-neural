@@ -1196,6 +1196,8 @@ async function serveApi(request, response, url) {
             exitReason: "DAILY_SESSION_CLOSE",
             openedAt: position.openedAt,
             closedAt,
+            modelContext: position.modelContext,
+            modelReview: position.modelReview ?? "UNREVIEWED",
           };
         });
         const dailyMarketCloses = state.marketPositions.filter((position) => position?.mode !== "LIVE_UPSTOX").map((position) => {
@@ -1226,6 +1228,11 @@ async function serveApi(request, response, url) {
     const body = await readJsonBody(request);
     if (!body || body.sessionDate !== currentDay) {
       return sendJson(response, 409, { error: "Paper-trading state belongs to a different IST trading day. Refresh and retry." });
+    }
+    const existingSnapshot = await ref.get();
+    const existingState = existingSnapshot.exists ? existingSnapshot.data() : null;
+    if (existingState?.sessionDate && existingState.sessionDate !== currentDay) {
+      return sendJson(response, 409, { error: "The previous IST paper session needs its midnight close before this wallet can be saved. Reload the wallet to apply rollover." });
     }
     const boundedArray = (value, limit) => Array.isArray(value) ? value.slice(0, limit) : [];
     const positions = boundedArray(body.positions, 200).filter((position) => position && position.mode === "PAPER");
