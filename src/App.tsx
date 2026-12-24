@@ -54,6 +54,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore } from "./components/NeuralNetworkCore";
+import { createPaperMarketPosition, getPaperMarketSignal, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
@@ -260,6 +261,12 @@ function App() {
   const [liveAlgoExpanded, setLiveAlgoExpanded] = useState(false);
   const [positions, setPositions] = useState<AutoOptionPosition[]>([]);
   const [closedTrades, setClosedTrades] = useState<ClosedOptionTrade[]>([]);
+  const [paperMarketPositions, setPaperMarketPositions] = useState<PaperMarketPosition[]>([]);
+  const [closedPaperMarketTrades, setClosedPaperMarketTrades] = useState<ClosedPaperMarketTrade[]>([]);
+  const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);
+  const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
+  const paperMarketOpeningRef = useRef(new Set<string>());
+  paperMarketPositionsRef.current = paperMarketPositions;
   const [indexDecisions, setIndexDecisions] = useState<Record<string, InterModelDecision>>({});
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
   const [, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
@@ -760,6 +767,12 @@ function App() {
           preparedStrategiesRef.current = parsed;
         }
       }
+      const savedMarketRaw = window.localStorage.getItem(`chayas_market_paper_v1_${uid}`);
+      if (savedMarketRaw) {
+        const marketWallet = JSON.parse(savedMarketRaw) as { positions?: PaperMarketPosition[]; closedTrades?: ClosedPaperMarketTrade[] };
+        if (Array.isArray(marketWallet.positions)) setPaperMarketPositions(marketWallet.positions);
+        if (Array.isArray(marketWallet.closedTrades)) setClosedPaperMarketTrades(marketWallet.closedTrades.slice(0, 100));
+      }
       const savedWalletRaw = window.localStorage.getItem(`chayas_paper_wallet_v1_${uid}`);
       if (savedWalletRaw) {
         const wallet = JSON.parse(savedWalletRaw) as {
@@ -781,6 +794,15 @@ function App() {
       // Ignore malformed localStorage cache
     }
   }, [status?.authenticated, status?.user?.uid]);
+
+  // Persist independent cash-equity and MCX paper positions/history
+  useEffect(() => {
+    const uid = status?.authenticated ? status.user?.uid : "";
+    if (!uid) return;
+    try {
+      window.localStorage.setItem(`chayas_market_paper_v1_${uid}`, JSON.stringify({ positions: paperMarketPositions, closedTrades: closedPaperMarketTrades.slice(0, 100) }));
+    } catch { /* Ignore local storage quota errors */ }
+  }, [closedPaperMarketTrades, paperMarketPositions, status?.authenticated, status?.user?.uid]);
 
   // Persist paper wallet realized P&L and closed trade history
   useEffect(() => {
