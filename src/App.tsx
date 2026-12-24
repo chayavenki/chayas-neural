@@ -371,7 +371,7 @@ function App() {
   const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
   const activeInstruments = groupInstruments[currentGroup];
   const algoTileInstruments: Instrument[] = currentGroup === "equity"
-    ? groupInstruments.equity
+    ? groupInstruments.equity.filter((item) => positions.some((position) => position.underlyingKey === item.instrumentKey) || closedTrades.some((trade) => trade.underlyingKey === item.instrumentKey || trade.underlyingSymbol === item.symbol))
     : Array.from(new Map([
         ...paperMarketPositions.filter((position) => position.group === currentGroup).map((position) => [position.instrumentKey, { instrumentKey: position.instrumentKey, symbol: position.symbol }] as const),
         ...closedPaperMarketTrades.filter((trade) => trade.group === currentGroup).map((trade) => [trade.instrumentKey, { instrumentKey: trade.instrumentKey, symbol: trade.symbol }] as const),
@@ -2843,7 +2843,7 @@ function App() {
               </div>
 
               <div className="index-gains-grid live-curved-grid" aria-label="Live per-market paper profit and loss tiles">
-                {algoTileInstruments.map((item) => {
+                {algoTileInstruments.length === 0 ? <div className="empty-positions">No trades have been taken in this market yet. Tiles will appear automatically when the algo opens a trade and will retain that market’s closed-trade P&amp;L.</div> : algoTileInstruments.map((item) => {
                   const idxClosed = currentGroup === "equity"
                     ? closedTrades.filter((trade) => trade.underlyingKey === item.instrumentKey || trade.underlyingSymbol === item.symbol)
                     : closedPaperMarketTrades.filter((trade) => trade.group === currentGroup && trade.instrumentKey === item.instrumentKey);
