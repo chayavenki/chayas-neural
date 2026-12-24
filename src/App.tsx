@@ -2019,7 +2019,7 @@ function App() {
               totalLabeledTicks={totalLabeledTicks}
               openPositionsCount={positions.length}
               paperBalance={paperBalance}
-              liveUpstoxActive={Boolean(liveUpstoxTrading && status.upstoxConnected)}
+              liveExecutionActive={Boolean(liveUpstoxTrading && status.upstoxConnected)}
             />
 
             <section className="panel unified-algo-panel" aria-label="Algo and Paper Trade">
