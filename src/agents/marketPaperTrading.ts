@@ -178,3 +178,23 @@ export function confirmsDailyTrend(candles: Candle[], side: "LONG" | "SHORT"): b
   const latest = closes[closes.length - 1];
   return side === "LONG" ? fast > slow && latest > slow : fast < slow && latest < slow;
 }
+
+
+/** Both online models must be mature and agree before a paper entry is allowed. */
+export function confirmsLiveModel(
+  snapshot: {
+    labeledSamples: number;
+    neuralUpProbability: number | null;
+    logisticUpProbability: number | null;
+  } | null,
+  side: "LONG" | "SHORT",
+): boolean {
+  if (!snapshot || snapshot.labeledSamples < 100
+    || snapshot.neuralUpProbability === null || snapshot.logisticUpProbability === null) return false;
+  const neural = snapshot.neuralUpProbability;
+  const logistic = snapshot.logisticUpProbability;
+  if (!Number.isFinite(neural) || !Number.isFinite(logistic) || Math.abs(neural - logistic) > 0.15) return false;
+  return side === "LONG"
+    ? neural >= 0.55 && logistic >= 0.55
+    : neural <= 0.45 && logistic <= 0.45;
+}
