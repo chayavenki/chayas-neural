@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import testCase from "node:test";
-import { evaluateIctStructure, PaperTradeStructureLearner } from "./ictStructureEngine";
+import { evaluateIctStructure, PaperTradeStructureLearner } from "./ictStructureEngine.ts";
 
 function bullishSweepCandles() {
   const candles = Array.from({ length: 34 }, (_, index) => {
