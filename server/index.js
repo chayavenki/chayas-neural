@@ -374,14 +374,6 @@ const indexAliases = [
   { symbol: "FINNIFTY", name: "Nifty Fin Service" },
 ];
 
-const commodityAliases = [
-  { symbol: "CRUDEOIL", name: "Crude Oil", contractPrefix: "CRUDEOIL FUT" },
-  { symbol: "NATURALGAS", name: "Natural Gas", contractPrefix: "NATURALGAS FUT" },
-  { symbol: "GOLD", name: "Gold", contractPrefix: "GOLD FUT" },
-  { symbol: "SILVER", name: "Silver", contractPrefix: "SILVER FUT" },
-  { symbol: "COPPER", name: "Copper", contractPrefix: "COPPER FUT" },
-];
-
 const feedSchema = `
 syntax = "proto3";
 package com.upstox.marketdatafeederv3udapi.rpc.proto;
