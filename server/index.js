@@ -1464,7 +1464,7 @@ async function serveApi(request, response, url) {
     }
     loginAttempts.delete(clientIp(request));
     const identity = clientIdentity(decoded, { record, role: "user", pinConfigured: false });
-    const expiresAt = sessionExpiry(Date.now(), decoded.auth_time, decoded.exp);
+    const expiresAt = sessionExpiry(Date.now(), decoded.auth_time);
     const maxAge = Math.floor((expiresAt - Date.now()) / 1000);
     if (maxAge <= 0) return sendJson(response, 401, { error: "The sign-in token has expired. Sign in again." });
     setCookie(response, appCookie, appSessionValue(decoded.uid, expiresAt, identity), maxAge, request);
@@ -1619,7 +1619,7 @@ async function serveApi(request, response, url) {
       role: "admin",
       pinConfigured: true,
     });
-    const expiresAt = sessionExpiry(Date.now(), decoded.auth_time, decoded.exp);
+    const expiresAt = sessionExpiry(Date.now(), decoded.auth_time);
     const maxAge = Math.floor((expiresAt - Date.now()) / 1000);
     if (maxAge <= 0) return sendJson(response, 401, { error: "The sign-in token has expired. Sign in again." });
     setCookie(response, appCookie, appSessionValue(decoded.uid, expiresAt, identity), maxAge, request);
