@@ -331,13 +331,17 @@ function App() {
     ? quoteChange / quote.previousClose * 100
     : null;
   const price = quote?.lastPrice ?? null;
-  const openRisk = positions.reduce((total, position) => total + position.risk, 0);
+  const openRisk = positions.reduce((total, position) => total + position.risk, 0)
+    + paperMarketPositions.reduce((total, position) => total + position.risk, 0);
   const openUnrealizedPnl = positions.reduce((total, pos) => total + (pos.currentPrice - pos.entry) * pos.quantity, 0);
-  const deployedCapital = positions.reduce((total, pos) => total + pos.entry * pos.quantity, 0);
-  const paperBalance = Number((INITIAL_PAPER_BALANCE + realizedPnl + openUnrealizedPnl).toFixed(2));
-  const totalPaperGain = Number((realizedPnl + openUnrealizedPnl).toFixed(2));
+  const marketPaperRealizedPnl = closedPaperMarketTrades.reduce((total, trade) => total + trade.pnl, 0);
+  const marketPaperUnrealizedPnl = paperMarketPositions.reduce((total, pos) => total + (pos.currentPrice - pos.entry) * pos.quantity * (pos.side === "LONG" ? 1 : -1), 0);
+  const deployedCapital = positions.reduce((total, pos) => total + pos.entry * pos.quantity, 0)
+    + paperMarketPositions.reduce((total, pos) => total + pos.entry * pos.quantity * (pos.group === "commodity" ? 0.2 : 1), 0);
+  const paperBalance = Number((INITIAL_PAPER_BALANCE + realizedPnl + marketPaperRealizedPnl + openUnrealizedPnl + marketPaperUnrealizedPnl).toFixed(2));
+  const totalPaperGain = Number((realizedPnl + marketPaperRealizedPnl + openUnrealizedPnl + marketPaperUnrealizedPnl).toFixed(2));
   const totalPaperGainPct = (totalPaperGain / INITIAL_PAPER_BALANCE) * 100;
-  const availablePaperCapital = Math.max(0, Number((INITIAL_PAPER_BALANCE + realizedPnl - deployedCapital).toFixed(2)));
+  const availablePaperCapital = Math.max(0, Number((INITIAL_PAPER_BALANCE + realizedPnl + marketPaperRealizedPnl - deployedCapital).toFixed(2)));
   const remainingDailyBudget = Math.max(0, INTERNAL_DAILY_LOSS_LIMIT - realizedLoss - openRisk);
   const dailyGatePass = realizedLoss + openRisk <= INTERNAL_DAILY_LOSS_LIMIT;
   const quoteFresh = quote !== null && Date.now() - quote.receivedAt < 60_000;
