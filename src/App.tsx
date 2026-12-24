@@ -803,7 +803,10 @@ function App() {
         const current = await refreshStatus();
         if (current?.authenticated && current.user?.uid === user.uid) {
           accountUidRef.current = user.uid;
-        } else {
+        } else if (current && (!current.authenticated || current.user?.uid !== user.uid)) {
+          // Only sign out after a successful status response confirms that this
+          // Firebase user has no matching app session. A network/server failure
+          // returns null and must not be treated as an authentication failure.
           if (accountUidRef.current) {
             await flushModelCheckpoints();
             accountUidRef.current = "";
