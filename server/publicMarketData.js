@@ -1,3 +1,5 @@
+import { resolveQuoteFromProviders } from "./marketDataProviders.js";
+
 const YAHOO_HOSTS = [
   "https://query1.finance.yahoo.com",
   "https://query2.finance.yahoo.com",
@@ -262,13 +264,15 @@ async function fetchSinglePublicQuote(instrument) {
     return cached.quote;
   }
   const yahooSymbol = resolveYahooSymbol(instrument);
-  let quote = null;
-  if (yahooSymbol) {
-    quote = await fetchYahooQuote(key, yahooSymbol);
-  }
-  if (!quote) {
-    quote = await fetchUpstoxPublicCandleQuote(key);
-  }
+  const providers = {
+    yahoo: yahooSymbol ? () => fetchYahooQuote(key, yahooSymbol) : async () => null,
+    upstoxPublic: () => fetchUpstoxPublicCandleQuote(key),
+  };
+  const preferredOrder = String(process.env.MARKET_DATA_PROVIDER_ORDER || "yahoo,upstoxPublic")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+  const quote = await resolveQuoteFromProviders(instrument, providers, preferredOrder);
   if (quote) {
     quoteCache.set(key, { quote, fetchedAt: Date.now() });
   }
