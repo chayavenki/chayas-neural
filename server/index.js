@@ -908,10 +908,10 @@ async function getInstrumentCatalog(group, query = "") {
       if (row.segment !== "MCX_FO" || String(row.instrument_type).toUpperCase() !== "FUT") continue;
       const product = String(row.underlying_symbol ?? row.trading_symbol ?? "")
         .toUpperCase().replace(/[^A-Z0-9]/g, "");
-      const expiry = instrumentExpiryMs(row.expiry, group);
+      const expiry = instrumentExpiryMs(row.expiry, group === "commodity-futures" ? "commodity" : group);
       if (!product || !Number.isFinite(expiry) || expiry <= now) continue;
       const current = nextByProduct.get(product);
-      if (!current || expiry < instrumentExpiryMs(current.expiry)) nextByProduct.set(product, row);
+      if (!current || expiry < instrumentExpiryMs(current.expiry, "commodity")) nextByProduct.set(product, row);
     }
     return [...nextByProduct.values()]
       .sort((left, right) => String(left.underlying_symbol ?? left.trading_symbol ?? "")
