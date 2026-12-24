@@ -1054,7 +1054,9 @@ function App() {
             const tickModel = modelSetRef.current.get(instrumentKey) ?? new LiveTickModels(instrumentKey);
             modelSetRef.current.set(instrumentKey, tickModel);
             const model = tickModel.observe(lastPrice, tickTime);
-            scheduleModelSave(instrumentKey, tickModel);
+            const isCoreInstrument = instrumentKey === activeInstrument.instrumentKey
+              || groupInstruments.equity.some((item) => item.instrumentKey === instrumentKey);
+            if (isCoreInstrument) scheduleModelSave(instrumentKey, tickModel);
             if (instrumentKey === activeInstrument.instrumentKey) setModelSnapshot(model);
             let tickSum = 0;
             for (const m of modelSetRef.current.values()) tickSum += m.snapshot().labeledSamples;
@@ -1077,23 +1079,25 @@ function App() {
               lastTradeTime: tradeTs !== null ? (tradeTs > 1e14 ? tradeTs / 1e6 : tradeTs) : tickTime,
               receivedAt: Date.now(),
             };
-            let coordinator = agentCoordinatorsRef.current.get(instrumentKey);
-            if (!coordinator) {
-              coordinator = new MarketAgentCoordinator();
-              agentCoordinatorsRef.current.set(instrumentKey, coordinator);
+            if (isCoreInstrument) {
+              let coordinator = agentCoordinatorsRef.current.get(instrumentKey);
+              if (!coordinator) {
+                coordinator = new MarketAgentCoordinator();
+                agentCoordinatorsRef.current.set(instrumentKey, coordinator);
+              }
+              const contextCandles = instrumentKey === activeInstrument.instrumentKey ? candlesRef.current : [];
+              void coordinator.analyze({
+                instrumentKey,
+                price: lastPrice,
+                time: tickTime,
+                candles: [...contextCandles],
+                quote: nextQuote,
+                model,
+              }, (analysis) => {
+                agentAnalysesRef.current.set(instrumentKey, analysis);
+                if (instrumentKey === activeInstrument.instrumentKey) setAgentAnalysis(analysis);
+              });
             }
-            const contextCandles = instrumentKey === activeInstrument.instrumentKey ? candlesRef.current : [];
-            void coordinator.analyze({
-              instrumentKey,
-              price: lastPrice,
-              time: tickTime,
-              candles: [...contextCandles],
-              quote: nextQuote,
-              model,
-            }, (analysis) => {
-              agentAnalysesRef.current.set(instrumentKey, analysis);
-              if (instrumentKey === activeInstrument.instrumentKey) setAgentAnalysis(analysis);
-            });
             if (instrumentKey === activeInstrument.instrumentKey) {
               quoteRef.current = nextQuote;
               setQuote(nextQuote);
