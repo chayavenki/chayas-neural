@@ -217,6 +217,7 @@ function App() {
     try { window.localStorage.setItem("chayas_theme", theme); } catch { /* storage may be unavailable */ }
   }, [theme]);
   const [page, setPage] = useState<Page>("equity");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [firebaseAuth, setFirebaseAuth] = useState<Auth | null>(null);
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -1682,6 +1683,7 @@ function App() {
   function choosePage(next: Page) {
     setPage(next);
     setSearch("");
+    setMobileNavOpen(false);
   }
 
   function switchAuthMode(nextMode: "signin" | "signup") {
@@ -2109,7 +2111,8 @@ function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      {mobileNavOpen && <button type="button" className="mobile-nav-backdrop" aria-label="Close navigation menu" onClick={() => setMobileNavOpen(false)} />}
+      <aside className={`sidebar${mobileNavOpen ? " mobile-nav-open" : ""}`} aria-label="Main sidebar">
         <div className="brand"><div className="brand-mark">C</div><div><strong>Chayas</strong><small>INDIA MARKETS · AI ANALYSIS</small></div></div>
         <div className="side-label">WORKSPACE</div>
         <nav className="main-nav" aria-label="Main navigation">
@@ -2133,6 +2136,7 @@ function App() {
 
       <main className="main">
         <header className="topbar">
+          <button type="button" className="mobile-nav-toggle" aria-label={mobileNavOpen ? "Close navigation menu" : "Open navigation menu"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen((open) => !open)}><span aria-hidden="true">{mobileNavOpen ? "×" : "☰"}</span></button>
           <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{currentPageTitle}</strong></div>
           <div className="top-actions">
             <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`} title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}><span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span><span>{theme === "light" ? "Dark" : "Light"} mode</span></button>
