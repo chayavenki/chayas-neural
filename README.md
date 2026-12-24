@@ -1,6 +1,6 @@
 # Chayas
 
-Chayas is an India-market analysis and paper-trading workspace backed by Upstox market data. It supports Firebase sign-in/sign-up with Google or mobile SMS verification, Upstox OAuth, live quotes and ticks, historical candles, option-chain responses, and paper-only position simulation. It does not submit broker orders or generate sample prices.
+Chayas is an India-market analysis and paper-trading workspace with a broker-independent public quote path and an optional authenticated Upstox integration. It supports Firebase sign-in/sign-up with Google or mobile SMS verification, live quotes and ticks, historical candles, option-chain responses, and paper-only position simulation. Public quote ingestion can operate without connecting a broker; authenticated broker streaming and broker-specific account features remain optional.
 
 ## Application name and URL
 
@@ -10,6 +10,14 @@ Chayas is an India-market analysis and paper-trading workspace backed by Upstox 
 - Requested AI Studio URL: `https://chayas.ai.studio/`
 
 The free `.ai.studio` subdomain is assigned from the app's Google AI Studio **Publish** panel and is first-come, first-served. Claim `chayas` there and publish the app to activate the requested URL. Until then, use the generated Cloud Run URL. Set `APP_BASE_URL` and `UPSTOX_REDIRECT_URI` to the final public origin.
+
+## Market-data providers
+
+- The public quote path is broker-independent and does not require a broker login. It uses a provider adapter registry in `server/marketDataProviders.js`.
+- The default public quote order is Yahoo Finance chart data, followed by Upstox public candles as a fallback. Set `MARKET_DATA_PROVIDER_ORDER` to a comma-separated list of registered adapter names to change the order (default: `yahoo,upstoxPublic`).
+- To add another source, implement an adapter that accepts an instrument descriptor and returns a quote containing a positive `lastPrice` (and preferably `source`, `receivedAt`, OHLC, and volume fields), then register it in `fetchSinglePublicQuote` in `server/publicMarketData.js`. A failed adapter is skipped so the next provider can be tried.
+- The authenticated Upstox websocket and Upstox historical-candle/option-chain endpoints are still provider-specific optional integrations. Replacing those requires implementing matching streaming, candle, instrument-master, and option-chain adapters; the public quote adapter alone does not replace those broker features.
+- Public quotes are third-party market data and may be delayed, rate-limited, or unavailable. The application should surface provider/source timestamps and must not treat missing data as a valid zero price.
 
 ## Firebase setup
 
