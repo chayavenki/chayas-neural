@@ -1882,11 +1882,11 @@ function App() {
           setClosedPaperMarketTrades((current) => [...newlyClosed, ...current].slice(0, 500));
           setMarketRealizedPnl((current) => Number((current + newlyClosed.reduce((sum, trade) => sum + trade.pnl, 0)).toFixed(2)));
           for (const trade of newlyClosed) {
-            setMessage(`PAPER ${trade.exitReason === "TARGET" ? "target reached" : "stop loss"}: ${trade.symbol} ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`);
+            setMessage(`PAPER ${trade.exitReason === "TARGET" ? "target reached" : trade.exitReason === "EXPIRED_CONTRACT" ? "contract expired" : "stop loss"}: ${trade.symbol} ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`);
             pushNeuralEvent({
               tag: "TRADE",
               symbol: trade.symbol,
-              headline: `Paper ${trade.exitReason === "TARGET" ? "target hit" : "stop hit"} · ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`,
+              headline: `Paper ${trade.exitReason === "TARGET" ? "target hit" : trade.exitReason === "EXPIRED_CONTRACT" ? "contract expired" : "stop hit"} · ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`,
               detail: `${trade.group === "stocks" ? "NSE/BSE stock options" : "MCX commodity options"} · ${trade.optionType} · ${trade.side} · ${trade.quantity} qty`,
             });
           }
