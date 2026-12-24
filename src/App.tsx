@@ -304,15 +304,15 @@ function App() {
   indexQuoteRef.current = indexQuotes;
   quoteRef.current = quote;
   candlesRef.current = candles;
+  const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
+  const activeInstruments = groupInstruments[currentGroup];
   const activeInstrument = useMemo(
-    () => Object.values(groupInstruments).flat().find((item) => item.instrumentKey === selectedKey) ?? null,
-    [groupInstruments, selectedKey],
+    () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
+    [activeInstruments, selectedKey],
   );
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
-  const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
-  const activeInstruments = groupInstruments[currentGroup];
   const filteredInstruments = activeInstruments;
   const quoteChange = quote?.netChange ?? (
     quote?.previousClose !== null && quote?.previousClose !== undefined
