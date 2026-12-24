@@ -217,7 +217,6 @@ function App() {
     try { window.localStorage.setItem("chayas_theme", theme); } catch { /* storage may be unavailable */ }
   }, [theme]);
   const [page, setPage] = useState<Page>("equity");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [firebaseAuth, setFirebaseAuth] = useState<Auth | null>(null);
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -1683,7 +1682,6 @@ function App() {
   function choosePage(next: Page) {
     setPage(next);
     setSearch("");
-    setMobileNavOpen(false);
   }
 
   function switchAuthMode(nextMode: "signin" | "signup") {
@@ -2111,58 +2109,25 @@ function App() {
 
   return (
     <div className="app-shell">
-      {mobileNavOpen && <button type="button" className="mobile-nav-backdrop" aria-label="Close navigation menu" onClick={() => setMobileNavOpen(false)} />}
-      <aside className={`sidebar${mobileNavOpen ? " mobile-nav-open" : ""}`} aria-label="Main sidebar">
-        <div className="brand"><div className="brand-mark">C</div><div><strong>Chayas</strong><small>INDIA MARKETS · AI ANALYSIS</small></div></div>
-        <div className="side-label">WORKSPACE</div>
-        <nav className="main-nav" aria-label="Main navigation">
-          <NavButton active={page === "home"} icon="⌂" label="Home" onClick={() => choosePage("home")} />
-          <NavButton active={page === "equity"} icon="◫" label="Equity" onClick={() => choosePage("equity")} />
-          <NavButton active={page === "stocks"} icon="▤" label="Stock Options" onClick={() => choosePage("stocks")} />
-          <NavButton active={page === "commodity"} icon="◇" label="Commodity Options" onClick={() => choosePage("commodity")} />
-          {isAdminUser && (
-            <NavButton
-              active={page === "admin"}
-              icon="⛨"
-              label={pendingRequestCount > 0 ? `Admin (${pendingRequestCount})` : "Admin"}
-              onClick={() => choosePage("admin")}
-            />
-          )}
-        </nav>
-        <div className="sidebar-spacer" />
-        <button className="sidebar-logout" onClick={() => void logout()}>Sign out</button>
-        <div className="sidebar-foot">{liveUpstoxTrading && status.upstoxConnected ? "Upstox live algo enabled" : "₹5.00L Paper · Auto 1:3+"}</div>
-      </aside>
-
       <main className="main">
         <header className="topbar">
-          <button type="button" className="mobile-nav-toggle" aria-label={mobileNavOpen ? "Close navigation menu" : "Open navigation menu"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen((open) => !open)}><span aria-hidden="true">{mobileNavOpen ? "×" : "☰"}</span></button>
-          <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{currentPageTitle}</strong></div>
+          <div className="brand topbar-brand"><div className="brand-mark">C</div><div><strong>Chayas</strong><small>INDIA MARKETS · AI ANALYSIS</small></div></div>
+          <nav className="main-nav header-nav" aria-label="Main navigation">
+            <NavButton active={page === "home"} icon="⌂" label="Overview" onClick={() => choosePage("home")} />
+            <NavButton active={page === "equity"} icon="◫" label="Equity Indices" onClick={() => choosePage("equity")} />
+            <NavButton active={page === "stocks"} icon="▤" label="Stock Options" onClick={() => choosePage("stocks")} />
+            <NavButton active={page === "commodity"} icon="◇" label="Commodity Options" onClick={() => choosePage("commodity")} />
+            {isAdminUser && <NavButton active={page === "admin"} icon="⛨" label={pendingRequestCount > 0 ? `Admin (${pendingRequestCount})` : "Admin"} onClick={() => choosePage("admin")} />}
+          </nav>
           <div className="top-actions">
             <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`} title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}><span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span><span>{theme === "light" ? "Dark" : "Light"} mode</span></button>
             <span className={`feed-pill ${marketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {marketSession.isLive ? liveBadge : marketSession.statusLabel}</span>
             <span className="market-time">{marketSession.istTimeLabel}</span>
-            <button
-              type="button"
-              className="profile-topbar-btn"
-              onClick={() => setShowProfile(true)}
-              aria-label="Open user profile"
-            >
+            <button type="button" className="profile-topbar-btn" onClick={() => setShowProfile(true)} aria-label="Open user profile">
               <span className="profile-topbar-avatar" aria-hidden="true">
-                {(status.user?.photoURL || firebaseAuth?.currentUser?.photoURL) ? (
-                  <img
-                    src={status.user?.photoURL ?? firebaseAuth?.currentUser?.photoURL ?? ""}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  String(status.user?.displayName || status.user?.email || "A").slice(0, 1).toUpperCase()
-                )}
+                {(status.user?.photoURL || firebaseAuth?.currentUser?.photoURL) ? <img src={status.user?.photoURL ?? firebaseAuth?.currentUser?.photoURL ?? ""} alt="" referrerPolicy="no-referrer" /> : String(status.user?.displayName || status.user?.email || "A").slice(0, 1).toUpperCase()}
               </span>
-              <span className="profile-topbar-meta">
-                <b>{status.user?.displayName ?? status.user?.email?.split("@")[0] ?? "Account"}</b>
-                <small className={isAdminUser ? "role-admin-text" : "role-user-text"}>{isAdminUser ? "Admin" : "User"}</small>
-              </span>
+              <span className="profile-topbar-meta"><b>{status.user?.displayName ?? status.user?.email?.split("@")[0] ?? "Account"}</b><small className={isAdminUser ? "role-admin-text" : "role-user-text"}>{isAdminUser ? "Admin" : "User"}</small></span>
             </button>
             <button className="connect-button" onClick={() => setShowConnect(true)}>{status.upstoxConnected ? "Upstox Account" : "Connect Upstox"} <span>↗</span></button>
           </div>
