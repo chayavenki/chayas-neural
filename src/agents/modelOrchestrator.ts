@@ -83,6 +83,7 @@ export interface InterModelDecision {
   combinationsMatched: number;
   combinationsEvaluated: number;
   updatedAt: number;
+  ictStructure?: IctStructureSnapshot;
 }
 
 export interface AutoOptionPosition {
@@ -747,6 +748,7 @@ export function runInternalModelBus({
     combinationsMatched: preparedStrategy?.passingCombinations ?? 0,
     combinationsEvaluated: preparedStrategy?.combinationsTested ?? 0,
     updatedAt: now,
+    ictStructure,
   };
 }
 
