@@ -61,33 +61,14 @@ export function NeuralNetworkCore({
     commodity: "Commodity options",
   };
   const intervals: Record<MarketGroup, string> = { equity: "6 sec", stocks: "15 sec", commodity: "15 sec" };
-  const loopCards = (["equity", "stocks", "commodity"] as MarketGroup[]).map((group) => {
-    const loop = engineLoops[group];
-    const inScope = group === "equity" || group === marketGroup;
-    const state = !authenticated
-      ? "AUTH REQUIRED"
-      : !inScope
-        ? "ON TAB"
-        : loop.phase === "ERROR"
-          ? "ERROR"
-          : loop.phase === "WAITING"
-            ? "WAITING"
-            : loop.phase === "SCANNING" || loop.phase === "ANALYZING"
-              ? "RUNNING"
-              : loop.cycleCount > 0
-                ? "ACTIVE"
-                : "STARTING";
-    const lastRun = loop.lastCycleAt
-      ? new Date(loop.lastCycleAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit" })
-      : "Not run yet";
-    return { group, loop, state, lastRun, inScope };
-  });
-  const currentStrategyValue = marketGroup === "equity"
-    ? `${readyStrategies.length} / ${strategyList.length}`
-    : `${selectedLoop.candidateCount} ranked`;
-  const currentStrategyDetail = marketGroup === "equity"
-    ? `${activeSignals} active signals · ${waitingStrategies} waiting · ${unqualifiedStrategies} no qualified edge · ${combosPassed}/${combosTested} passing combinations`
-    : "OI ranking only; entry also requires fresh quotes, 5m structure, daily trend and neural confirmation";
+  const loopState = !authenticated ? "AUTH REQUIRED"
+    : selectedLoop.phase === "ERROR" ? "ERROR"
+      : selectedLoop.phase === "WAITING" ? "WAITING"
+        : selectedLoop.phase === "SCANNING" || selectedLoop.phase === "ANALYZING" ? "RUNNING"
+          : selectedLoop.cycleCount > 0 ? "ACTIVE" : "STARTING";
+  const lastRun = selectedLoop.lastCycleAt
+    ? new Date(selectedLoop.lastCycleAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    : "Not run yet";
   const feedLabel = !authenticated
     ? "SIGN IN REQUIRED"
     : feedStatus === "connected"
@@ -98,6 +79,18 @@ export function NeuralNetworkCore({
           ? "CONNECTING"
           : "WAITING FOR FEED";
   const feedGood = feedStatus === "connected" || quoteFresh;
+  const healthBars = [
+    { label: "MARKET DATA", value: feedGood ? 100 : quoteFresh ? 72 : 16, detail: feedLabel },
+    { label: "STRATEGY", value: marketGroup === "equity" ? (strategyList.length ? readyStrategies.length / strategyList.length * 100 : 0) : selectedLoop.candidateCount > 0 ? 82 : 18, detail: marketGroup === "equity" ? `${readyStrategies.length}/${strategyList.length} ready` : `${selectedLoop.candidateCount} candidates` },
+    { label: "NEURAL MODEL", value: Math.min(100, totalLabeledTicks), detail: `${modelCount} models · ${totalLabeledTicks} labels` },
+    { label: "HISTORY", value: marketGroup === "equity" ? (totalIndexCount ? candlesLoadedCount / totalIndexCount * 100 : 0) : instrumentCount > 0 ? 65 : 0, detail: marketGroup === "equity" ? `${candlesLoadedCount}/${totalIndexCount} indices` : `${instrumentCount} scoped instruments` },
+  ];
+  const currentStrategyValue = marketGroup === "equity"
+    ? `${readyStrategies.length} / ${strategyList.length}`
+    : `${selectedLoop.candidateCount} ranked`;
+  const currentStrategyDetail = marketGroup === "equity"
+    ? `${activeSignals} active signals · ${waitingStrategies} waiting · ${unqualifiedStrategies} no qualified edge · ${combosPassed}/${combosTested} passing combinations`
+    : "OI ranking only; entry also requires fresh quotes, 5m structure, daily trend and neural confirmation";
   const marketState = marketSession.isLive ? "MARKET LIVE" : marketSession.phase === "PRE_OPEN" ? "PRE-OPEN" : "MARKET CLOSED";
   const allOpenPositions = openPositionsCount + marketOpenPositionsCount;
   const loopPath = [
@@ -108,71 +101,24 @@ export function NeuralNetworkCore({
   ];
 
   return (
-    <section className="neural-system-stack" aria-label="Neural and strategy health and endless loop">
-      <section className="panel neural-health-panel" aria-label="Neural and Strategy Health">
-        <header className="neural-system-header">
-          <div>
-            <span className="nc-compact-eyebrow">CHAYAS NEURAL ENGINE</span>
-            <h2>NEURAL &amp; STRATEGY HEALTH</h2>
-            <p>Live system telemetry · historical validation · model readiness · market-data quality</p>
-          </div>
-          <div className="neural-system-badges">
-            <span className={feedGood ? "health-pill is-good" : "health-pill is-warn"}>{feedLabel}</span>
-            <span className="health-pill">{marketState}</span>
-          </div>
-        </header>
-
-        <div className="neural-health-grid">
-          <article className="neural-health-card">
-            <span>MARKET DATA</span>
-            <b className={feedGood ? "is-good-text" : "is-warn-text"}>{feedLabel}</b>
-            <small>{upstoxConnected ? "Upstox broker linked" : "Broker not linked · public market data may still be available"}</small>
-          </article>
-          <article className="neural-health-card">
-            <span>INSTRUMENT UNIVERSE</span>
-            <b>{instrumentCount.toLocaleString("en-IN")}</b>
-            <small>{groupNames[marketGroup]} instruments loaded for this tab</small>
-          </article>
-          <article className="neural-health-card">
-            <span>{marketGroup === "equity" ? "VALIDATED STRATEGIES" : "OI-RANKED CANDIDATES"}</span>
-            <b>{currentStrategyValue}</b>
-            <small>{currentStrategyDetail}</small>
-          </article>
-          <article className="neural-health-card">
-            <span>NEURAL MODEL TRAINING</span>
-            <b>{modelCount} models · {totalLabeledTicks.toLocaleString("en-IN")} labels</b>
-            <small>Live-model confirmation requires at least 100 matured labels; unready models block entries</small>
-          </article>
-          <article className="neural-health-card">
-            <span>HISTORICAL DATA GATE</span>
-            <b>{marketGroup === "equity" ? `${candlesLoadedCount}/${totalIndexCount} indices` : "5m + 1D required"}</b>
-            <small>{marketGroup === "equity" ? "Requires 60 five-minute and 20 daily candles per index" : "5-minute structure and daily trend must agree; missing history blocks entry"}</small>
-          </article>
-          <article className="neural-health-card">
-            <span>ACTIVE POSITIONS</span>
-            <b>{allOpenPositions}</b>
-            <small>{openPositionsCount} index · {marketOpenPositionsCount} stock/commodity positions · {liveExecutionActive ? "Live route enabled" : "Paper mode"}</small>
-          </article>
+    <section className="panel nc-col nc-core-col neural-core-integrated" aria-label="Neural and strategy health with endless loop">
+      <header className="neural-system-header nc-integrated-header">
+        <div>
+          <span className="nc-compact-eyebrow">CHAYAS NEURAL ENGINE · QUANTUM CORE</span>
+          <h2>NEURAL &amp; STRATEGY HEALTH</h2>
+          <p>Health meters and autonomous cycle telemetry embedded in the Quantum Core visual.</p>
         </div>
-        <div className="neural-health-foot">
-          <div><span>COMBINATION PASS RATE</span><b>{combosTested > 0 ? `${Math.round((combosPassed / combosTested) * 100)}%` : "No validated tests"}</b></div>
-          <div><span>MODEL STORAGE</span><b>{modelCount > 0 ? "MODELS LOADED" : "WAITING FOR MODEL DATA"}</b></div>
-          <div><span>PAPER BALANCE</span><b>₹{paperLakhs}L</b></div>
-          <div><span>LIVE EXECUTION</span><b>{liveExecutionActive ? "ENABLED" : "DISABLED"}</b></div>
+        <div className="neural-system-badges">
+          <span className={feedGood ? "health-pill is-good" : "health-pill is-warn"}>{feedLabel}</span>
+          <span className="health-pill">{marketState}</span>
+          <span className={loopState === "ERROR" ? "health-pill is-warn" : "health-pill"}>{loopState}</span>
         </div>
-      </section>
-
-      <section className="panel nc-col nc-core-col" aria-label="Quantum Core and Endless Loop visual">
-        <div className="nc-col-head">
-          <span>THE ENDLESS LOOP · QUANTUM CORE</span>
-          <small>{liveExecutionActive ? "LIVE EXECUTION ROUTE" : "PAPER ENGINE"}</small>
-        </div>
-          <div className="nc-visual-stage">
-            <span className="nc-lane-pill lane-top">history/ · {candlesLoadedCount} indices · 5m + 1D</span>
-            <span className="nc-lane-pill lane-right">combos/ · {combosPassed} passing</span>
-            <span className="nc-lane-pill lane-bottom">execute/ · {liveExecutionActive ? "live route enabled" : marketSession.isLive ? "paper · live route locked" : "standby · ready"}</span>
-
-            <svg className="nc-quantum-svg" viewBox="0 0 420 290" role="img" aria-label="Quantum Neural Core and Endless Loop diagram">
+      </header>
+      <div className="nc-visual-stage nc-integrated-stage">
+        <span className="nc-lane-pill lane-top">history/ · {candlesLoadedCount} indices · 5m + 1D</span>
+        <span className="nc-lane-pill lane-right">combos/ · {combosPassed} passing</span>
+        <span className="nc-lane-pill lane-bottom">execute/ · {liveExecutionActive ? "live route enabled" : marketSession.isLive ? "paper · live route locked" : "standby · ready"}</span>
+            <svg className="nc-quantum-svg" viewBox="0 0 420 430" role="img" aria-label="Quantum Neural Core and Endless Loop diagram">
               <defs>
                 <radialGradient id="ncCoreGlow" cx="50%" cy="50%" r="50%">
                   <stop offset="0%" stopColor="#38e8ff" stopOpacity="0.95" />
@@ -231,59 +177,44 @@ export function NeuralNetworkCore({
               <text x="210" y="165" textAnchor="middle" className="nc-svg-state">
                 {liveExecutionActive ? "LIVE AUTO" : marketSession.isLive ? "PAPER ACTIVE" : "PREP READY"}
               </text>
+
+              <g className="nc-health-meter-layer">
+                {healthBars.map((bar, index) => {
+                  const x = index % 2 === 0 ? 18 : 222;
+                  const y = 285 + Math.floor(index / 2) * 43;
+                  const width = Math.max(0, Math.min(100, bar.value)) * 1.72;
+                  return (
+                    <g key={bar.label}>
+                      <text x={x} y={y} className="nc-svg-meter-label">{bar.label}</text>
+                      <text x={x + 184} y={y} textAnchor="end" className="nc-svg-meter-value">{bar.detail}</text>
+                      <rect x={x} y={y + 7} width="172" height="7" rx="3.5" fill="#1e293b" />
+                      <rect x={x} y={y + 7} width={width} height="7" rx="3.5" fill={bar.value >= 70 ? "#34d399" : bar.value >= 35 ? "#38bdf8" : "#f59e0b"} />
+                    </g>
+                  );
+                })}
+              </g>
+              <g className="nc-endless-loop-visual">
+                <text x="18" y="383" className="nc-svg-meter-label">ENDLESS LOOP · {groupNames[marketGroup].toUpperCase()}</text>
+                <text x="402" y="383" textAnchor="end" className="nc-svg-meter-value">#{selectedLoop.cycleCount.toLocaleString("en-IN")} · {loopState}</text>
+                <path d="M54 400 H366" stroke="#155e75" strokeWidth="2" strokeDasharray="4 5" />
+                {loopPath.map((step, index) => {
+                  const x = 54 + index * 104;
+                  return (
+                    <g key={step.number}>
+                      <circle cx={x} cy="400" r="8" fill="#082f49" stroke="#38bdf8" strokeWidth="1.5" />
+                      <text x={x} y="403" textAnchor="middle" className="nc-svg-loop-number">{step.number}</text>
+                      <text x={x} y="420" textAnchor="middle" className="nc-svg-loop-title">{step.title}</text>
+                    </g>
+                  );
+                })}
+              </g>
             </svg>
-          </div>
-          <div className="nc-core-diag">
-            <div><span>ARCHITECTURE</span><b>4→8→1 MLP + BUS</b></div>
-            <div><span>SESSION</span><b className={marketSession.isLive ? "positive" : ""}>{marketSession.phase}</b></div>
-            <div><span>NEXT WINDOW</span><b>{marketSession.nextOpenLabel}</b></div>
-          </div>
-      </section>
-
-
-      <section className="panel endless-loop-panel" aria-label="Endless Loop engine status">
-        <header className="neural-system-header">
-          <div>
-            <span className="nc-compact-eyebrow">AUTONOMOUS WORKFLOW</span>
-            <h2>ENDLESS LOOP</h2>
-            <p>Recurring data → analysis → validation → paper-position monitoring cycles</p>
-          </div>
-          <div className="loop-master-state">
-            <span className={selectedLoop.phase === "ERROR" ? "loop-state-dot is-error" : selectedLoop.cycleCount > 0 ? "loop-state-dot is-active" : "loop-state-dot"} />
-            <b>{!authenticated ? "AUTH REQUIRED" : selectedLoop.phase === "ERROR" ? "ATTENTION REQUIRED" : selectedLoop.cycleCount > 0 ? "ENGINE CYCLING" : "INITIALIZING"}</b>
-          </div>
-        </header>
-
-        <div className="loop-path-grid">
-          {loopPath.map((step) => (
-            <article className="loop-path-step" key={step.number}>
-              <span>{step.number}</span>
-              <b>{step.title}</b>
-              <small>{step.detail}</small>
-            </article>
-          ))}
-        </div>
-
-        <div className="loop-cycles-grid">
-          {loopCards.map(({ group, loop, state, lastRun, inScope }) => (
-            <article className={`loop-cycle-card ${group === marketGroup ? "is-selected" : ""}`} key={group}>
-              <div className="loop-cycle-head">
-                <b>{groupNames[group]} loop</b>
-                <span className={state === "ERROR" ? "loop-state-label is-error" : state === "ACTIVE" || state === "RUNNING" ? "loop-state-label is-active" : "loop-state-label"}>{state}</span>
-              </div>
-              <strong>#{loop.cycleCount.toLocaleString("en-IN")}</strong>
-              <small>{intervals[group]} cadence · {loop.universeCount} instruments · {loop.candidateCount} {group === "equity" ? "active signals" : "OI candidates"}</small>
-              <small>Last cycle: {lastRun}{!inScope && group !== "equity" ? " · starts on tab" : ""}</small>
-              {loop.lastError && <small className="loop-error-text">{loop.lastError}</small>}
-            </article>
-          ))}
-        </div>
-        <div className="loop-footer-note">
-          <span>Selected scope: <b>{groupNames[marketGroup]}</b></span>
-          <span>Next evaluation: <b>{intervals[marketGroup]}</b></span>
-          <span>Market closed pauses order entry; analysis and history preparation remain separate from execution.</span>
-        </div>
-      </section>
+      </div>
+      <div className="nc-core-diag">
+        <div><span>ACTIVE SCOPE</span><b>{groupNames[marketGroup]}</b></div>
+        <div><span>LOOP CYCLE</span><b>{selectedLoop.cycleCount.toLocaleString("en-IN")} · {intervals[marketGroup]}</b></div>
+        <div><span>LAST CYCLE</span><b>{lastRun}</b></div>
+      </div>
     </section>
   );
 }
