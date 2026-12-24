@@ -1473,7 +1473,7 @@ function App() {
   // It never calls the Upstox order endpoint and is separate from index option execution.
   useEffect(() => {
     const uid = status?.authenticated ? status.user?.uid ?? "" : "";
-    if (!uid || paperMarketHydratedUidRef.current !== uid || ((currentGroup !== "stocks" && currentGroup !== "commodity" || activeInstruments.length === 0) && paperMarketPositionsRef.current.length === 0)) return;
+    if (!uid || paperMarketHydratedUid !== uid || ((currentGroup !== "stocks" && currentGroup !== "commodity" || activeInstruments.length === 0) && paperMarketPositionsRef.current.length === 0)) return;
     let disposed = false;
 
     const isPaperSessionOpen = () => {
@@ -1587,7 +1587,7 @@ function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, pushNeuralEvent, realizedPnl, status?.authenticated, status?.user?.uid]);
+  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, paperMarketHydratedUid, pushNeuralEvent, realizedPnl, status?.authenticated, status?.user?.uid]);
 
   useEffect(() => {
     if (!status?.authenticated || positions.length === 0) return;
