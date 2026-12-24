@@ -208,6 +208,14 @@ function authErrorMessage(error: unknown) {
 }
 
 function App() {
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try { return window.localStorage.getItem("chayas_theme") === "dark" ? "dark" : "light"; }
+    catch { return "light"; }
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { window.localStorage.setItem("chayas_theme", theme); } catch { /* storage may be unavailable */ }
+  }, [theme]);
   const [page, setPage] = useState<Page>("equity");
   const [firebaseAuth, setFirebaseAuth] = useState<Auth | null>(null);
   const [status, setStatus] = useState<AppStatus | null>(null);
@@ -2150,6 +2158,7 @@ function App() {
         <header className="topbar">
           <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{currentPageTitle}</strong></div>
           <div className="top-actions">
+            <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`} title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}><span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span><span>{theme === "light" ? "Dark" : "Light"} mode</span></button>
             <span className={`feed-pill ${marketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {marketSession.isLive ? liveBadge : marketSession.statusLabel}</span>
             <span className="market-time">{marketSession.istTimeLabel}</span>
             <button
