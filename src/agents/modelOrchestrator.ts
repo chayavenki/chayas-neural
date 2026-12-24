@@ -111,7 +111,7 @@ export interface AutoOptionPosition {
   brokerOrderId?: string;
   openedAt: number;
   lastUpdatedAt: number;
-  modelContext?: { bias: MarketBias; confidence: number; stretchPotential: number; agreementLabel: string; reason: string; combinationsMatched: number; combinationsEvaluated: number };
+  modelContext?: { bias: MarketBias; confidence: number; stretchPotential: number; agreementLabel: string; reason: string; combinationsMatched: number; combinationsEvaluated: number; structureFeatures?: number[] };
   modelReview?: "UNREVIEWED" | "VALIDATED" | "MODEL_MISTAKE";
 }
 
