@@ -1365,3 +1365,11 @@ html[data-theme="light"] .nc-svg-meter-value{fill:#334155}
   .nc-integrated-header{gap:8px}
   .nc-integrated-header .neural-system-badges{justify-content:flex-start}
 }
+
+
+/* Shared ₹5L paper wallet summary: aligned to the parent panel edges. */
+.paper-wallet-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;width:100%;box-sizing:border-box;margin:0 0 14px;padding:12px;border:1px solid var(--border,rgba(128,128,128,.2));border-radius:12px;background:var(--surface,rgba(128,128,128,.035))}
+.paper-wallet-strip>div{display:flex;flex-direction:column;gap:5px;min-width:0}
+.paper-wallet-strip span{font-size:9px;letter-spacing:.06em;color:var(--muted,#718096)}
+.paper-wallet-strip b{font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@media(max-width:650px){.paper-wallet-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
