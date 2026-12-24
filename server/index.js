@@ -196,14 +196,9 @@ function canUseUpstoxAccessRequest(session) {
 }
 
 function identityTokenKeys(identity) {
-  const keys = [];
-  if (typeof identity?.uid === "string" && identity.uid) keys.push(`uid:${identity.uid}`);
-  const normalizedPhone = normalizePhoneNumber(identity?.phoneNumber);
-  if (normalizedPhone) keys.push(`phone:${normalizedPhone}`);
-  if (typeof identity?.email === "string" && identity.email.trim()) {
-    keys.push(`email:${identity.email.trim().toLowerCase()}`);
-  }
-  return keys;
+  // Broker credentials are strictly scoped to the authenticated Chayas UID.
+  // Email/phone aliases can collide across app accounts and must never share tokens.
+  return typeof identity?.uid === "string" && identity.uid ? [`uid:${identity.uid}`] : [];
 }
 
 function storeUpstoxAutoToken(identity, token, expiresAt, profile = null) {
@@ -1930,32 +1925,16 @@ async function serveApi(request, response, url) {
     const expiresAt = parseUpstoxExpiryMs(
       payload?.expires_at ?? payload?.expiry ?? body?.expires_at ?? body?.expiry,
     );
-    const profileEmail = typeof profile.email === "string" ? profile.email.trim().toLowerCase() : null;
     const boundIdentities = [];
     for (const [uid, pending] of pendingUpstoxRequests.entries()) {
-      const emailMatches = Boolean(profileEmail && pending.email && pending.email === profileEmail);
-      const isOwnerPending = pending.phoneNumber === ADMIN_PHONE || pending.email === ADMIN_EMAIL || Boolean(pending.uid);
-      if (pending.status === "pending" && (emailMatches || isOwnerPending)) {
+      // The notifier token belongs only to the Chayas UID that initiated this
+      // particular approval request; never infer ownership from email or phone.
+      if (pending.status === "pending" && pending.uid === uid) {
         pending.status = "approved";
         pending.error = null;
-        boundIdentities.push({
-          uid,
-          phoneNumber: pending.phoneNumber,
-          email: pending.email ?? profileEmail,
-          includeAdminOwner: true,
-        });
+        boundIdentities.push({ uid });
         profileCache.delete(uid);
       }
-    }
-    // Always bind the owner's verified app token to the admin owner identity so
-    // Cloud Run cold starts or differing Google vs Upstox emails never drop approval.
-    boundIdentities.push({
-      phoneNumber: ADMIN_PHONE,
-      email: ADMIN_EMAIL,
-      includeAdminOwner: true,
-    });
-    if (profileEmail && profileEmail !== ADMIN_EMAIL) {
-      boundIdentities.push({ email: profileEmail, includeAdminOwner: true });
     }
     for (const identity of boundIdentities) {
       storeUpstoxAutoToken(identity, accessToken, expiresAt, profile);
