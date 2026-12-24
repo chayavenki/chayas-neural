@@ -2260,6 +2260,63 @@ function App() {
               </div>
             </section>
 
+            {(page === "stocks" || page === "commodity") && (
+              <section className="panel positions-panel" aria-label="Stock and commodity paper trades">
+                <div className="panel-head">
+                  <div>
+                    <h3>{page === "stocks" ? "Index Stocks" : "Commodity"} Paper Trades</h3>
+                    <span className="panel-subtitle">
+                      Automatic 5-minute EMA and breakout signals · 1:3 risk/reward · no broker orders
+                    </span>
+                  </div>
+                  <span className="position-count">
+                    {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length} OPEN · PAPER ONLY
+                  </span>
+                </div>
+                {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length === 0 ? (
+                  <div className="empty-positions">
+                    No open paper trades in this category. The scanner waits for a confirmed breakout, fresh market quotes and the applicable market session; it will not force trades when no setup qualifies.
+                  </div>
+                ) : (
+                  <div className="position-list">
+                    {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).map((position) => {
+                      const pnl = (position.currentPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1);
+                      return (
+                        <div className="position-row option-pos-row" key={position.id}>
+                          <div><b>{position.symbol}</b><small className="muted"> PAPER · {position.exchange} · {position.quantity} qty</small></div>
+                          <span className="tag-neutral">{position.side}</span>
+                          <span>Entry ₹{fmtPrice(position.entry)}</span>
+                          <span>LTP <b>₹{fmtPrice(position.currentPrice)}</b></span>
+                          <span className="negative">SL ₹{fmtPrice(position.stop)}</span>
+                          <span className="positive">TGT ₹{fmtPrice(position.target)}</span>
+                          <span className={pnl >= 0 ? "positive" : "negative"}><b>{pnl >= 0 ? "+" : ""}₹{fmtPrice(pnl)}</b></span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length > 0 && (
+                  <>
+                    <div className="panel-head">
+                      <div><h3>Completed Paper Trades</h3><span className="panel-subtitle">Stop-loss and target exits</span></div>
+                    </div>
+                    <div className="position-list">
+                      {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 20).map((trade) => (
+                        <div className="position-row option-pos-row" key={trade.id}>
+                          <div><b>{trade.symbol}</b><small className="muted"> PAPER · {trade.side} · {trade.quantity} qty</small></div>
+                          <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : "STOP LOSS"}</span>
+                          <span>Entry ₹{fmtPrice(trade.entry)}</span>
+                          <span>Exit ₹{fmtPrice(trade.exitPrice)}</span>
+                          <span className={trade.pnl >= 0 ? "positive" : "negative"}><b>{trade.pnl >= 0 ? "+" : ""}₹{fmtPrice(trade.pnl)}</b></span>
+                          <span className="muted">{formatTime(trade.closedAt)} IST</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+
             <NeuralNetworkCore
               marketSession={marketSession}
               strategies={preparedStrategies}
