@@ -305,14 +305,14 @@ function App() {
 
   // Train only from completed paper trades; replay persisted history once per trade ID.
   useEffect(() => {
-    for (const trade of closedPaperMarketTrades) {
+    for (const trade of [...closedPaperMarketTrades, ...closedTrades]) {
       if (paperStructureTrainedIdsRef.current.has(trade.id)) continue;
       const features = trade.modelContext?.structureFeatures;
       if (!features || features.length !== 10) continue;
       paperStructureLearnerRef.current.observe(features, trade.pnl);
       paperStructureTrainedIdsRef.current.add(trade.id);
     }
-  }, [closedPaperMarketTrades]);
+  }, [closedPaperMarketTrades, closedTrades]);
   const [indexDecisions, setIndexDecisions] = useState<Record<string, InterModelDecision>>({});
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
   const [, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
@@ -1657,6 +1657,16 @@ function App() {
             enhanced: false,
             risk: plan.totalRisk,
             mode: useLiveUpstox ? "LIVE_UPSTOX" : "PAPER",
+            modelContext: {
+              bias: decision.bias,
+              confidence: decision.confidence,
+              stretchPotential: decision.stretchPotential,
+              agreementLabel: decision.agreementLabel,
+              reason: decision.reason,
+              combinationsMatched: decision.combinationsMatched,
+              combinationsEvaluated: decision.combinationsEvaluated,
+              structureFeatures: decision.ictStructure?.features,
+            },
             brokerOrderId,
             openedAt: Date.now(),
             lastUpdatedAt: Date.now(),
