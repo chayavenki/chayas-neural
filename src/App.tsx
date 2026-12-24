@@ -1622,7 +1622,7 @@ function App() {
           if (!plan) continue;
           if (positionsRef.current.some((pos) => pos.underlyingKey === indexItem.instrumentKey)) continue;
 
-          const useLiveUpstox = Boolean(liveUpstoxTrading && status?.upstoxConnected);
+          // This structure-learning rollout is strictly paper-only; live order placement remains disabled.\n          const useLiveUpstox = false;
           let brokerOrderId: string | undefined;
           if (useLiveUpstox) {
             const orderRes = await api<{ orderId: string }>("/api/upstox/order", {
