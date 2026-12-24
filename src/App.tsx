@@ -1519,7 +1519,7 @@ function App() {
             const side = getPaperMarketSignal(cached.candles, liveQuote);
             if (!side) continue;
 
-            const currentDeployedOptions = positions.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
+            const currentDeployedOptions = positionsRef.current.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
             const currentDeployed = deployed + currentDeployedOptions;
             const available = Math.max(0, INITIAL_PAPER_BALANCE + realizedPnl + realized - currentDeployed);
             const newPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
@@ -1547,7 +1547,7 @@ function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, positions, pushNeuralEvent, realizedPnl, status?.authenticated]);
+  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, pushNeuralEvent, realizedPnl, status?.authenticated]);
 
   useEffect(() => {
     if (!status?.authenticated || positions.length === 0) return;
