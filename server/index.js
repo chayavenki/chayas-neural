@@ -203,9 +203,6 @@ function identityTokenKeys(identity) {
   if (typeof identity?.email === "string" && identity.email.trim()) {
     keys.push(`email:${identity.email.trim().toLowerCase()}`);
   }
-  if (identity?.includeAdminOwner === true || canUseUpstoxAccessRequest(identity)) {
-    keys.push("role:admin");
-  }
   return keys;
 }
 
@@ -966,6 +963,16 @@ function hasAppAccess(request, response) {
     return false;
   }
   return true;
+}
+
+function upstoxLiveTradingIsApproved() {
+  return process.env.UPSTOX_LIVE_TRADING_ENABLED === "true"
+    && process.env.UPSTOX_ALGO_COMPLIANCE_APPROVED === "true";
+}
+
+function sessionBrokerSettingsId(session) {
+  const sessionKey = `${session.uid}:${session.signedInAt ?? 0}:${session.expiresAt ?? 0}`;
+  return createHash("sha256").update(sessionKey).digest("hex");
 }
 
 async function upstoxJson(path, token, options = {}) {
@@ -2212,9 +2219,6 @@ async function serveApi(request, response, url) {
       marketStreamManager.stop(boundSession.uid);
       setCookie(response, tokenCookie, encryptToken(result.access_token, tokenExpiresAt, boundSession.uid), expiresIn, request);
       storeUpstoxAutoToken(boundSession, result.access_token, tokenExpiresAt);
-      if (canUseUpstoxAccessRequest(boundSession)) {
-        storeUpstoxAutoToken({ phoneNumber: ADMIN_PHONE, email: ADMIN_EMAIL, includeAdminOwner: true }, result.access_token, tokenExpiresAt);
-      }
       pendingUpstoxRequests.delete(boundSession.uid);
       profileCache.delete(boundSession.uid);
       return sendOAuthCallbackHtml(response, 200, {
@@ -2426,12 +2430,77 @@ async function serveApi(request, response, url) {
     }
     return sendJson(response, 200, { contract, quote });
   }
+  if (url.pathname === "/api/upstox/live-trading" && ["GET", "PUT"].includes(request.method)) {
+    if (!hasAppAccess(request, response)) return;
+    const session = getAppSession(request);
+    if (!session) return sendJson(response, 401, { error: "Sign in again before changing live-trading settings." });
+    const available = upstoxLiveTradingIsApproved();
+    const document = firestore().collection("brokerSettings").doc(sessionBrokerSettingsId(session));
+    if (request.method === "GET") {
+      try {
+        const snapshot = await document.get();
+        const settings = snapshot.exists ? snapshot.data() : {};
+        const enabled = available
+          && settings?.liveAlgoEnabled === true
+          && Number(settings?.sessionExpiresAt) === Number(session.expiresAt)
+          && Number(session.expiresAt) > Date.now();
+        return sendJson(response, 200, { available, enabled, mode: enabled ? "live" : "paper" });
+      } catch (error) {
+        console.error("Could not read per-session Upstox live settings:", error.message);
+        return sendJson(response, 503, { error: "Could not verify live-trading authorization. Paper mode remains active." });
+      }
+    }
+    const body = await readJsonBody(request, 8 * 1024);
+    if (body?.enabled !== true && body?.enabled !== false) {
+      return sendJson(response, 400, { error: "Provide enabled=true or enabled=false." });
+    }
+    if (body.enabled) {
+      if (!available) {
+        return sendJson(response, 403, {
+          error: "Live execution is locked. The deployment owner must first enable UPSTOX_LIVE_TRADING_ENABLED and confirm broker/exchange algo approval, registered static-IP routing, and applicable user eligibility. Paper mode remains active.",
+        });
+      }
+      if (!resolveSessionUpstoxToken(request, response, session)) {
+        return sendJson(response, 401, { error: "Connect your own Upstox account before enabling live execution." });
+      }
+      if (body.acknowledged !== true) {
+        return sendJson(response, 400, { error: "Explicit live-trading acknowledgement is required." });
+      }
+    }
+    try {
+      await document.set({
+        uid: session.uid,
+        liveAlgoEnabled: body.enabled,
+        sessionExpiresAt: session.expiresAt,
+        brokerUserId: profileCache.get(session.uid)?.profile?.user_id ?? null,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return sendJson(response, 200, {
+        available,
+        enabled: body.enabled && available,
+        mode: body.enabled && available ? "live" : "paper",
+      });
+    } catch (error) {
+      console.error("Could not persist per-session Upstox live authorization:", error.message);
+      return sendJson(response, 503, { error: "Could not save live-trading authorization. Paper mode remains active." });
+    }
+  }
   if (url.pathname === "/api/upstox/order" && request.method === "POST") {
     if (!hasAppAccess(request, response)) return;
     const session = getAppSession(request);
+    if (!session || !upstoxLiveTradingIsApproved()) {
+      return sendJson(response, 403, { error: "Live order execution is locked until this deployment is approved and configured for Upstox retail algo requirements. Paper mode remains active." });
+    }
+    const liveAuthorization = await firestore().collection("brokerSettings").doc(sessionBrokerSettingsId(session)).get();
+    const liveSettings = liveAuthorization.exists ? liveAuthorization.data() : {};
+    if (liveSettings?.liveAlgoEnabled !== true
+      || Number(liveSettings?.sessionExpiresAt) !== Number(session.expiresAt)
+      || Number(session.expiresAt) <= Date.now()) {
+      return sendJson(response, 403, { error: "Live orders are not authorized for this signed-in session. Enable live trading explicitly or continue in paper mode." });
+    }
     const token = resolveSessionUpstoxToken(request, response, session);
     if (!token) {
-      return sendJson(response, 401, { error: "Connect your Upstox account before placing live broker orders." });
+      return sendJson(response, 401, { error: "Connect your own Upstox account before placing live broker orders." });
     }
     const body = await readJsonBody(request, 16 * 1024);
     if (body?.liveConfirmed !== true) {
