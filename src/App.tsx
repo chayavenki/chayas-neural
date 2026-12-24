@@ -266,6 +266,7 @@ function App() {
   const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);
   const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
   const paperMarketOpeningRef = useRef(new Set<string>());
+  const paperMarketScanInFlightRef = useRef(false);
   paperMarketPositionsRef.current = paperMarketPositions;
   const [indexDecisions, setIndexDecisions] = useState<Record<string, InterModelDecision>>({});
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
@@ -473,6 +474,7 @@ function App() {
     paperMarketPositionsRef.current = [];
     paperMarketCandleCacheRef.current.clear();
     paperMarketOpeningRef.current.clear();
+    paperMarketScanInFlightRef.current = false;
     setPaperMarketPositions([]);
     setClosedPaperMarketTrades([]);
     quoteRef.current = null;
@@ -1464,6 +1466,8 @@ function App() {
     };
 
     const scanCashAndCommodity = async () => {
+      if (paperMarketScanInFlightRef.current) return;
+      paperMarketScanInFlightRef.current = true;
       const candidates = currentGroup === "stocks" || currentGroup === "commodity" ? activeInstruments.slice(0, 20) : [];
       const openBefore = paperMarketPositionsRef.current;
       const keys = [...new Set([...candidates.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
@@ -1543,6 +1547,8 @@ function App() {
         if (!disposed) setPaperMarketPositions(nextOpen);
       } catch (error) {
         if (!disposed) setPageError(error instanceof Error ? error.message : "Could not scan stock and commodity paper trades.");
+      } finally {
+        paperMarketScanInFlightRef.current = false;
       }
     };
 
