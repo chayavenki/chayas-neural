@@ -855,7 +855,12 @@ function instrumentExpiryMs(rawExpiry) {
   if (typeof rawExpiry === "number" && Number.isFinite(rawExpiry)) return rawExpiry > 1e12 ? rawExpiry : rawExpiry * 1000;
   const numeric = Number(rawExpiry);
   if (Number.isFinite(numeric) && numeric > 0) return numeric > 1e12 ? numeric : numeric * 1000;
-  const parsed = Date.parse(String(rawExpiry ?? ""));
+  const raw = String(rawExpiry ?? "").trim();
+  // Instrument masters often encode expiry as YYYY-MM-DD. Date.parse() treats
+  // that as 05:30 IST, incorrectly marking an expiry-day contract expired
+  // before the exchange session. Keep it valid through the expiry date.
+  const dateOnly = /^(\d{4}-\d{2}-\d{2})$/.exec(raw);
+  const parsed = dateOnly ? Date.parse(`${dateOnly[1]}T23:59:59+05:30`) : Date.parse(raw);
   return Number.isFinite(parsed) ? parsed : Number.NaN;
 }
 
