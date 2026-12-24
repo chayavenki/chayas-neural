@@ -1221,6 +1221,7 @@ async function serveApi(request, response, url) {
         closedTrades: Array.isArray(saved.closedTrades) ? saved.closedTrades : [],
         marketPositions: Array.isArray(saved.marketPositions) ? saved.marketPositions : [],
         marketClosedTrades: Array.isArray(saved.marketClosedTrades) ? saved.marketClosedTrades : [],
+        marketRealizedPnl: Number.isFinite(saved.marketRealizedPnl) ? saved.marketRealizedPnl : (Array.isArray(saved.marketClosedTrades) ? saved.marketClosedTrades.reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0) : 0),
         realizedPnl: Number.isFinite(saved.realizedPnl) ? saved.realizedPnl : 0,
         realizedLoss: Number.isFinite(saved.realizedLoss) ? saved.realizedLoss : 0,
         clientSavedAt: Number.isFinite(saved.clientSavedAt) ? saved.clientSavedAt : 0,
@@ -1278,6 +1279,7 @@ async function serveApi(request, response, url) {
             position?.mode === "LIVE_UPSTOX"
             || (!expiredIds.has(position.id) && !isNewTradingDay)),
           marketClosedTrades: [...expiredMarketCloses, ...dailyMarketCloses, ...state.marketClosedTrades].slice(0, 500),
+          marketRealizedPnl: Number((state.marketRealizedPnl + [...expiredMarketCloses, ...dailyMarketCloses].reduce((sum, trade) => sum + trade.pnl, 0)).toFixed(2)),
           realizedPnl: Number((state.realizedPnl + dailyIndexCloses.reduce((sum, trade) => sum + trade.pnl, 0)).toFixed(2)),
           realizedLoss: isNewTradingDay ? 0 : state.realizedLoss,
           clientSavedAt: Date.now(),
@@ -1305,6 +1307,7 @@ async function serveApi(request, response, url) {
       closedTrades,
       marketPositions,
       marketClosedTrades,
+      marketRealizedPnl: Number.isFinite(body.marketRealizedPnl) ? body.marketRealizedPnl : (Number(existingState?.marketRealizedPnl) || 0),
       realizedPnl: Number.isFinite(body.realizedPnl) ? body.realizedPnl : 0,
       realizedLoss: Number.isFinite(body.realizedLoss) ? body.realizedLoss : 0,
       clientSavedAt: Number.isFinite(body.clientSavedAt) ? body.clientSavedAt : Date.now(),
