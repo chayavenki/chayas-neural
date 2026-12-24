@@ -54,7 +54,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore } from "./components/NeuralNetworkCore";
-import { confirmsDailyTrend, createPaperMarketPosition, getPaperMarketSignal, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
@@ -1608,6 +1608,8 @@ function App() {
               }
             }
             if (!dailyCached || !confirmsDailyTrend(dailyCached.candles, side)) continue;
+            const liveModel = modelSetRef.current.get(instrument.instrumentKey)?.snapshot() ?? null;
+            if (!confirmsLiveModel(liveModel, side)) continue;
             if (liveQuote.openInterest === null || liveQuote.previousOpenInterest === null || liveQuote.volume === null) continue;
 
             const currentDeployedOptions = positionsRef.current.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
