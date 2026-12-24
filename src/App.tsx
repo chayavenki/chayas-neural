@@ -728,7 +728,7 @@ function App() {
         if (firebaseAuth) await signOut(firebaseAuth).catch(() => undefined);
         setLoginError("");
         setLoginErrorCode("");
-        setAuthNotice("Your session expired. Sign in again with Google.");
+        setAuthNotice("Your session expired. Sign in again with your mobile number and SMS code.");
         setStatus({ appReady: true, authenticated: false });
       })();
     }, Math.max(0, expiresAt - Date.now()));
@@ -1500,83 +1500,6 @@ function App() {
     if (firebaseAuth?.currentUser) void signOut(firebaseAuth).catch(() => undefined);
   }
 
-  async function signInWithGoogle() {
-    if (!firebaseAuth) {
-      setLoginError("Firebase authentication is not configured for this deployment.");
-      return;
-    }
-    setAuthBusy(true);
-    interactiveAuthRef.current = true;
-    setLoginError("");
-    setLoginErrorCode("");
-    setAuthNotice("");
-    try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: "select_account" });
-      const credential = await signInWithPopup(firebaseAuth, provider);
-      const idToken = await credential.user.getIdToken(true);
-      await api("/api/auth/session", {
-        method: "POST",
-        body: JSON.stringify({ idToken }),
-      });
-      accountUidRef.current = credential.user.uid;
-      setPage("equity");
-      await refreshStatus(false, true);
-    } catch (error) {
-      await signOut(firebaseAuth).catch(() => undefined);
-      if (error instanceof ApiError && error.code === "pending") {
-        setAuthNotice(error.message);
-        setLoginError("");
-        setLoginErrorCode("pending");
-      } else {
-        setLoginError(authErrorMessage(error));
-        setLoginErrorCode(error instanceof ApiError ? (error.code ?? "") : "");
-      }
-    } finally {
-      interactiveAuthRef.current = false;
-      setAuthBusy(false);
-    }
-  }
-
-  async function registerWithGoogle() {
-    if (!firebaseAuth) {
-      setLoginError("Firebase authentication is not configured for this deployment.");
-      return;
-    }
-    setAuthBusy(true);
-    interactiveAuthRef.current = true;
-    setLoginError("");
-    setLoginErrorCode("");
-    setAuthNotice("");
-    try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: "select_account" });
-      const credential = await signInWithPopup(firebaseAuth, provider);
-      const idToken = await credential.user.getIdToken(true);
-      const result = await api<{ status?: string; message?: string }>("/api/auth/register", {
-        method: "POST",
-        body: JSON.stringify({
-          idToken,
-          name: credential.user.displayName ?? "",
-        }),
-      });
-      await signOut(firebaseAuth).catch(() => undefined);
-      setAuthNotice(
-        result.message
-          || "Login request sent to Admin. You will be able to login using Google once the Admin approves your request.",
-      );
-      if (result.status === "approved") {
-        setAuthMode("signin");
-      }
-    } catch (error) {
-      await signOut(firebaseAuth).catch(() => undefined);
-      setLoginError(authErrorMessage(error));
-    } finally {
-      interactiveAuthRef.current = false;
-      setAuthBusy(false);
-    }
-  }
-
   async function requestPhoneCode(event: React.FormEvent, mode: "signin" | "register") {
     event.preventDefault();
     if (!firebaseAuth) {
@@ -1791,7 +1714,7 @@ function App() {
           <p>{phoneConfirmation
             ? `Enter the SMS verification code sent to ${phoneNumber}.`
             : authMode === "signin"
-              ? "Sign in with Google or a verified mobile number. New users can submit an access request for Admin approval."
+              ? "Sign in using your mobile number and the SMS verification code. New users can request access pending Admin approval."
               : adminSetupRequired
                 ? "Confirm your 6-digit static Admin code below to store it securely in Firestore and enter with Admin privileges."
                 : "Enter your 6-digit static Admin code and authenticate with Google for Admin privileges."}</p>
@@ -1810,10 +1733,6 @@ function App() {
             </form>
           ) : authMode === "signin" ? (
             <>
-              <form className="google-signin-form" onSubmit={(event) => { event.preventDefault(); void signInWithGoogle(); }}>
-                <button className="google-button" type="submit" disabled={authBusy || !firebaseAuth}><span aria-hidden="true">G</span>{authBusy ? "Signing in…" : "Continue with Google"}</button>
-              </form>
-              <div className="auth-divider"><span>or use mobile</span></div>
               <form className="phone-auth-form" onSubmit={(event) => void requestPhoneCode(event, "signin")}>
                 <label>Mobile number
                   <input type="tel" autoComplete="tel" placeholder="+919876543210" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} required />
@@ -1827,9 +1746,6 @@ function App() {
                 </button>
               ) : (
                 <>
-                  <button className="secondary-button full-button auth-submit" type="button" onClick={() => void registerWithGoogle()} disabled={authBusy || !firebaseAuth}>
-                    {authBusy ? "Submitting request…" : "Register with Google (Send request to Admin)"}
-                  </button>
                   <form className="phone-auth-form" onSubmit={(event) => void requestPhoneCode(event, "register")}>
                     <label>Register mobile number
                       <input type="tel" autoComplete="tel" placeholder="+919876543210" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} required />
@@ -1838,7 +1754,7 @@ function App() {
                   </form>
                 </>
               )}
-              <small className="auth-footnote">Phone sign-in uses Firebase SMS verification and reCAPTCHA. New accounts remain pending until Admin approval; Firebase SMS quotas and charges may apply.</small>
+              <small className="auth-footnote">All member accounts use Firebase SMS verification and reCAPTCHA. New accounts remain pending until Admin approval; Firebase SMS quotas and charges may apply.</small>
             </>
           ) : (
             <>
@@ -2449,7 +2365,7 @@ function AdminPage({
       await decideAppUserClient(uid, nextStatus);
       await loadUsers();
       onToast(nextStatus === "approved"
-        ? "User approved. They can now sign in with Google."
+        ? "User approved. They can now sign in with their mobile number and SMS code."
         : "User access declined.");
     } catch (decisionError) {
       setError(decisionError instanceof Error ? decisionError.message : "Could not update user status.");
@@ -2503,7 +2419,7 @@ function AdminPage({
         <div>
           <div className="eyebrow">ADMINISTRATION · ACCESS CONTROL</div>
           <h1>Login requests &amp; user approvals</h1>
-          <p>Approve registered Google users so they can sign in, or manage the static 6-digit Admin code stored in Firestore.</p>
+          <p>Approve registered mobile users so they can sign in, or manage the static 6-digit Admin code stored in Firestore.</p>
         </div>
         <div className="heading-actions">
           <button className="secondary-button" onClick={() => void loadUsers()} disabled={loading}>↻ <span>{loading ? "Refreshing…" : "Refresh"}</span></button>
@@ -2513,8 +2429,8 @@ function AdminPage({
       <section className="panel admin-panel">
         <div className="panel-head">
           <div>
-            <h3>Registered Google users</h3>
-            <span className="panel-subtitle">Users cannot sign in with Google until you approve their request here.</span>
+            <h3>Registered mobile users</h3>
+            <span className="panel-subtitle">Users cannot sign in until you approve their request here.</span>
           </div>
           <span className={pendingCount ? "admin-alert" : "tag-neutral"}>{pendingCount} PENDING</span>
         </div>
@@ -2531,7 +2447,7 @@ function AdminPage({
           <div className="empty-positions">Loading access requests from Firestore…</div>
         ) : visibleUsers.length === 0 ? (
           <div className="empty-positions">
-            {filter === "pending" ? "No pending Google login requests right now." : "No users in this category."}
+            {filter === "pending" ? "No pending mobile login requests right now." : "No users in this category."}
           </div>
         ) : (
           <div className="admin-registrations">
@@ -2639,12 +2555,12 @@ function HomePage({
   const accessReq = status.upstoxAccessRequest;
   const approvalPending = !status.upstoxConnected && accessReq?.status === "pending";
   return <div className="content home-content">
-    <div className="page-heading"><div><div className="eyebrow">YOUR TRADING WORKSPACE</div><h1>{profile?.user_name ? `Welcome, ${profile.user_name}` : status.user?.displayName ? `Welcome, ${status.user.displayName}` : "Account overview"}</h1><p>{status.user?.email ?? "Signed in with Google."}{status.user?.role === "admin" ? " · Administrator session" : ""} ₹5,00,000 Paper Options engine &amp; Neural Core ready; connect Upstox to enable live broker algo execution.</p></div><button className="primary-button" onClick={onConnect}>{status.upstoxConnected ? "Upstox Account" : approvalPending ? "Approval status" : "Connect Upstox"} <span>→</span></button></div>
+    <div className="page-heading"><div><div className="eyebrow">YOUR TRADING WORKSPACE</div><h1>{profile?.user_name ? `Welcome, ${profile.user_name}` : status.user?.displayName ? `Welcome, ${status.user.displayName}` : "Account overview"}</h1><p>{status.user?.email ?? "Signed in with mobile verification."}{status.user?.role === "admin" ? " · Administrator session" : ""} ₹5,00,000 Paper Options engine &amp; Neural Core ready; connect Upstox to enable live broker algo execution.</p></div><button className="primary-button" onClick={onConnect}>{status.upstoxConnected ? "Upstox Account" : approvalPending ? "Approval status" : "Connect Upstox"} <span>→</span></button></div>
     {status.user?.role === "admin" && (
       <section className="panel admin-shortcut">
         <div>
           <b>Admin access queue</b>
-          <small>{pendingRequestCount > 0 ? `${pendingRequestCount} Google login request${pendingRequestCount === 1 ? "" : "s"} awaiting your approval.` : "No pending Google login requests right now."}</small>
+          <small>{pendingRequestCount > 0 ? `${pendingRequestCount} mobile access request${pendingRequestCount === 1 ? "" : "s"} awaiting your approval.` : "No pending mobile login requests right now."}</small>
         </div>
         <button className="primary-button" onClick={() => onNavigate("admin")}>Open Admin tab <span>→</span></button>
       </section>
@@ -2824,7 +2740,7 @@ function ProfileModal({
   const displayName = user?.displayName || status.profile?.user_name || user?.email?.split("@")[0] || "Signed-in Account";
   const email = user?.email ?? status.profile?.email ?? "—";
   const photoURL = user?.photoURL ?? firebaseUser?.photoURL ?? null;
-  const authMethod = user?.authMethod ?? (isAdmin ? "Google + Admin Code" : "Google");
+  const authMethod = user?.authMethod ?? (isAdmin ? "Google + Admin Code" : "Phone OTP");
   const signedInMs = user?.signedInAt
     ?? (firebaseUser?.metadata?.lastSignInTime ? Date.parse(firebaseUser.metadata.lastSignInTime) : null);
   const accountCreated = firebaseUser?.metadata?.creationTime
