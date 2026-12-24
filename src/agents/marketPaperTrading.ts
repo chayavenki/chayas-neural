@@ -23,7 +23,7 @@ export interface PaperMarketPosition {
   openInterest?: number;
   oiChange?: number;
   volume?: number;
-  modelContext?: { signal: "LONG" | "SHORT"; neuralUpProbability: number | null; logisticUpProbability: number | null; labeledSamples: number; dailyTrendConfirmed: boolean; openInterest: number | null; previousOpenInterest: number | null; volume: number | null };
+  modelContext?: { signal: "LONG" | "SHORT"; neuralUpProbability: number | null; logisticUpProbability: number | null; labeledSamples: number; dailyTrendConfirmed: boolean; openInterest: number | null; previousOpenInterest: number | null; volume: number | null; structureFeatures?: number[] };
   modelReview?: "UNREVIEWED" | "VALIDATED" | "MODEL_MISTAKE";
 }
 
@@ -56,8 +56,8 @@ export function getPaperMarketSignal(candles: Candle[], quote: Quote): "LONG" | 
   const last = completed[completed.length - 1];
   const ranges = completed.slice(-14).map((c) => c.high - c.low).filter((v) => Number.isFinite(v) && v > 0);
   const atr = ranges.length ? ranges.reduce((a, b) => a + b, 0) / ranges.length : quote.lastPrice * 0.004;
-  if (ict.action === "LONG" && fast > slow && last.close > high && quote.lastPrice >= last.close && quote.lastPrice - last.close <= atr * 0.8) return "LONG";
-  if (ict.action === "SHORT" && fast < slow && last.close < low && quote.lastPrice <= last.close && last.close - quote.last.close <= atr * 0.8) return "SHORT";
+  if (ict.action === "LONG" && fast > slow && quote.lastPrice >= last.close - atr * 0.25) return "LONG";
+  if (ict.action === "SHORT" && fast < slow && quote.lastPrice <= last.close + atr * 0.25) return "SHORT";
   return null;
 }
 
