@@ -2714,7 +2714,7 @@ function App() {
                 </div>
                 <div className="paper-wallet-strip" aria-label="Shared paper trading account">
                   <div><span>START CAPITAL</span><b>₹{INITIAL_PAPER_BALANCE.toLocaleString("en-IN")}</b></div>
-                  <div><span>ACCOUNT BALANCE</span><b>₹{fmtPrice(paperBalance)}</b></div>
+                  <div><span>SHARED ACCOUNT BALANCE</span><b>₹{fmtPrice(paperBalance)}</b></div>
                   <div><span>AVAILABLE CAPITAL</span><b>₹{fmtPrice(availablePaperCapital)}</b></div>
                   <div><span>NET P&amp;L</span><b className={totalPaperGain >= 0 ? "positive" : "negative"}>{totalPaperGain >= 0 ? "+" : ""}₹{fmtPrice(totalPaperGain)}</b></div>
                 </div>
@@ -2760,10 +2760,10 @@ function App() {
                 {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length > 0 && (
                   <>
                     <div className="panel-head">
-                      <div><h3>Completed Paper Trades</h3><span className="panel-subtitle">Stop-loss, target, expiry and daily-session exits</span></div>
+                      <div><h3>Paper Trade History</h3><span className="panel-subtitle">Latest 50 shown · {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length} saved · up to 500 retained per account</span></div>
                     </div>
-                    <div className="position-list">
-                      {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 20).map((trade) => (
+                    <div className="position-list paper-history-list">
+                      {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 50).map((trade) => (
                         <div className="position-row option-pos-row" key={trade.id}>
                           <div><b>{trade.symbol}</b><small className="muted"> PAPER · {trade.optionType} {trade.strikePrice ? fmtPrice(trade.strikePrice) : ""} · {trade.side} · {trade.quantity} qty</small></div>
                           <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : trade.exitReason === "DAILY_SESSION_CLOSE" ? "DAILY CLOSE" : trade.exitReason === "EXPIRED_CONTRACT" ? "CONTRACT EXPIRED" : "STOP LOSS"}</span>
