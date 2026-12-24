@@ -9,6 +9,7 @@ import { gunzipSync } from "node:zlib";
 import protobuf from "protobufjs";
 import WebSocket, { WebSocketServer } from "ws";
 import { createMarketStreamManager } from "./marketStreams.js";
+import { createPortfolioStreamManager } from "./portfolioStreams.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
 import {
   fetchPublicQuotesForInstruments,
@@ -1139,6 +1140,19 @@ const marketStreamManager = createMarketStreamManager({
   },
 });
 
+const portfolioStreamManager = createPortfolioStreamManager({
+  WebSocket,
+  onUpdate(uid, update) {
+    const record = {
+      ...update,
+      userUid: uid,
+      receivedAt: Date.now(),
+    };
+    orderUpdates.unshift(record);
+    if (orderUpdates.length > maxOrderUpdates) orderUpdates.length = maxOrderUpdates;
+  },
+});
+
 async function getAuthorizedKeys(keys) {
   const rows = await fetchInstrumentMaster();
   const validKeys = new Set(rows.map((item) => item.instrument_key));
@@ -1992,7 +2006,7 @@ async function serveApi(request, response, url) {
     if (!session || !token) return sendJson(response, 200, { updates: [] });
     const upstoxUserId = profileCache.get(session.uid)?.profile?.user_id;
     if (!upstoxUserId) return sendJson(response, 200, { updates: [] });
-    const updates = orderUpdates.filter((item) => item.userId === upstoxUserId).slice(0, 50);
+    const updates = orderUpdates.filter((item) => item.userUid === session.uid || (upstoxUserId && item.userId === upstoxUserId)).slice(0, 50);
     return sendJson(response, 200, { updates });
   }
   if (url.pathname === "/api/funds" && request.method === "GET") {
@@ -2838,7 +2852,9 @@ webSocketServer.on("connection", (socket, request) => {
 
   if (token) {
     marketStreamManager.attach(client, token);
+    portfolioStreamManager.attach(client, token);
     sendToClient(socket, { type: "status", status: marketStreamManager.getStatus(client) });
+    sendToClient(socket, { type: "portfolio_status", status: "connecting" });
   } else {
     sendToClient(socket, { type: "status", status: "connected", detail: "Receiving live Indian market data feed." });
   }
@@ -2876,6 +2892,7 @@ webSocketServer.on("connection", (socket, request) => {
     clearInterval(client.pollTimer);
     marketClients.delete(client);
     marketStreamManager.detach(client);
+    portfolioStreamManager.detach(client);
   });
   socket.on("error", (error) => console.error("Browser market socket error:", error.message));
 });
@@ -2893,6 +2910,7 @@ server.listen(port, "0.0.0.0", () => {
 function shutdown() {
   clearInterval(heartbeat);
   marketStreamManager.stopAll();
+  portfolioStreamManager.stopAll();
   webSocketServer.close();
   if (viteDevServer) void viteDevServer.close();
   server.close(() => process.exit(0));
