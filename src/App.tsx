@@ -1471,7 +1471,7 @@ function App() {
       const candidates = currentGroup === "stocks" || currentGroup === "commodity" ? activeInstruments.slice(0, 20) : [];
       const openBefore = paperMarketPositionsRef.current;
       const keys = [...new Set([...candidates.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
-      if (keys.length === 0) return;
+      if (keys.length === 0) { paperMarketScanInFlightRef.current = false; return; }
       try {
         const result = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(keys.join(","))}`);
         if (disposed) return;
