@@ -1,7 +1,7 @@
 import type { Candle, Quote } from "../market";
 import type { LiveTickModelSnapshot } from "../models/liveTickModels";
 import type { AgentAnalysis, MarketBias } from "./marketAnalysisAgents";
-import { evaluateIctStructure, type IctStructureSnapshot } from "./ictStructureEngine";
+import { evaluateIctStructure, type IctStructureSnapshot } from "./ictStructureEngine.ts";
 
 export const INITIAL_PAPER_BALANCE = 500_000; // ₹5,00,000 (5 Lakhs)
 export const INTERNAL_RISK_PER_TRADE = 5_000; // 1% of ₹5L paper wallet
