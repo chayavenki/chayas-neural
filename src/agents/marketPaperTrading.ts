@@ -19,9 +19,12 @@ export interface PaperMarketPosition {
   optionType: "CE" | "PE";
   strikePrice: number;
   expiry?: string;
+  mode?: "PAPER" | "LIVE_UPSTOX";
+  brokerOrderId?: string;
 }
 
 export interface ClosedPaperMarketTrade extends PaperMarketPosition {
+  exitOrderId?: string;
   exitPrice: number;
   pnl: number;
   exitReason: "STOP_LOSS" | "TARGET";
@@ -93,6 +96,7 @@ export function createPaperMarketPosition(
     optionType: instrument.optionType ?? "CE",
     strikePrice: instrument.strikePrice ?? 0,
     expiry: instrument.expiry,
+    mode: "PAPER",
   };
 }
 
