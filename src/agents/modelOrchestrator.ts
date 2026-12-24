@@ -221,6 +221,65 @@ export function getIndianMarketSession(now = Date.now()): IndianMarketSession {
   };
 }
 
+
+/**
+ * MCX commodity derivatives session (India time).
+ * The evening close follows the exchange's seasonal schedule:
+ * 23:30 IST in Apr-Oct and 23:55 IST in Nov-Mar.
+ * This is a scheduled-hours indicator; exchange holidays/special sessions
+ * must be supplied by an authoritative exchange calendar to be definitive.
+ */
+export function getIndianCommodityMarketSession(now = Date.now()): IndianMarketSession {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    weekday: "short",
+    month: "2-digit",
+    day: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date(now));
+  const map: Record<string, string> = {};
+  for (const part of parts) if (part.type !== "literal") map[part.type] = part.value;
+
+  const weekday = map.weekday ?? "Mon";
+  const hourValue = Number(map.hour ?? "0");
+  const hour = hourValue === 24 ? 0 : hourValue;
+  const minute = Number(map.minute ?? "0");
+  const totalMinutes = hour * 60 + minute;
+  const month = Number(map.month ?? "1");
+  const istTimeLabel = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} IST`;
+  const istDateKey = `${map.year ?? "2026"}-${map.month ?? "01"}-${map.day ?? "01"}`;
+  const isWeekday = weekday !== "Sat" && weekday !== "Sun";
+  const closeMinute = month >= 11 || month <= 3 ? 23 * 60 + 55 : 23 * 60 + 30;
+  const closeLabel = month >= 11 || month <= 3 ? "23:55" : "23:30";
+
+  if (isWeekday && totalMinutes >= 9 * 60 && totalMinutes < closeMinute) {
+    return {
+      isLive: true, phase: "LIVE", weekday, istTimeLabel, istDateKey,
+      statusLabel: "MCX SESSION LIVE · SCHEDULED HOURS",
+      nextOpenLabel: `Closes at ${closeLabel} IST`,
+    };
+  }
+  if (isWeekday && totalMinutes >= 8 * 60 + 45 && totalMinutes < 9 * 60) {
+    return {
+      isLive: false, phase: "PRE_OPEN", weekday, istTimeLabel, istDateKey,
+      statusLabel: "MCX PRE-OPEN · STRATEGY READY",
+      nextOpenLabel: "Opens at 09:00 IST today",
+    };
+  }
+
+  const nextOpenLabel = weekday === "Fri" && totalMinutes >= closeMinute || weekday === "Sat" || weekday === "Sun"
+    ? "Monday 09:00 IST"
+    : totalMinutes < 9 * 60 ? "Today 09:00 IST" : "Next trading day 09:00 IST";
+  return {
+    isLive: false, phase: "CLOSED", weekday, istTimeLabel, istDateKey,
+    statusLabel: "MCX SESSION CLOSED · HISTORICAL PREP",
+    nextOpenLabel: `Scheduled session resumes ${nextOpenLabel}`,
+  };
+}
+
 export class InterModelBus {
   private readonly messages = new Map<string, Map<InterModelMessage["channel"], InterModelMessage>>();
 
