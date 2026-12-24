@@ -1021,7 +1021,7 @@ function App() {
       socket.onopen = async () => {
         retryDelay = 1000;
         const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
-        const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.slice(0, 20).map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
         try {
           await Promise.all(modelKeys.map((key) => loadTickModel(key)));
           if (disposed || socket.readyState !== WebSocket.OPEN) return;
@@ -1060,7 +1060,8 @@ function App() {
             modelSetRef.current.set(instrumentKey, tickModel);
             const model = tickModel.observe(lastPrice, tickTime);
             const isCoreInstrument = instrumentKey === activeInstrument.instrumentKey
-              || groupInstruments.equity.some((item) => item.instrumentKey === instrumentKey);
+              || groupInstruments.equity.some((item) => item.instrumentKey === instrumentKey)
+              || activeInstruments.slice(0, 20).some((item) => item.instrumentKey === instrumentKey);
             if (isCoreInstrument) scheduleModelSave(instrumentKey, tickModel);
             if (instrumentKey === activeInstrument.instrumentKey) setModelSnapshot(model);
             let tickSum = 0;
@@ -1547,8 +1548,30 @@ function App() {
             continue;
           }
           const evaluated = updatePaperMarketPosition(position, liveQuote.lastPrice);
-          if (evaluated.closed) newlyClosed.push(evaluated.closed);
-          else nextOpen.push(evaluated.position);
+          if (evaluated.closed) {
+            if (position.mode === "LIVE_UPSTOX" && liveUpstoxTrading && status?.upstoxConnected) {
+              try {
+                const exitOrder = await api<{ orderId: string }>("/api/upstox/order", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    instrumentKey: position.instrumentKey,
+                    transactionType: "SELL",
+                    orderType: "MARKET",
+                    product: "I",
+                    quantity: position.quantity,
+                    liveConfirmed: true,
+                    tag: "chayas_exit",
+                  }),
+                });
+                evaluated.closed.exitOrderId = exitOrder.orderId;
+              } catch (error) {
+                nextOpen.push(position);
+                setPageError(error instanceof Error ? error.message : "Live exit order failed; position remains open for retry.");
+                continue;
+              }
+            }
+            newlyClosed.push(evaluated.closed);
+          } else nextOpen.push(evaluated.position);
         }
 
         if (newlyClosed.length > 0) {
@@ -1589,14 +1612,48 @@ function App() {
               }
             }
             if (!cached || cached.candles.length < 25) continue;
-            const side = getPaperMarketSignal(cached.candles, liveQuote);
-            if (!side) continue;
+            const tickModel = modelSetRef.current.get(instrument.instrumentKey)?.snapshot() ?? null;
+            const agentAnalysis = agentAnalysesRef.current.get(instrument.instrumentKey) ?? null;
+            const modelDecision = runInternalModelBus({
+              bus: modelBusRef.current,
+              underlyingKey: instrument.instrumentKey,
+              symbol: instrument.symbol,
+              quote: liveQuote,
+              candles: cached.candles,
+              tickModel,
+              agentAnalysis,
+              preparedStrategy: null,
+              serverSignal: null,
+            });
+            const matchingModelSide = modelDecision.action === "BUY_CE" && instrument.optionType === "CE"
+              ? "LONG" as const
+              : modelDecision.action === "BUY_PE" && instrument.optionType === "PE"
+                ? "LONG" as const
+                : null;
+            if (!matchingModelSide || modelDecision.confidence < 0.48) continue;
+            const side = matchingModelSide;
 
             const currentDeployedOptions = positionsRef.current.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
             const currentDeployed = deployed + currentDeployedOptions;
             const available = Math.max(0, INITIAL_PAPER_BALANCE + realizedPnl + realized - currentDeployed);
             const newPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
             if (!newPosition) continue;
+            if (liveUpstoxTrading && status?.upstoxConnected) {
+              const orderRes = await api<{ orderId: string }>("/api/upstox/order", {
+                method: "POST",
+                body: JSON.stringify({
+                  instrumentKey: instrument.instrumentKey,
+                  transactionType: "BUY",
+                  orderType: "MARKET",
+                  product: "I",
+                  quantity: newPosition.quantity,
+                  liveConfirmed: true,
+                  tag: "chayas_multi",
+                }),
+              });
+              newPosition.mode = "LIVE_UPSTOX";
+              newPosition.brokerOrderId = orderRes.orderId;
+            }
             nextOpen.push(newPosition);
             deployed += newPosition.entry * newPosition.quantity * (newPosition.group === "commodity" ? 0.2 : 1);
             pushNeuralEvent({
@@ -1622,7 +1679,7 @@ function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, paperMarketHydratedUid, pushNeuralEvent, realizedPnl, status?.authenticated, status?.user?.uid]);
+  }, [activeInstruments, closedPaperMarketTrades, currentGroup, liveUpstoxTrading, marketSession.isLive, paperMarketHydratedUid, pushNeuralEvent, realizedPnl, status?.authenticated, status?.upstoxConnected, status?.user?.uid]);
 
   useEffect(() => {
     if (!status?.authenticated || positions.length === 0) return;
