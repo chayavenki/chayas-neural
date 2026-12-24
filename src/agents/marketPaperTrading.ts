@@ -1,5 +1,5 @@
 import type { Candle, Instrument, Quote } from "../market";
-import { evaluateIctStructure } from "./ictStructureEngine";
+import { evaluateIctStructure } from "./ictStructureEngine.ts";
 
 export interface PaperMarketPosition {
   id: string;
