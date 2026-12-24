@@ -858,6 +858,16 @@ async function fetchInstrumentMaster() {
   return rows;
 }
 
+function instrumentExpiryMs(rawExpiry) {
+  if (typeof rawExpiry === "number" && Number.isFinite(rawExpiry)) {
+    return rawExpiry > 1e12 ? rawExpiry : rawExpiry * 1000;
+  }
+  const numeric = Number(rawExpiry);
+  if (Number.isFinite(numeric) && numeric > 0) return numeric > 1e12 ? numeric : numeric * 1000;
+  const parsed = Date.parse(String(rawExpiry ?? ""));
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
 function normalizeInstrument(item, group) {
   const symbol = typeof item.trading_symbol === "string" ? item.trading_symbol : (item.name || item.instrument_key || "");
   return {
@@ -869,7 +879,7 @@ function normalizeInstrument(item, group) {
     segment: typeof item.segment === "string" ? item.segment : "",
     underlyingSymbol: typeof item.underlying_symbol === "string" ? item.underlying_symbol : undefined,
     lotSize: Number(item.lot_size) || 1,
-    expiry: Number.isFinite(Number(item.expiry)) ? new Date(Number(item.expiry)).toISOString().slice(0, 10) : undefined,
+    expiry: Number.isFinite(instrumentExpiryMs(item.expiry)) ? new Date(instrumentExpiryMs(item.expiry)).toISOString().slice(0, 10) : undefined,
     optionType: ["CE", "PE"].includes(String(item.instrument_type).toUpperCase()) ? String(item.instrument_type).toUpperCase() : undefined,
     strikePrice: Number.isFinite(Number(item.strike_price)) ? Number(item.strike_price) : undefined,
   };
@@ -895,7 +905,7 @@ async function getInstrumentCatalog(group, query = "") {
     for (const row of rows) {
       if (row.segment !== "MCX_FO" || String(row.instrument_type).toUpperCase() !== "FUT") continue;
       const product = String(row.underlying_symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-      const expiry = Number(row.expiry);
+      const expiry = instrumentExpiryMs(row.expiry);
       if (!products.has(product) || !Number.isFinite(expiry) || expiry <= now) continue;
       const current = nextByProduct.get(product);
       if (!current || expiry < Number(current.expiry)) nextByProduct.set(product, row);
