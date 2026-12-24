@@ -39,6 +39,7 @@ import {
   buildIndexOptionTradePlan,
   evaluateOptionPositionLifecycle,
   getIndianMarketSession,
+  getIndianCommodityMarketSession,
   INITIAL_PAPER_BALANCE,
   InterModelBus,
   INTERNAL_DAILY_LOSS_LIMIT,
@@ -319,6 +320,7 @@ function App() {
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
   const [, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
   const [marketSession, setMarketSession] = useState<IndianMarketSession>(() => getIndianMarketSession());
+  const [commodityMarketSession, setCommodityMarketSession] = useState<IndianMarketSession>(() => getIndianCommodityMarketSession());
   const [candlesLoadedCount, setCandlesLoadedCount] = useState(0);
   const [totalLabeledTicks, setTotalLabeledTicks] = useState(0);
   const [engineLoops, setEngineLoops] = useState<Record<MarketGroup, EngineLoopTelemetry>>({
@@ -366,6 +368,7 @@ function App() {
   candlesRef.current = candles;
   const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
   const activeInstruments = groupInstruments[currentGroup];
+  const displayMarketSession = currentGroup === "commodity" ? commodityMarketSession : marketSession;
   const activeInstrument = useMemo(
     () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
     [activeInstruments, selectedKey],
@@ -831,7 +834,10 @@ function App() {
 
   // Live Indian market hours ticker (re-evaluates every 15s for 09:15–15:30 IST transition)
   useEffect(() => {
-    const syncSession = () => setMarketSession(getIndianMarketSession());
+    const syncSession = () => {
+      setMarketSession(getIndianMarketSession());
+      setCommodityMarketSession(getIndianCommodityMarketSession());
+    };
     syncSession();
     const timer = window.setInterval(syncSession, 15_000);
     return () => window.clearInterval(timer);
@@ -2709,7 +2715,7 @@ function App() {
             )}
 
             <NeuralNetworkCore
-              marketSession={marketSession}
+              marketSession={displayMarketSession}
               strategies={preparedStrategies}
               decisions={indexDecisions}
               totalIndexCount={groupInstruments.equity.length}
