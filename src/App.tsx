@@ -2096,7 +2096,7 @@ function App() {
     : page === "admin"
       ? "Admin"
       : page === "equity"
-        ? "Equity Indices"
+        ? "Index"
         : page === "stocks"
           ? "Stock Options"
           : "Commodity Options";
@@ -2114,7 +2114,7 @@ function App() {
           <div className="brand topbar-brand"><div className="brand-mark">C</div><div><strong>Chayas</strong><small>INDIA MARKETS · AI ANALYSIS</small></div></div>
           <nav className="main-nav header-nav" aria-label="Main navigation">
             <NavButton active={page === "home"} icon="⌂" label="Overview" onClick={() => choosePage("home")} />
-            <NavButton active={page === "equity"} icon="◫" label="Equity Indices" onClick={() => choosePage("equity")} />
+            <NavButton active={page === "equity"} icon="◫" label="Index" onClick={() => choosePage("equity")} />
             <NavButton active={page === "stocks"} icon="▤" label="Stock Options" onClick={() => choosePage("stocks")} />
             <NavButton active={page === "commodity"} icon="◇" label="Commodity Options" onClick={() => choosePage("commodity")} />
             {isAdminUser && <NavButton active={page === "admin"} icon="⛨" label={pendingRequestCount > 0 ? `Admin (${pendingRequestCount})` : "Admin"} onClick={() => choosePage("admin")} />}
@@ -2242,7 +2242,7 @@ function App() {
         ) : (
           <div className="content">
             <div className="page-heading">
-              <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · EQUITY INDICES" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCK OPTIONS" : "INDIA MARKETS · MCX COMMODITY OPTIONS"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
+              <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · INDEX" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCK OPTIONS" : "INDIA MARKETS · MCX COMMODITY OPTIONS"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
               <div className="heading-actions">
                 <button className="secondary-button" hidden={!canOpenOptions} disabled={!canOpenOptions || !status.upstoxConnected || !activeInstrument} title={status.upstoxConnected ? "Open live option chain" : "Connect Upstox account to view option chain & Greeks"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
                 <button className="secondary-button" onClick={() => void refreshStatus()}>↻ <span>Refresh</span></button>
@@ -2584,7 +2584,7 @@ function NavButton({ active, icon, label, onClick }: { active: boolean; icon: st
 }
 
 function InstrumentCard({ item, active, onClick, quote }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null }) {
-  return <button className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
+  return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -3077,7 +3077,7 @@ function ProfileModal({
             <small>
               {isAdmin
                 ? "Full access to user approval management, 6-digit Admin code settings, Upstox PIN approval requests, and Live/Paper algo trading."
-                : "Approved member access to Equity Indices, Index Stocks, Commodities, ₹5,00,000 Paper Options engine, and personal Upstox OAuth connection."}
+                : "Approved member access to Index, Stock Options, Commodity Options, ₹5,00,000 Paper Options engine, and personal Upstox OAuth connection."}
             </small>
           </div>
         </div>
