@@ -966,8 +966,11 @@ function hasAppAccess(request, response) {
 }
 
 function upstoxLiveTradingIsApproved() {
+  const registeredIp = process.env.UPSTOX_REGISTERED_STATIC_IP?.trim() ?? "";
+  const runtimeEgressIp = process.env.UPSTOX_EGRESS_STATIC_IP?.trim() ?? "";
   return process.env.UPSTOX_LIVE_TRADING_ENABLED === "true"
-    && process.env.UPSTOX_ALGO_COMPLIANCE_APPROVED === "true";
+    && process.env.UPSTOX_ALGO_COMPLIANCE_APPROVED === "true"
+    && Boolean(registeredIp && runtimeEgressIp && registeredIp === runtimeEgressIp);
 }
 
 function sessionBrokerSettingsId(session) {
