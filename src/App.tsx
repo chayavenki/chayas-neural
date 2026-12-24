@@ -1196,7 +1196,7 @@ function App() {
           const candles1D = Array.isArray(res1D.candles) ? res1D.candles : [];
           if (candles5m.length > 0) indexCandlesRef.current.set(indexItem.instrumentKey, candles5m);
           if (candles1D.length > 0) indexDailyCandlesRef.current.set(indexItem.instrumentKey, candles1D);
-          if (candles5m.length > 0 || candles1D.length > 0) loadedCount += 1;
+          if (candles5m.length >= 60 && candles1D.length >= 20) loadedCount += 1;
 
           const strategy = prepareHistoricalStrategy({
             underlyingKey: indexItem.instrumentKey,
