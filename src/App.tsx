@@ -331,7 +331,17 @@ function App() {
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
-  const filteredInstruments = activeInstruments;
+  const filteredInstruments = activeInstruments.filter((item) => {
+    const option = item.optionType === "CE" || item.optionType === "PE";
+    if (!option) return false;
+    if (currentGroup === "commodity") return item.segment === "MCX_FO";
+    if (currentGroup === "stocks") {
+      if (item.segment !== "NSE_FO" && item.segment !== "BSE_FO") return false;
+      const underlying = (item.underlyingSymbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      return !["NIFTY", "SENSEX", "BANKNIFTY", "MIDCPNIFTY", "FINNIFTY"].includes(underlying);
+    }
+    return true;
+  });
   const quoteChange = quote?.netChange ?? (
     quote?.previousClose !== null && quote?.previousClose !== undefined
       ? quote.lastPrice - quote.previousClose

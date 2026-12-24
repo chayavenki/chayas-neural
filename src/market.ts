@@ -7,6 +7,8 @@ export interface Instrument {
   name: string;
   group: MarketGroup;
   exchange: string;
+  segment?: string;
+  underlyingSymbol?: string;
   lotSize: number;
   expiry?: string;
   optionType?: "CE" | "PE";
