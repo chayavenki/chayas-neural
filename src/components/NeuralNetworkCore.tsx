@@ -50,6 +50,8 @@ export function NeuralNetworkCore({
 }: NeuralNetworkCoreProps) {
   const strategyList = Object.values(strategies);
   const readyStrategies = strategyList.filter((strategy) => strategy.status === "READY");
+  const waitingStrategies = strategyList.filter((strategy) => strategy.status === "WAITING_DATA").length;
+  const unqualifiedStrategies = strategyList.filter((strategy) => strategy.status === "NO_QUALIFIED_SETUP").length;
   const combosTested = readyStrategies.reduce((sum, strategy) => sum + strategy.combinationsTested, 0);
   const combosPassed = readyStrategies.reduce((sum, strategy) => sum + strategy.passingCombinations, 0);
   const activeSignals = Object.values(decisions).filter((decision) => decision.action !== "HOLD").length;
@@ -58,10 +60,13 @@ export function NeuralNetworkCore({
   const readyPct = Math.min(100, Math.round((readyStrategies.length / denominator) * 100));
   const comboPct = combosTested > 0 ? Math.round((combosPassed / combosTested) * 100) : 0;
   const tickPct = Math.min(100, Math.round((totalLabeledTicks / 150) * 100));
+  const setupDetail = readyStrategies.length > 0
+    ? `${readyStrategies.length} validated · ${unqualifiedStrategies} no edge · ${waitingStrategies} waiting`
+    : `${waitingStrategies} waiting for 60×5m + 20×1D · ${unqualifiedStrategies} no qualified edge`;
   const paperLakhs = (paperBalance / 100_000).toFixed(2);
   const stages = [
     { title: "History", detail: `${candlesLoadedCount}/${totalIndexCount || 5} indices` },
-    { title: "Strategies", detail: `${readyStrategies.length} ready` },
+    { title: "Strategies", detail: `${readyStrategies.length} validated` },
     { title: "Consensus", detail: `${activeSignals} active signals` },
     { title: "Execution", detail: `${openPositionsCount} open positions` },
   ];
@@ -72,7 +77,7 @@ export function NeuralNetworkCore({
         <div>
           <span className="nc-compact-eyebrow">CHAYAS NEURAL ENGINE</span>
           <h2>QUANTUM CORE</h2>
-          <p>Continuous market analysis · strategy preparation · signal consensus</p>
+          <p>Scheduled market analysis · historical validation · signal consensus</p>
         </div>
         <div className="nc-compact-status">
           <span className={marketSession.isLive ? "is-live" : "is-standby"} />
@@ -83,7 +88,7 @@ export function NeuralNetworkCore({
 
       <div className="nc-compact-grid">
         <Metric label="HISTORICAL COVERAGE" value={`${historyPct}%`} detail={`${candlesLoadedCount} of ${totalIndexCount || 5} indices loaded`} percent={historyPct} />
-        <Metric label="STRATEGIES READY" value={`${readyPct}%`} detail={`${readyStrategies.length} prepared strategies`} percent={readyPct} />
+        <Metric label="VALIDATED STRATEGIES" value={`${readyPct}%`} detail={setupDetail} percent={readyPct} />
         <Metric label="COMBINATION PASS RATE" value={`${comboPct}%`} detail={`${combosPassed} of ${combosTested} tested combinations`} percent={comboPct} />
         <Metric label="MODEL TRAINING" value={String(totalLabeledTicks)} detail="Labeled online ticks" percent={tickPct} />
       </div>

@@ -19,6 +19,9 @@ export interface PaperMarketPosition {
   optionType: "CE" | "PE";
   strikePrice: number;
   expiry?: string;
+  openInterest?: number;
+  oiChange?: number;
+  volume?: number;
 }
 
 export interface ClosedPaperMarketTrade extends PaperMarketPosition {
@@ -110,4 +113,88 @@ export function updatePaperMarketPosition(position: PaperMarketPosition, price: 
     position: updated,
     closed: { ...position, currentPrice: exitPrice, exitPrice, pnl, exitReason: stopped ? "STOP_LOSS" as const : "TARGET" as const, closedAt: Date.now() },
   };
+}
+
+
+/**
+ * Selects liquid option contracts using provider-supplied OI and volume only.
+ * Stocks are de-duplicated by underlying; MCX contracts are grouped by product.
+ * Missing/stale OI, previous OI, or volume is a hard exclusion, never a zero.
+ */
+export function rankOpenInterestContracts(
+  instruments: Instrument[],
+  quotes: Record<string, Quote>,
+  group: "stocks" | "commodity",
+  limit = 10,
+): Instrument[] {
+  const now = Date.now();
+  const eligible = instruments.flatMap((instrument) => {
+    if (instrument.group !== group || (instrument.optionType !== "CE" && instrument.optionType !== "PE")) return [];
+    const quote = quotes[instrument.instrumentKey];
+    if (!quote || !Number.isFinite(quote.receivedAt) || now - quote.receivedAt > 60_000) return [];
+    const oi = quote.openInterest;
+    const previousOi = quote.previousOpenInterest;
+    const volume = quote.volume;
+    if (oi === null || previousOi === null || volume === null
+      || !Number.isFinite(oi) || !Number.isFinite(previousOi) || !Number.isFinite(volume)
+      || oi <= 0 || previousOi <= 0 || volume <= 0) return [];
+    const oiChangePct = (oi - previousOi) / previousOi;
+    const liquidityScore = Math.log1p(oi) + Math.log1p(volume);
+    const score = Math.abs(oiChangePct) * 100 + liquidityScore * 0.05;
+    const productKey = group === "stocks"
+      ? (instrument.underlyingSymbol ?? "").trim().toUpperCase()
+      : ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"].find((name) =>
+          `${instrument.symbol} ${instrument.name}`.toUpperCase().includes(name),
+        ) ?? "";
+    if (!productKey) return [];
+    return [{ instrument, score, oiChange: oi - previousOi }];
+  });
+
+  const bestByUnderlying = new Map<string, (typeof eligible)[number]>();
+  for (const candidate of eligible) {
+    const key = group === "stocks" ? candidate.instrument.underlyingSymbol!.toUpperCase()
+      : ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"].find((name) =>
+          `${candidate.instrument.symbol} ${candidate.instrument.name}`.toUpperCase().includes(name),
+        )!;
+    const previous = bestByUnderlying.get(key);
+    if (!previous || candidate.score > previous.score) bestByUnderlying.set(key, candidate);
+  }
+  return [...bestByUnderlying.values()]
+    .sort((left, right) => right.score - left.score)
+    .slice(0, Math.max(1, limit))
+    .map((candidate) => candidate.instrument);
+}
+
+/** Require the daily trend to agree with the intraday breakout direction. */
+export function confirmsDailyTrend(candles: Candle[], side: "LONG" | "SHORT"): boolean {
+  if (candles.length < 20) return false;
+  const ordered = [...candles].filter((candle) => Number.isFinite(candle.time)).sort((left, right) => left.time - right.time);
+  const completed = ordered.slice(-20);
+  if (completed.length < 20) return false;
+  const closes = completed.map((candle) => candle.close).filter((value) => Number.isFinite(value) && value > 0);
+  if (closes.length < 19) return false;
+  const fast = closes.slice(-5).reduce((sum, value) => sum + value, 0) / 5;
+  const slow = closes.reduce((sum, value) => sum + value, 0) / closes.length;
+  const latest = closes[closes.length - 1];
+  return side === "LONG" ? fast > slow && latest > slow : fast < slow && latest < slow;
+}
+
+
+/** Both online models must be mature and agree before a paper entry is allowed. */
+export function confirmsLiveModel(
+  snapshot: {
+    labeledSamples: number;
+    neuralUpProbability: number | null;
+    logisticUpProbability: number | null;
+  } | null,
+  side: "LONG" | "SHORT",
+): boolean {
+  if (!snapshot || snapshot.labeledSamples < 100
+    || snapshot.neuralUpProbability === null || snapshot.logisticUpProbability === null) return false;
+  const neural = snapshot.neuralUpProbability;
+  const logistic = snapshot.logisticUpProbability;
+  if (!Number.isFinite(neural) || !Number.isFinite(logistic) || Math.abs(neural - logistic) > 0.15) return false;
+  return side === "LONG"
+    ? neural >= 0.55 && logistic >= 0.55
+    : neural <= 0.45 && logistic <= 0.45;
 }

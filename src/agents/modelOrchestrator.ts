@@ -38,7 +38,7 @@ export interface PreparedIndexStrategy {
   bestCombinationLabel: string;
   historicalWinRate: number;
   targetR: number;
-  status: "READY" | "WAITING_DATA";
+  status: "READY" | "WAITING_DATA" | "NO_QUALIFIED_SETUP";
 }
 
 export interface NeuralTelemetryEvent {
@@ -289,8 +289,8 @@ export function prepareHistoricalStrategy({
   candles1D: readonly Candle[];
 }): PreparedIndexStrategy {
   const now = Date.now();
-  const baseCandles = candles5m.length >= 5 ? candles5m : candles1D;
-  if (baseCandles.length < 5) {
+  // A strategy is not configured/validated from a handful of candles. Require a usable intraday sample and daily context.
+  if (candles5m.length < 60 || candles1D.length < 20) {
     return {
       underlyingKey,
       symbol,
@@ -310,14 +310,14 @@ export function prepareHistoricalStrategy({
       emaSlow: 0,
       combinationsTested: 0,
       passingCombinations: 0,
-      bestCombinationLabel: "Awaiting historical candles",
+      bestCombinationLabel: `Awaiting data: need 60 five-minute and 20 daily candles (have ${candles5m.length} / ${candles1D.length})`,
       historicalWinRate: 0,
       targetR: 3,
       status: "WAITING_DATA",
     };
   }
 
-  const recent = baseCandles.slice(-60);
+  const recent = candles5m.slice(-60);
   const closes = recent.map((c) => c.close);
   const referenceClose = closes[closes.length - 1];
   const atr = Math.max(0.5, computeAtr(recent, 14) || referenceClose * 0.0025);
@@ -465,7 +465,7 @@ export function prepareHistoricalStrategy({
     bestCombinationLabel: bestLabel,
     historicalWinRate: Number(bestWinRate.toFixed(2)),
     targetR: bestTargetR,
-    status: "READY",
+    status: passingCombinations > 0 && bias !== "neutral" ? "READY" : "NO_QUALIFIED_SETUP",
   };
 }
 

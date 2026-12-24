@@ -54,7 +54,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore } from "./components/NeuralNetworkCore";
-import { createPaperMarketPosition, getPaperMarketSignal, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
@@ -1196,7 +1196,7 @@ function App() {
           const candles1D = Array.isArray(res1D.candles) ? res1D.candles : [];
           if (candles5m.length > 0) indexCandlesRef.current.set(indexItem.instrumentKey, candles5m);
           if (candles1D.length > 0) indexDailyCandlesRef.current.set(indexItem.instrumentKey, candles1D);
-          if (candles5m.length > 0 || candles1D.length > 0) loadedCount += 1;
+          if (candles5m.length >= 60 && candles1D.length >= 20) loadedCount += 1;
 
           const strategy = prepareHistoricalStrategy({
             underlyingKey: indexItem.instrumentKey,
@@ -1521,16 +1521,22 @@ function App() {
     const scanCashAndCommodity = async () => {
       if (paperMarketScanInFlightRef.current) return;
       paperMarketScanInFlightRef.current = true;
-      const candidates = currentGroup === "stocks" || currentGroup === "commodity"
-        ? activeInstruments.filter((item) => item.optionType === "CE" || item.optionType === "PE").slice(0, 20)
+      const universe = (currentGroup === "stocks" || currentGroup === "commodity")
+        ? activeInstruments.filter((item) => item.optionType === "CE" || item.optionType === "PE").slice(0, 300)
         : [];
       const openBefore = paperMarketPositionsRef.current;
-      const keys = [...new Set([...candidates.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
+      const keys = [...new Set([...universe.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
       if (keys.length === 0) { paperMarketScanInFlightRef.current = false; return; }
       try {
-        const result = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(keys.join(","))}`);
-        if (disposed) return;
-        const quotesMap = result?.quotes ?? {};
+        const quotesMap: Record<string, Quote> = {};
+        // Upstox quote endpoint accepts at most 100 instruments per request.
+        for (let offset = 0; offset < keys.length; offset += 100) {
+          const batch = keys.slice(offset, offset + 100);
+          const result = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(batch.join(","))}`);
+          Object.assign(quotesMap, result?.quotes ?? {});
+          if (disposed) return;
+        }
+        const candidates = rankOpenInterestContracts(universe, quotesMap, currentGroup as "stocks" | "commodity", 10);
         const nextOpen: PaperMarketPosition[] = [];
         const newlyClosed: ClosedPaperMarketTrade[] = [];
 
@@ -1577,7 +1583,7 @@ function App() {
               paperMarketOpeningRef.current.add(instrument.instrumentKey);
               try {
                 const candlesRes = await api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: instrument.instrumentKey, timeframe: "5m" })}`);
-                cached = { candles: Array.isArray(candlesRes.candles) ? candlesRes.candles : [], loadedAt: Date.now() };
+                cached = { candles: (Array.isArray(candlesRes.candles) ? candlesRes.candles : []).slice().sort((left, right) => left.time - right.time), loadedAt: Date.now() };
                 paperMarketCandleCacheRef.current.set(instrument.instrumentKey, cached);
               } catch {
                 continue;
@@ -1589,11 +1595,34 @@ function App() {
             const side = getPaperMarketSignal(cached.candles, liveQuote);
             if (!side) continue;
 
+            // A valid setup must also agree with the completed daily-candle trend.
+            const dailyCacheKey = `${instrument.instrumentKey}:1D`;
+            let dailyCached = paperMarketCandleCacheRef.current.get(dailyCacheKey);
+            if (!dailyCached || Date.now() - dailyCached.loadedAt > 15 * 60_000) {
+              try {
+                const dailyRes = await api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: instrument.instrumentKey, timeframe: "1D" })}`);
+                dailyCached = { candles: (Array.isArray(dailyRes.candles) ? dailyRes.candles : []).slice().sort((left, right) => left.time - right.time), loadedAt: Date.now() };
+                paperMarketCandleCacheRef.current.set(dailyCacheKey, dailyCached);
+              } catch {
+                continue;
+              }
+            }
+            if (!dailyCached || !confirmsDailyTrend(dailyCached.candles, side)) continue;
+            const liveModel = modelSetRef.current.get(instrument.instrumentKey)?.snapshot() ?? null;
+            if (!confirmsLiveModel(liveModel, side)) continue;
+            if (liveQuote.openInterest === null || liveQuote.previousOpenInterest === null || liveQuote.volume === null) continue;
+
             const currentDeployedOptions = positionsRef.current.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
             const currentDeployed = deployed + currentDeployedOptions;
             const available = Math.max(0, INITIAL_PAPER_BALANCE + realizedPnl + realized - currentDeployed);
-            const newPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
-            if (!newPosition) continue;
+            const createdPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
+            if (!createdPosition) continue;
+            const newPosition = {
+              ...createdPosition,
+              openInterest: liveQuote.openInterest,
+              oiChange: liveQuote.openInterest - liveQuote.previousOpenInterest,
+              volume: liveQuote.volume,
+            };
             nextOpen.push(newPosition);
             deployed += newPosition.entry * newPosition.quantity * (newPosition.group === "commodity" ? 0.2 : 1);
             pushNeuralEvent({
@@ -1614,7 +1643,7 @@ function App() {
     };
 
     void scanCashAndCommodity();
-    const timer = window.setInterval(() => { void scanCashAndCommodity(); }, 3_000);
+    const timer = window.setInterval(() => { void scanCashAndCommodity(); }, 15_000);
     return () => {
       disposed = true;
       window.clearInterval(timer);
@@ -2219,13 +2248,15 @@ function App() {
               </div>
             </div>
 
-            <section className="instrument-strip" aria-label="Instruments">
-              {page === "stocks" && <label className="instrument-search"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search stock options (e.g. RELIANCE, TCS)" aria-label="Search NSE/BSE stock options" /></label>}
-              {filteredInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
-              {catalogLoading && <span className="empty-search">Loading instruments…</span>}
-              {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No matching option contracts found.</span>}
-            </section>
+            {page === "equity" && (
+              <section className="instrument-strip" aria-label="Index instruments">
+                {filteredInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
+                {catalogLoading && <span className="empty-search">Loading indices…</span>}
+                {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No index instruments found.</span>}
+              </section>
+            )}
 
+            {page === "equity" && (
             <section className="instrument-summary">
               <div className="instrument-title">
                 <div className="symbol-badge">{activeInstrument?.symbol?.slice(0, 2) ?? "—"}</div>
@@ -2244,6 +2275,7 @@ function App() {
                 <Stat label="VOLUME" value={quote?.volume === null || quote?.volume === undefined ? "—" : fmtCompact(quote.volume)} />
               </div>
             </section>
+            )}
 
             {(page === "stocks" || page === "commodity") && (
               <section className="panel positions-panel" aria-label="Stock and commodity paper trades">
@@ -2251,7 +2283,7 @@ function App() {
                   <div>
                     <h3>{page === "stocks" ? "Stock Options" : "Commodity Options"} Paper Trades</h3>
                     <span className="panel-subtitle">
-                      Automatic 5-minute EMA and breakout signals · 1:3 risk/reward · no broker orders
+                      OI-ranked candidates · 5m breakout + daily trend confirmation · 1:3 risk/reward · paper only
                     </span>
                   </div>
                   <span className="position-count">
@@ -2260,22 +2292,39 @@ function App() {
                 </div>
                 {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length === 0 ? (
                   <div className="empty-positions">
-                    No open paper trades in this category. The scanner waits for a confirmed breakout, fresh market quotes and the applicable market session; it will not force trades when no setup qualifies.
+                    No active trades. The scanner ranks liquid contracts using live OI change and volume, then requires fresh quotes, 5-minute price structure and an agreeing daily trend. Missing OI or history blocks entry.
                   </div>
                 ) : (
-                  <div className="position-list">
+                  <div className="index-gains-grid live-curved-grid" aria-label="Active paper trade tiles">
                     {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).map((position) => {
                       const pnl = (position.currentPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1);
                       return (
-                        <div className="position-row option-pos-row" key={position.id}>
-                          <div><b>{position.symbol}</b><small className="muted"> PAPER · {position.exchange} · {position.optionType} {position.strikePrice ? fmtPrice(position.strikePrice) : ""} · {position.expiry ?? "—"} · {position.quantity} qty</small></div>
-                          <span className="tag-neutral">{position.side}</span>
-                          <span>Entry ₹{fmtPrice(position.entry)}</span>
-                          <span>LTP <b>₹{fmtPrice(position.currentPrice)}</b></span>
-                          <span className="negative">SL ₹{fmtPrice(position.stop)}</span>
-                          <span className="positive">TGT ₹{fmtPrice(position.target)}</span>
-                          <span className={pnl >= 0 ? "positive" : "negative"}><b>{pnl >= 0 ? "+" : ""}₹{fmtPrice(pnl)}</b></span>
-                        </div>
+                        <article className={`live-curved-tile ${pnl >= 0 ? "is-profit" : "is-loss"}`} key={position.id}>
+                          <div className="lct-head">
+                            <div className="lct-symbol-wrap">
+                              <b>{position.symbol}</b>
+                              <span className="lct-spot">{position.optionType} {position.strikePrice ? fmtPrice(position.strikePrice) : ""} · {position.expiry ?? "—"}</span>
+                            </div>
+                            <span className="lct-live-state is-active">PAPER · {position.side}</span>
+                          </div>
+                          <div className="lct-pnl-block">
+                            <strong className={pnl >= 0 ? "positive" : "negative"}>{pnl >= 0 ? "+" : ""}₹{fmtPrice(pnl)}</strong>
+                            <span>{position.quantity} qty · {position.exchange}</span>
+                          </div>
+                          <div className="lct-foot">
+                            <span>Entry ₹{fmtPrice(position.entry)}</span>
+                            <span>LTP ₹{fmtPrice(position.currentPrice)}</span>
+                          </div>
+                          <div className="lct-foot">
+                            <span className="negative">SL ₹{fmtPrice(position.stop)}</span>
+                            <span className="positive">TGT ₹{fmtPrice(position.target)}</span>
+                          </div>
+                          <div className="lct-foot">
+                            <span>OI {position.openInterest ? fmtCompact(position.openInterest) : "—"}</span>
+                            <span>OI Δ {position.oiChange !== undefined ? fmtCompact(position.oiChange) : "—"}</span>
+                            <span>Vol {position.volume ? fmtCompact(position.volume) : "—"}</span>
+                          </div>
+                        </article>
                       );
                     })}
                   </div>
@@ -2314,6 +2363,7 @@ function App() {
               liveExecutionActive={Boolean(liveUpstoxTrading && status.upstoxConnected)}
             />
 
+            {page === "equity" && (
             <section className="panel unified-algo-panel" aria-label="Algo and Paper Trade">
               <div className="algo-live-header">
                 <div className="algo-live-title">
@@ -2442,6 +2492,7 @@ function App() {
                 })}
               </div>
             </section>
+            )}
 
             {page === "equity" && (
             <section className="panel positions-panel">
