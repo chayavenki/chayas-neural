@@ -2473,7 +2473,7 @@ function isAllowedOrigin(request) {
 }
 
 async function validateClientKeys(keys) {
-  if (!Array.isArray(keys) || keys.length === 0 || keys.length > 50) throw new Error("Subscribe to between 1 and 50 instrument keys.");
+  if (!Array.isArray(keys) || keys.length === 0 || keys.length > 1500) throw new Error("Subscribe to between 1 and 1,500 instrument keys.");
   const uniqueKeys = [...new Set(keys)];
   const valid = await getAuthorizedKeys(uniqueKeys);
   if (valid.length !== uniqueKeys.length) throw new Error("One or more instrument keys are not in the Upstox instrument master.");

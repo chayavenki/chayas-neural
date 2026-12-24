@@ -1015,9 +1015,10 @@ function App() {
       socketRef.current = socket;
       socket.onopen = async () => {
         retryDelay = 1000;
-        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
         try {
-          await Promise.all(keys.map((key) => loadTickModel(key)));
+          await Promise.all(modelKeys.map((key) => loadTickModel(key)));
           if (disposed || socket.readyState !== WebSocket.OPEN) return;
           socket.send(JSON.stringify({ type: "subscribe", keys }));
         } catch (error) {
@@ -1053,7 +1054,9 @@ function App() {
             const tickModel = modelSetRef.current.get(instrumentKey) ?? new LiveTickModels(instrumentKey);
             modelSetRef.current.set(instrumentKey, tickModel);
             const model = tickModel.observe(lastPrice, tickTime);
-            scheduleModelSave(instrumentKey, tickModel);
+            const isCoreInstrument = instrumentKey === activeInstrument.instrumentKey
+              || groupInstruments.equity.some((item) => item.instrumentKey === instrumentKey);
+            if (isCoreInstrument) scheduleModelSave(instrumentKey, tickModel);
             if (instrumentKey === activeInstrument.instrumentKey) setModelSnapshot(model);
             let tickSum = 0;
             for (const m of modelSetRef.current.values()) tickSum += m.snapshot().labeledSamples;
@@ -1076,23 +1079,25 @@ function App() {
               lastTradeTime: tradeTs !== null ? (tradeTs > 1e14 ? tradeTs / 1e6 : tradeTs) : tickTime,
               receivedAt: Date.now(),
             };
-            let coordinator = agentCoordinatorsRef.current.get(instrumentKey);
-            if (!coordinator) {
-              coordinator = new MarketAgentCoordinator();
-              agentCoordinatorsRef.current.set(instrumentKey, coordinator);
+            if (isCoreInstrument) {
+              let coordinator = agentCoordinatorsRef.current.get(instrumentKey);
+              if (!coordinator) {
+                coordinator = new MarketAgentCoordinator();
+                agentCoordinatorsRef.current.set(instrumentKey, coordinator);
+              }
+              const contextCandles = instrumentKey === activeInstrument.instrumentKey ? candlesRef.current : [];
+              void coordinator.analyze({
+                instrumentKey,
+                price: lastPrice,
+                time: tickTime,
+                candles: [...contextCandles],
+                quote: nextQuote,
+                model,
+              }, (analysis) => {
+                agentAnalysesRef.current.set(instrumentKey, analysis);
+                if (instrumentKey === activeInstrument.instrumentKey) setAgentAnalysis(analysis);
+              });
             }
-            const contextCandles = instrumentKey === activeInstrument.instrumentKey ? candlesRef.current : [];
-            void coordinator.analyze({
-              instrumentKey,
-              price: lastPrice,
-              time: tickTime,
-              candles: [...contextCandles],
-              quote: nextQuote,
-              model,
-            }, (analysis) => {
-              agentAnalysesRef.current.set(instrumentKey, analysis);
-              if (instrumentKey === activeInstrument.instrumentKey) setAgentAnalysis(analysis);
-            });
             if (instrumentKey === activeInstrument.instrumentKey) {
               quoteRef.current = nextQuote;
               setQuote(nextQuote);
@@ -1108,9 +1113,7 @@ function App() {
                 return tickBucket === lastBucket ? [...current.slice(0, -1), updated] : [...current, updated];
               });
             }
-            if (groupInstruments.equity.some((item) => item.instrumentKey === instrumentKey)) {
-              setIndexQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
-            }
+            setIndexQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
           }
         } catch {
           setFeedStatus("error");
@@ -1134,7 +1137,7 @@ function App() {
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [activeInstrument, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
+  }, [activeInstrument, activeInstruments, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
 
   useEffect(() => {
     if (!showChain || !activeInstrument || !status?.upstoxConnected) return;
