@@ -37,11 +37,15 @@ export interface ClosedPaperMarketTrade extends PaperMarketPosition {
 }
 
 /** MCX option expiry is a calendar date; keep the contract valid through the expiry-day session in IST. */
-export function isPaperContractExpired(expiry?: string, now = Date.now()): boolean {
+export function isPaperContractExpired(expiry?: string, now = Date.now(), group?: "stocks" | "commodity"): boolean {
   if (!expiry) return true;
   const dateOnly = /^(\d{4}-\d{2}-\d{2})$/.exec(expiry.trim());
+  const month = dateOnly ? Number(dateOnly[1].slice(5, 7)) : 0;
+  const closeTime = group === "stocks" ? "15:30:59"
+    : group === "commodity" ? (month >= 11 || month <= 3 ? "23:55:59" : "23:30:59")
+      : "23:59:59";
   const expiryMs = dateOnly
-    ? Date.parse(`${dateOnly[1]}T23:59:59+05:30`)
+    ? Date.parse(`${dateOnly[1]}T${closeTime}+05:30`)
     : Date.parse(expiry);
   return !Number.isFinite(expiryMs) || now > expiryMs;
 }
@@ -147,7 +151,7 @@ export function rankOpenInterestContracts(
   const now = Date.now();
   const eligible = instruments.flatMap((instrument) => {
     if (instrument.group !== group || (instrument.optionType !== "CE" && instrument.optionType !== "PE")
-      || isPaperContractExpired(instrument.expiry, now)) return [];
+      || isPaperContractExpired(instrument.expiry, now, group)) return [];
     const quote = quotes[instrument.instrumentKey];
     if (!quote || !Number.isFinite(quote.receivedAt) || now - quote.receivedAt > 60_000) return [];
     const oi = quote.openInterest;
