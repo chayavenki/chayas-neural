@@ -110,6 +110,8 @@ export interface AutoOptionPosition {
   brokerOrderId?: string;
   openedAt: number;
   lastUpdatedAt: number;
+  modelContext?: { bias: MarketBias; confidence: number; stretchPotential: number; agreementLabel: string; reason: string; combinationsMatched: number; combinationsEvaluated: number };
+  modelReview?: "UNREVIEWED" | "VALIDATED" | "MODEL_MISTAKE";
 }
 
 export interface ClosedOptionTrade {
@@ -130,6 +132,8 @@ export interface ClosedOptionTrade {
   exitOrderId?: string;
   openedAt: number;
   closedAt: number;
+  modelContext?: AutoOptionPosition["modelContext"];
+  modelReview?: "UNREVIEWED" | "VALIDATED" | "MODEL_MISTAKE";
 }
 
 export interface InterModelMessage {
