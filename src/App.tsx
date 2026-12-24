@@ -794,8 +794,9 @@ function App() {
       const savedMarketRaw = window.localStorage.getItem(`chayas_market_paper_v1_${uid}`);
       if (savedMarketRaw) {
         const marketWallet = JSON.parse(savedMarketRaw) as { positions?: PaperMarketPosition[]; closedTrades?: ClosedPaperMarketTrade[] };
-        if (Array.isArray(marketWallet.positions)) setPaperMarketPositions(marketWallet.positions);
-        if (Array.isArray(marketWallet.closedTrades)) setClosedPaperMarketTrades(marketWallet.closedTrades.slice(0, 100));
+        // Drop legacy cash-equity/futures records: these workspaces now accept options only.
+        if (Array.isArray(marketWallet.positions)) setPaperMarketPositions(marketWallet.positions.filter((position) => ["CE", "PE"].includes(position.optionType)));
+        if (Array.isArray(marketWallet.closedTrades)) setClosedPaperMarketTrades(marketWallet.closedTrades.filter((trade) => ["CE", "PE"].includes(trade.optionType)).slice(0, 100));
       }
       const savedWalletRaw = window.localStorage.getItem(`chayas_paper_wallet_v1_${uid}`);
       if (savedWalletRaw) {
@@ -1576,7 +1577,7 @@ function App() {
               tag: "TRADE",
               symbol: instrument.symbol,
               headline: `Paper ${side} opened · ${newPosition.quantity} qty`,
-              detail: `${currentGroup === "stocks" ? "NSE/BSE cash" : "MCX futures"} · Entry ₹${fmtPrice(newPosition.entry)} · SL ₹${fmtPrice(newPosition.stop)} · Target ₹${fmtPrice(newPosition.target)}`,
+              detail: `${currentGroup === "stocks" ? "NSE/BSE stock options" : "MCX commodity options"} · Entry ₹${fmtPrice(newPosition.entry)} · SL ₹${fmtPrice(newPosition.stop)} · Target ₹${fmtPrice(newPosition.target)}`,
             });
           }
         }
@@ -2094,7 +2095,7 @@ function App() {
     : feedStatus === "connecting"
       ? "CONNECTING FEED"
       : "MARKET FEED IDLE";
-  const canOpenOptions = currentGroup !== "commodity";
+  const canOpenOptions = currentGroup === "equity";
 
   return (
     <div className="app-shell">
@@ -2104,7 +2105,7 @@ function App() {
         <nav className="main-nav" aria-label="Main navigation">
           <NavButton active={page === "home"} icon="⌂" label="Home" onClick={() => choosePage("home")} />
           <NavButton active={page === "equity"} icon="◫" label="Equity" onClick={() => choosePage("equity")} />
-          <NavButton active={page === "stocks"} icon="▤" label="Index Stocks" onClick={() => choosePage("stocks")} />
+          <NavButton active={page === "stocks"} icon="▤" label="Stock Options" onClick={() => choosePage("stocks")} />
           <NavButton active={page === "commodity"} icon="◇" label="Commodity" onClick={() => choosePage("commodity")} />
           {isAdminUser && (
             <NavButton
@@ -2284,18 +2285,18 @@ function App() {
         ) : (
           <div className="content">
             <div className="page-heading">
-              <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · EQUITY INDICES" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCKS" : "INDIA MARKETS · MCX COMMODITIES"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
+              <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · EQUITY INDICES" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCK OPTIONS" : "INDIA MARKETS · MCX COMMODITY OPTIONS"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
               <div className="heading-actions">
-                <button className="secondary-button" disabled={!canOpenOptions || !status.upstoxConnected || !activeInstrument} title={status.upstoxConnected ? "Open live option chain" : "Connect Upstox account to view option chain & Greeks"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
+                <button className="secondary-button" hidden={!canOpenOptions} disabled={!canOpenOptions || !status.upstoxConnected || !activeInstrument} title={status.upstoxConnected ? "Open live option chain" : "Connect Upstox account to view option chain & Greeks"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
                 <button className="secondary-button" onClick={() => void refreshStatus()}>↻ <span>Refresh</span></button>
               </div>
             </div>
 
             <section className="instrument-strip" aria-label="Instruments">
-              {page === "stocks" && <label className="instrument-search"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search NSE/BSE stocks (e.g. RELIANCE, TCS)" aria-label="Search Indian stocks" /></label>}
+              {page === "stocks" && <label className="instrument-search"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search stock options (e.g. RELIANCE, TCS)" aria-label="Search NSE/BSE stock options" /></label>}
               {filteredInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
               {catalogLoading && <span className="empty-search">Loading instruments…</span>}
-              {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No matching Indian stocks found.</span>}
+              {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No matching option contracts found.</span>}
             </section>
 
             <section className="instrument-summary">
@@ -2321,7 +2322,7 @@ function App() {
               <section className="panel positions-panel" aria-label="Stock and commodity paper trades">
                 <div className="panel-head">
                   <div>
-                    <h3>{page === "stocks" ? "Index Stocks" : "Commodity"} Paper Trades</h3>
+                    <h3>{page === "stocks" ? "Stock Options" : "Commodity Options"} Paper Trades</h3>
                     <span className="panel-subtitle">
                       Automatic 5-minute EMA and breakout signals · 1:3 risk/reward · no broker orders
                     </span>
@@ -2340,7 +2341,7 @@ function App() {
                       const pnl = (position.currentPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1);
                       return (
                         <div className="position-row option-pos-row" key={position.id}>
-                          <div><b>{position.symbol}</b><small className="muted"> PAPER · {position.exchange} · {position.quantity} qty</small></div>
+                          <div><b>{position.symbol}</b><small className="muted"> PAPER · {position.exchange} · {position.optionType} {position.strikePrice ? fmtPrice(position.strikePrice) : ""} · {position.expiry ?? "—"} · {position.quantity} qty</small></div>
                           <span className="tag-neutral">{position.side}</span>
                           <span>Entry ₹{fmtPrice(position.entry)}</span>
                           <span>LTP <b>₹{fmtPrice(position.currentPrice)}</b></span>
@@ -2360,7 +2361,7 @@ function App() {
                     <div className="position-list">
                       {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 20).map((trade) => (
                         <div className="position-row option-pos-row" key={trade.id}>
-                          <div><b>{trade.symbol}</b><small className="muted"> PAPER · {trade.side} · {trade.quantity} qty</small></div>
+                          <div><b>{trade.symbol}</b><small className="muted"> PAPER · {trade.optionType} {trade.strikePrice ? fmtPrice(trade.strikePrice) : ""} · {trade.side} · {trade.quantity} qty</small></div>
                           <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : "STOP LOSS"}</span>
                           <span>Entry ₹{fmtPrice(trade.entry)}</span>
                           <span>Exit ₹{fmtPrice(trade.exitPrice)}</span>
