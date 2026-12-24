@@ -1,6 +1,7 @@
 import type { Candle, Quote } from "../market";
 import type { LiveTickModelSnapshot } from "../models/liveTickModels";
 import type { AgentAnalysis, MarketBias } from "./marketAnalysisAgents";
+import { evaluateIctStructure, type IctStructureSnapshot } from "./ictStructureEngine";
 
 export const INITIAL_PAPER_BALANCE = 500_000; // ₹5,00,000 (5 Lakhs)
 export const INTERNAL_RISK_PER_TRADE = 5_000; // 1% of ₹5L paper wallet
@@ -82,6 +83,7 @@ export interface InterModelDecision {
   combinationsMatched: number;
   combinationsEvaluated: number;
   updatedAt: number;
+  ictStructure?: IctStructureSnapshot;
 }
 
 export interface AutoOptionPosition {
@@ -110,7 +112,7 @@ export interface AutoOptionPosition {
   brokerOrderId?: string;
   openedAt: number;
   lastUpdatedAt: number;
-  modelContext?: { bias: MarketBias; confidence: number; stretchPotential: number; agreementLabel: string; reason: string; combinationsMatched: number; combinationsEvaluated: number };
+  modelContext?: { bias: MarketBias; confidence: number; stretchPotential: number; agreementLabel: string; reason: string; combinationsMatched: number; combinationsEvaluated: number; structureFeatures?: number[] };
   modelReview?: "UNREVIEWED" | "VALIDATED" | "MODEL_MISTAKE";
 }
 
@@ -705,11 +707,17 @@ export function runInternalModelBus({
   }
 
   const stretchPotential = stretchCount > 0 ? Math.min(1, stretchSum / stretchCount) : momentum.stretchPotential;
-  const action: InterModelDecision["action"] = bias === "bullish" && confidence >= 0.48
+  const ictStructure = evaluateIctStructure(candles, quote.lastPrice);
+  const modelAction: InterModelDecision["action"] = bias === "bullish" && confidence >= 0.48
     ? "BUY_CE"
     : bias === "bearish" && confidence >= 0.48
       ? "BUY_PE"
       : "HOLD";
+  const action: InterModelDecision["action"] = ictStructure.ready
+    && ((modelAction === "BUY_CE" && ictStructure.action === "LONG")
+      || (modelAction === "BUY_PE" && ictStructure.action === "SHORT"))
+    ? modelAction
+    : "HOLD";
 
   bus.publish({
     channel: "risk-execution-model",
@@ -725,7 +733,7 @@ export function runInternalModelBus({
     ? `${agreementLabel} models bullish · ${momentum.detail}`
     : action === "BUY_PE"
       ? `${agreementLabel} models bearish · ${momentum.detail}`
-      : `Models monitoring combinations (${momentum.detail})`;
+      : `ICT/SMC gate: ${ictStructure.reason} · Models: ${momentum.detail}`;
 
   return {
     underlyingKey,
@@ -740,6 +748,7 @@ export function runInternalModelBus({
     combinationsMatched: preparedStrategy?.passingCombinations ?? 0,
     combinationsEvaluated: preparedStrategy?.combinationsTested ?? 0,
     updatedAt: now,
+    ictStructure,
   };
 }
 

@@ -56,6 +56,7 @@ import {
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore, type NeuralNetworkCoreProps } from "./components/NeuralNetworkCore";
 import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { evaluateIctStructure, PaperTradeStructureLearner } from "./agents/ictStructureEngine";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
@@ -295,12 +296,25 @@ function App() {
   const [paperMarketHydratedUid, setPaperMarketHydratedUid] = useState("");
   const [closedPaperMarketTrades, setClosedPaperMarketTrades] = useState<ClosedPaperMarketTrade[]>([]);
   const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);
+  const paperStructureLearnerRef = useRef(new PaperTradeStructureLearner());
+  const paperStructureTrainedIdsRef = useRef(new Set<string>());
   const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
   const paperMarketOpeningRef = useRef(new Set<string>());
   const paperMarketScanInFlightRef = useRef(false);
   const paperMarketHydratedUidRef = useRef("");
   const paperSessionDateRef = useRef(getIndiaDateKey());
   paperMarketPositionsRef.current = paperMarketPositions;
+
+  // Train only from completed paper trades; replay persisted history once per trade ID.
+  useEffect(() => {
+    for (const trade of [...closedPaperMarketTrades, ...closedTrades]) {
+      if (paperStructureTrainedIdsRef.current.has(trade.id)) continue;
+      const features = trade.modelContext?.structureFeatures;
+      if (!features || features.length !== 10) continue;
+      paperStructureLearnerRef.current.observe(features, trade.pnl);
+      paperStructureTrainedIdsRef.current.add(trade.id);
+    }
+  }, [closedPaperMarketTrades, closedTrades]);
   const [indexDecisions, setIndexDecisions] = useState<Record<string, InterModelDecision>>({});
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
   const [, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
@@ -1531,7 +1545,7 @@ function App() {
         const serverSig = serverSignalsRef.current.get(indexItem.instrumentKey) ?? null;
         const preparedStrat = preparedStrategiesRef.current[indexItem.instrumentKey] ?? null;
 
-        const decision = runInternalModelBus({
+        let decision = runInternalModelBus({
           bus: modelBusRef.current,
           underlyingKey: indexItem.instrumentKey,
           symbol: indexItem.symbol,
@@ -1542,6 +1556,12 @@ function App() {
           preparedStrategy: preparedStrat,
           serverSignal: serverSig,
         });
+        const learnedStructureSamples = paperStructureLearnerRef.current.snapshot().samples;
+        if (decision.action !== "HOLD" && decision.ictStructure?.features
+          && learnedStructureSamples >= 20
+          && paperStructureLearnerRef.current.predict(decision.ictStructure.features) < 0.48) {
+          decision = { ...decision, action: "HOLD", optionType: null, reason: "Paper-outcome learner veto: this ICT setup class has low observed win probability." };
+        }
         nextDecisions[indexItem.instrumentKey] = decision;
 
         // Background inter-model synthesis worker (only during live market or fresh prep)
@@ -1604,7 +1624,8 @@ function App() {
           if (!plan) continue;
           if (positionsRef.current.some((pos) => pos.underlyingKey === indexItem.instrumentKey)) continue;
 
-          const useLiveUpstox = Boolean(liveUpstoxTrading && status?.upstoxConnected);
+          // This structure-learning rollout is strictly paper-only; live order placement remains disabled.
+          const useLiveUpstox = false;
           let brokerOrderId: string | undefined;
           if (useLiveUpstox) {
             const orderRes = await api<{ orderId: string }>("/api/upstox/order", {
@@ -1645,6 +1666,16 @@ function App() {
             enhanced: false,
             risk: plan.totalRisk,
             mode: useLiveUpstox ? "LIVE_UPSTOX" : "PAPER",
+            modelContext: {
+              bias: decision.bias,
+              confidence: decision.confidence,
+              stretchPotential: decision.stretchPotential,
+              agreementLabel: decision.agreementLabel,
+              reason: decision.reason,
+              combinationsMatched: decision.combinationsMatched,
+              combinationsEvaluated: decision.combinationsEvaluated,
+              structureFeatures: decision.ictStructure?.features,
+            },
             brokerOrderId,
             openedAt: Date.now(),
             lastUpdatedAt: Date.now(),
@@ -1819,7 +1850,11 @@ function App() {
                 paperMarketOpeningRef.current.delete(instrument.instrumentKey);
               }
             }
-            if (!cached || cached.candles.length < 25) continue;
+            if (!cached || cached.candles.length < 30) continue;
+            const ictStructure = evaluateIctStructure(cached.candles, liveQuote.lastPrice);
+            if (!ictStructure.ready || ictStructure.action === "HOLD") continue;
+            const learnedSamples = paperStructureLearnerRef.current.snapshot().samples;
+            if (learnedSamples >= 20 && paperStructureLearnerRef.current.predict(ictStructure.features) < 0.48) continue;
             const side = getPaperMarketSignal(cached.candles, liveQuote);
             if (!side) continue;
 
@@ -1847,6 +1882,17 @@ function App() {
             if (!createdPosition) continue;
             const newPosition = {
               ...createdPosition,
+              modelContext: {
+                signal: side,
+                neuralUpProbability: liveModel?.neuralUpProbability ?? null,
+                logisticUpProbability: liveModel?.logisticUpProbability ?? null,
+                labeledSamples: liveModel?.labeledSamples ?? 0,
+                dailyTrendConfirmed: true,
+                openInterest: liveQuote.openInterest,
+                previousOpenInterest: liveQuote.previousOpenInterest,
+                volume: liveQuote.volume,
+                structureFeatures: ictStructure.features,
+              },
               openInterest: liveQuote.openInterest,
               oiChange: liveQuote.openInterest - liveQuote.previousOpenInterest,
               volume: liveQuote.volume,
