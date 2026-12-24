@@ -1543,7 +1543,7 @@ function App() {
         const serverSig = serverSignalsRef.current.get(indexItem.instrumentKey) ?? null;
         const preparedStrat = preparedStrategiesRef.current[indexItem.instrumentKey] ?? null;
 
-        const decision = runInternalModelBus({
+        let decision = runInternalModelBus({
           bus: modelBusRef.current,
           underlyingKey: indexItem.instrumentKey,
           symbol: indexItem.symbol,
@@ -1554,6 +1554,12 @@ function App() {
           preparedStrategy: preparedStrat,
           serverSignal: serverSig,
         });
+        const learnedStructureSamples = paperStructureLearnerRef.current.snapshot().samples;
+        if (decision.action !== "HOLD" && decision.ictStructure?.features
+          && learnedStructureSamples >= 20
+          && paperStructureLearnerRef.current.predict(decision.ictStructure.features) < 0.48) {
+          decision = { ...decision, action: "HOLD", optionType: null, reason: "Paper-outcome learner veto: this ICT setup class has low observed win probability." };
+        }
         nextDecisions[indexItem.instrumentKey] = decision;
 
         // Background inter-model synthesis worker (only during live market or fresh prep)
@@ -1841,7 +1847,11 @@ function App() {
                 paperMarketOpeningRef.current.delete(instrument.instrumentKey);
               }
             }
-            if (!cached || cached.candles.length < 25) continue;
+            if (!cached || cached.candles.length < 30) continue;
+            const ictStructure = evaluateIctStructure(cached.candles, liveQuote.lastPrice);
+            if (!ictStructure.ready || ictStructure.action === "HOLD") continue;
+            const learnedSamples = paperStructureLearnerRef.current.snapshot().samples;
+            if (learnedSamples >= 20 && paperStructureLearnerRef.current.predict(ictStructure.features) < 0.48) continue;
             const side = getPaperMarketSignal(cached.candles, liveQuote);
             if (!side) continue;
 
@@ -1869,6 +1879,17 @@ function App() {
             if (!createdPosition) continue;
             const newPosition = {
               ...createdPosition,
+              modelContext: {
+                signal: side,
+                neuralUpProbability: liveModel?.neuralUpProbability ?? null,
+                logisticUpProbability: liveModel?.logisticUpProbability ?? null,
+                labeledSamples: liveModel?.labeledSamples ?? 0,
+                dailyTrendConfirmed: true,
+                openInterest: liveQuote.openInterest,
+                previousOpenInterest: liveQuote.previousOpenInterest,
+                volume: liveQuote.volume,
+                structureFeatures: ictStructure.features,
+              },
               openInterest: liveQuote.openInterest,
               oiChange: liveQuote.openInterest - liveQuote.previousOpenInterest,
               volume: liveQuote.volume,
