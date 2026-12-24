@@ -55,7 +55,7 @@ jobs:
           APP_SESSION_SECRET: ${{ secrets.APP_SESSION_SECRET }}
         run: |
           if gcloud secrets describe chayas-app-session-secret --project "$PROJECT_ID" >/dev/null 2>&1; then
-            printf '%s' "$APP_SESSION_SECRET" | gcloud secrets versions add chayas-app-session-secret --data-file=- --project "$PROJECT_ID"
+            echo "Application session secret already exists; keeping the existing version stable."
           else
             printf '%s' "$APP_SESSION_SECRET" | gcloud secrets create chayas-app-session-secret --replication-policy=automatic --data-file=- --project "$PROJECT_ID"
           fi
