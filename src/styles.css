@@ -1345,3 +1345,23 @@ html[data-theme="light"] .loop-path-step{background:#f6faff;border-color:#dce8f3
 @media(max-width:560px){.commodity-futures-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.commodity-future-tile{padding:10px}.commodity-future-tile strong{font-size:14px}}
 html[data-theme="light"] .commodity-future-tile{background:#fff;border-color:#dce4ee}
 html[data-theme="light"] .commodity-future-title b,html[data-theme="light"] .commodity-future-tile strong{color:#142238}
+
+
+/* Quantum Core unified health + endless-loop visualization */
+.neural-core-integrated{gap:10px}
+.nc-integrated-header{margin-bottom:0}
+.nc-integrated-stage{min-height:430px;padding-top:24px;padding-bottom:0}
+.nc-integrated-stage .nc-quantum-svg{max-width:420px;width:100%;height:auto;overflow:visible}
+.nc-svg-meter-label{font:700 7px "DM Mono",monospace;fill:#94a3b8;letter-spacing:.7px}
+.nc-svg-meter-value{font:600 6.5px "DM Mono",monospace;fill:#cbd5e1}
+.nc-svg-loop-number{font:700 6px "DM Mono",monospace;fill:#bae6fd}
+.nc-svg-loop-title{font:600 6.5px "DM Mono",monospace;fill:#94a3b8}
+.nc-integrated-stage .nc-lane-pill{z-index:1}
+html[data-theme="light"] .nc-svg-meter-label,html[data-theme="light"] .nc-svg-loop-title{fill:#475569}
+html[data-theme="light"] .nc-svg-meter-value{fill:#334155}
+@media(max-width:480px){
+  .nc-integrated-stage{min-height:360px;padding-left:0;padding-right:0}
+  .nc-integrated-stage .nc-quantum-svg{width:100%}
+  .nc-integrated-header{gap:8px}
+  .nc-integrated-header .neural-system-badges{justify-content:flex-start}
+}
