@@ -1289,6 +1289,9 @@ function App() {
               });
             }
             setIndexQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
+            if (commodityFutures.some((item) => item.instrumentKey === instrumentKey)) {
+              setCommodityFutureQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
+            }
           }
         } catch {
           setFeedStatus("error");
