@@ -894,26 +894,14 @@ async function getInstrumentCatalog(group, query = "") {
     }).filter(Boolean);
   }
   if (group === "commodity") {
-    // Only MCX option contracts (CE/PE) are shown and traded here.
-    // Match each option to its underlying MCX future so cash/index contracts
-    // and outright futures cannot leak into the commodity-options workspace.
-    const futuresByKey = new Map(rows
-      .filter((row) => row.segment === "MCX_FO" && row.instrument_type === "FUT")
-      .map((row) => [row.instrument_key, row]));
+    // MCX_FO + CE/PE is the complete commodity-options universe.
+    // Outright MCX futures are deliberately excluded.
     return rows
       .filter((row) => row.segment === "MCX_FO"
         && ["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
         && Number(row.expiry) > now)
-      .filter((row) => {
-        const underlying = futuresByKey.get(row.underlying_key);
-        const symbol = String(underlying?.trading_symbol ?? row.trading_symbol ?? "").toUpperCase();
-        const name = String(underlying?.name ?? row.name ?? "").toUpperCase();
-        return commodityAliases.some((alias) =>
-          symbol.startsWith(alias.contractPrefix.replace(" FUT", ""))
-          || name.includes(alias.name.toUpperCase()));
-      })
       .sort((left, right) => Number(left.expiry) - Number(right.expiry))
-      .slice(0, 200)
+      .slice(0, 300)
       .map((row) => normalizeInstrument(row, "commodity"));
   }
   if (group === "stocks") {
