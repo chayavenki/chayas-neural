@@ -858,6 +858,14 @@ async function fetchInstrumentMaster() {
   return rows;
 }
 
+function instrumentExpiryMs(rawExpiry) {
+  if (typeof rawExpiry === "number" && Number.isFinite(rawExpiry)) return rawExpiry > 1e12 ? rawExpiry : rawExpiry * 1000;
+  const numeric = Number(rawExpiry);
+  if (Number.isFinite(numeric) && numeric > 0) return numeric > 1e12 ? numeric : numeric * 1000;
+  const parsed = Date.parse(String(rawExpiry ?? ""));
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
 function normalizeInstrument(item, group) {
   const symbol = typeof item.trading_symbol === "string" ? item.trading_symbol : (item.name || item.instrument_key || "");
   return {
@@ -867,8 +875,9 @@ function normalizeInstrument(item, group) {
     group,
     exchange: typeof item.exchange === "string" ? item.exchange : "",
     segment: typeof item.segment === "string" ? item.segment : "",
+    underlyingSymbol: typeof item.underlying_symbol === "string" ? item.underlying_symbol : undefined,
     lotSize: Number(item.lot_size) || 1,
-    expiry: Number.isFinite(Number(item.expiry)) ? new Date(Number(item.expiry)).toISOString().slice(0, 10) : undefined,
+    expiry: Number.isFinite(instrumentExpiryMs(item.expiry)) ? new Date(instrumentExpiryMs(item.expiry)).toISOString().slice(0, 10) : undefined,
     optionType: ["CE", "PE"].includes(String(item.instrument_type).toUpperCase()) ? String(item.instrument_type).toUpperCase() : undefined,
     strikePrice: Number.isFinite(Number(item.strike_price)) ? Number(item.strike_price) : undefined,
   };
@@ -884,6 +893,22 @@ async function getInstrumentCatalog(group, query = "") {
         && (row.trading_symbol?.toUpperCase() === alias.symbol
           || row.name?.toLowerCase() === alias.name.toLowerCase()));
       return item ? normalizeInstrument(item, "equity") : null;
+    }).filter(Boolean);
+  }
+  if (group === "commodity-futures") {
+    const products = new Set(["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"]);
+    const nextByProduct = new Map();
+    for (const row of rows) {
+      if (row.segment !== "MCX_FO" || String(row.instrument_type).toUpperCase() !== "FUT") continue;
+      const product = String(row.underlying_symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const expiry = instrumentExpiryMs(row.expiry);
+      if (!products.has(product) || !Number.isFinite(expiry) || expiry <= now) continue;
+      const current = nextByProduct.get(product);
+      if (!current || expiry < instrumentExpiryMs(current.expiry)) nextByProduct.set(product, row);
+    }
+    return [...products].map((product) => {
+      const row = nextByProduct.get(product);
+      return row ? normalizeInstrument(row, "commodity") : null;
     }).filter(Boolean);
   }
   if (group === "commodity") {
@@ -2237,7 +2262,27 @@ async function serveApi(request, response, url) {
         console.warn("Authenticated Upstox quotes failed, falling back to authenticated candles:", error.message);
       }
     }
-    const missingInstruments = authorizedInstruments.filter((item) => !quotes[item.instrument_key]);
+    let missingInstruments = authorizedInstruments.filter((item) => !quotes[item.instrument_key]);
+    if (token && missingInstruments.length > 0) {
+      try {
+        const missingKeys = missingInstruments.map((item) => item.instrument_key);
+        const query = new URLSearchParams({ instrument_key: missingKeys.join(",") });
+        const ltpResult = await upstoxJson(`/v3/market-quote/ltp?${query}`, token);
+        const requestedByKey = new Map(missingKeys.map((key) => [key.replace(/:/g, "|"), key]));
+        for (const [responseKey, ltp] of Object.entries(ltpResult?.data ?? {})) {
+          if (!ltp || typeof ltp !== "object") continue;
+          const tokenKey = String(ltp.instrument_token ?? "").replace(/:/g, "|");
+          const normalizedResponseKey = String(responseKey).replace(/:/g, "|");
+          const instrumentKey = requestedByKey.get(tokenKey) ?? requestedByKey.get(normalizedResponseKey);
+          if (!instrumentKey || quotes[instrumentKey]) continue;
+          const parsed = parseQuote(instrumentKey, { ...ltp, prev_close_price: ltp.prev_close_price ?? ltp.cp });
+          if (parsed && parsed.lastPrice > 0) quotes[instrumentKey] = parsed;
+        }
+      } catch (error) {
+        console.warn("Authenticated Upstox LTP fallback failed:", error.message);
+      }
+      missingInstruments = authorizedInstruments.filter((item) => !quotes[item.instrument_key]);
+    }
     if (missingInstruments.length > 0) {
       const fallbackQuotes = await fetchPublicQuotesForInstruments(missingInstruments, token ?? "");
       Object.assign(quotes, fallbackQuotes);
