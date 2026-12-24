@@ -52,6 +52,7 @@ export function NeuralNetworkCore({
   const unqualifiedStrategies = strategyList.filter((strategy) => strategy.status === "NO_QUALIFIED_SETUP").length;
   const combosTested = readyStrategies.reduce((sum, strategy) => sum + strategy.combinationsTested, 0);
   const combosPassed = readyStrategies.reduce((sum, strategy) => sum + strategy.passingCombinations, 0);
+  const activeSignals = Object.values(decisions).filter((decision) => decision.action !== "HOLD").length;
   const paperLakhs = (paperBalance / 100_000).toFixed(2);
   const selectedLoop = engineLoops[marketGroup];
   const groupNames: Record<MarketGroup, string> = {
@@ -85,7 +86,7 @@ export function NeuralNetworkCore({
     ? `${readyStrategies.length} / ${strategyList.length}`
     : `${selectedLoop.candidateCount} ranked`;
   const currentStrategyDetail = marketGroup === "equity"
-    ? `${waitingStrategies} waiting · ${unqualifiedStrategies} no qualified edge · ${combosPassed}/${combosTested} passing combinations`
+    ? `${activeSignals} active signals · ${waitingStrategies} waiting · ${unqualifiedStrategies} no qualified edge · ${combosPassed}/${combosTested} passing combinations`
     : "OI ranking only; entry also requires fresh quotes, 5m structure, daily trend and neural confirmation";
   const feedLabel = !authenticated
     ? "SIGN IN REQUIRED"
