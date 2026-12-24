@@ -8,6 +8,7 @@ import {
   isAdminIdentity,
   isFourDigitLoginCode,
   nextIndiaMidnight,
+  nextIndiaSessionReset,
   normalizePhoneNumber,
   sessionExpiry,
 } from "./authPolicy.js";
@@ -46,16 +47,15 @@ test("IST date and midnight boundaries are calculated across UTC dates", () => {
   assert.equal(indiaDateKey(Date.UTC(2026, 11, 19, 18, 30)), "2026-12-20");
 });
 
-test("session expiry is bounded by one hour, Firebase authentication age, and IST midnight", () => {
-  const beforeMidnightIst = Date.UTC(2026, 11, 19, 18, 0);
-  const expiresAt = sessionExpiry(beforeMidnightIst, beforeMidnightIst / 1000, beforeMidnightIst / 1000 + 3600);
-  assert.equal(expiresAt, Date.UTC(2026, 11, 19, 18, 30));
+test("app session lasts until the next 03:30 IST daily reset, not the Firebase one-hour token refresh", () => {
+  const morningIst = Date.UTC(2026, 11, 19, 4, 0); // 09:30 IST
+  const nextReset = Date.UTC(2026, 11, 19, 22, 0); // 03:30 IST next day
+  assert.equal(nextIndiaSessionReset(morningIst), nextReset);
+  assert.equal(sessionExpiry(morningIst, 0, morningIst / 1000 + 3600), nextReset);
+
+  const afterResetIst = Date.UTC(2026, 11, 19, 23, 0); // 04:30 IST
   assert.equal(
-    sessionExpiry(
-      Date.UTC(2026, 11, 19, 17, 0),
-      Date.UTC(2026, 11, 19, 16, 40) / 1000,
-      Date.UTC(2026, 11, 19, 18, 0) / 1000,
-    ),
-    Date.UTC(2026, 11, 19, 17, 40),
+    sessionExpiry(afterResetIst, 0, afterResetIst / 1000 + 3600),
+    Date.UTC(2026, 11, 20, 22, 0),
   );
 });

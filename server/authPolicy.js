@@ -2,7 +2,7 @@ import { parsePhoneNumberFromString } from "libphonenumber-js";
 
 export const ADMIN_EMAIL = "venki.chaya@gmail.com";
 export const ADMIN_PHONE = "+919966691023";
-export const SESSION_LIFETIME_MS = 60 * 60 * 1000;
+export const SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 export function normalizePhoneNumber(value, defaultCountry = "IN") {
   if (typeof value !== "string") return null;
@@ -46,11 +46,32 @@ export function nextIndiaMidnight(now = Date.now()) {
   return nextDayUtc - 330 * 60 * 1000;
 }
 
-export function sessionExpiry(now, authTimeSeconds, tokenExpirySeconds) {
-  return Math.min(
-    now + SESSION_LIFETIME_MS,
-    authTimeSeconds * 1000 + SESSION_LIFETIME_MS,
-    tokenExpirySeconds * 1000,
-    nextIndiaMidnight(now),
+/** Daily app-session reset is aligned with Upstox's published 03:30 IST token expiry. */
+export function nextIndiaSessionReset(now = Date.now()) {
+  const indiaTime = new Date(now + 330 * 60 * 1000);
+  let resetUtc = Date.UTC(
+    indiaTime.getUTCFullYear(),
+    indiaTime.getUTCMonth(),
+    indiaTime.getUTCDate(),
+    3,
+    30,
   );
+  let resetAt = resetUtc - 330 * 60 * 1000;
+  if (resetAt <= now) {
+    resetUtc = Date.UTC(
+      indiaTime.getUTCFullYear(),
+      indiaTime.getUTCMonth(),
+      indiaTime.getUTCDate() + 1,
+      3,
+      30,
+    );
+    resetAt = resetUtc - 330 * 60 * 1000;
+  }
+  return resetAt;
+}
+
+export function sessionExpiry(now, _authTimeSeconds, _tokenExpirySeconds) {
+  // The Firebase ID token is verified at sign-in; its one-hour refresh cycle
+  // must not force an interactive login. The signed app cookie is independent.
+  return Math.min(now + SESSION_LIFETIME_MS, nextIndiaSessionReset(now));
 }

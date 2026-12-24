@@ -370,6 +370,31 @@ function App() {
   candlesRef.current = candles;
   const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
   const activeInstruments = groupInstruments[currentGroup];
+  const activePaperTradeBuckets = useMemo(() => {
+    if (currentGroup === "equity") return [];
+    const open = paperMarketPositions.filter((trade) => trade.group === currentGroup);
+    const closed = closedPaperMarketTrades.filter((trade) => trade.group === currentGroup);
+    const names = [...new Set([...open, ...closed].map((trade) => trade.name || trade.symbol))];
+    return names.map((name) => {
+      const openTrades = open.filter((trade) => (trade.name || trade.symbol) === name);
+      const closedTradesForName = closed.filter((trade) => (trade.name || trade.symbol) === name);
+      const openPnl = openTrades.reduce((sum, trade) => sum + (trade.currentPrice - trade.entry) * trade.quantity * (trade.side === "LONG" ? 1 : -1), 0);
+      const closedPnl = closedTradesForName.reduce((sum, trade) => sum + trade.pnl, 0);
+      return {
+        name,
+        openCount: openTrades.length,
+        closedCount: closedTradesForName.length,
+        pnl: Number((openPnl + closedPnl).toFixed(2)),
+      };
+    });
+  }, [currentGroup, paperMarketPositions, closedPaperMarketTrades]);
+  const activeIndexTileInstruments = useMemo(
+    () => groupInstruments.equity.filter((item) =>
+      positions.some((trade) => trade.underlyingKey === item.instrumentKey)
+      || closedTrades.some((trade) => trade.underlyingKey === item.instrumentKey || trade.underlyingSymbol === item.symbol),
+    ),
+    [groupInstruments.equity, positions, closedTrades],
+  );
   const displayMarketSession = currentGroup === "commodity" ? commodityMarketSession : marketSession;
   const activeInstrument = useMemo(
     () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
@@ -2800,17 +2825,17 @@ function App() {
               marketOpenPositionsCount={paperMarketPositions.filter((item) => item.group === currentGroup).length}
             />
 
-            {page === "equity" && (
+            {(page === "equity" || page === "stocks" || page === "commodity") && (
             <section className="panel unified-algo-panel" aria-label="Algo and Paper Trade">
               <div className="algo-live-header">
                 <div className="algo-live-title">
                   <h3>Algo &amp; Paper Trade</h3>
                   <span className="panel-subtitle">
                     {liveUpstoxTrading && status.upstoxConnected
-                      ? "Live Upstox Algo active · 5-index option P&L"
-                      : marketSession.isLive
-                        ? "Live NSE/BSE session · autonomous 1:3+ options"
-                        : `Standby (${marketSession.nextOpenLabel}) · 5-index paper P&L`}
+                      ? `Live Upstox Algo active · ${currentGroup === "equity" ? "Index" : currentGroup === "stocks" ? "Stock Options" : "Commodity Options"}`
+                      : displayMarketSession.isLive
+                        ? `Live ${currentGroup === "commodity" ? "MCX" : "NSE/BSE"} session · autonomous 1:3+ paper options`
+                        : `Standby (${displayMarketSession.nextOpenLabel}) · ${currentGroup === "equity" ? "Index" : currentGroup === "stocks" ? "Stock Options" : "Commodity Options"} paper P&L`}
                   </span>
                 </div>
 
@@ -2837,8 +2862,11 @@ function App() {
                 </div>
               </div>
 
+              {currentGroup === "equity" ? (
               <div className="index-gains-grid live-curved-grid" aria-label="Live per-index profit and loss tiles">
-                {groupInstruments.equity.map((item) => {
+                {activeIndexTileInstruments.length === 0 ? (
+                  <div className="empty-positions">Index tiles appear here after an index paper trade is opened or closed.</div>
+                ) : activeIndexTileInstruments.map((item) => {
                   const idxClosed = closedTrades.filter(
                     (t) => t.underlyingKey === item.instrumentKey || t.underlyingSymbol === item.symbol,
                   );
@@ -2928,6 +2956,22 @@ function App() {
                   );
                 })}
               </div>
+              ) : (
+                <div className="index-gains-grid live-curved-grid" aria-label="Per-market paper trade tiles">
+                  {activePaperTradeBuckets.length === 0 ? (
+                    <div className="empty-positions">No {currentGroup === "stocks" ? "stock" : "commodity"} paper trades yet. Tiles will appear automatically when this market records its first open or closed trade.</div>
+                  ) : activePaperTradeBuckets.map((bucket) => (
+                    <article className={`live-curved-tile ${bucket.pnl > 0 ? "is-profit" : bucket.pnl < 0 ? "is-loss" : "is-flat"}`} key={bucket.name}>
+                      <div className="lct-head">
+                        <div className="lct-symbol-wrap"><b>{bucket.name}</b><span className="lct-spot">{currentGroup === "stocks" ? "STOCK OPTIONS" : "MCX OPTIONS"}</span></div>
+                        <span className="lct-live-state">{bucket.openCount} OPEN</span>
+                      </div>
+                      <div className="lct-pnl-block"><strong className={bucket.pnl >= 0 ? "positive" : "negative"}>{bucket.pnl >= 0 ? "+" : ""}₹{fmtPrice(bucket.pnl)}</strong><span>{bucket.pnl === 0 ? "No net P&L" : "Net paper P&L"}</span></div>
+                      <div className="lct-foot"><span>{bucket.openCount} open</span><span>{bucket.closedCount} closed</span></div>
+                    </article>
+                  ))}
+                </div>
+              )}
             </section>
             )}
 
