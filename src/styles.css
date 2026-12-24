@@ -1176,68 +1176,71 @@ html[data-theme="light"] .onboarding-panel p{color:#536981}
 .theme-toggle span:first-child{font-size:15px;line-height:1}
 
 
-/* Mobile navigation: keep the workspace full-width and use an off-canvas drawer. */
-.mobile-nav-toggle,.mobile-nav-backdrop{display:none}
+
+
+/* Responsive horizontal workspace header: replaces the fixed side navigation. */
+.sidebar{display:none!important}
+.main{margin-left:0;width:100%;min-width:0}
+.topbar{
+  position:sticky;
+  top:0;
+  z-index:20;
+  min-height:72px;
+  height:auto;
+  display:flex;
+  align-items:center;
+  gap:20px;
+  padding:10px 22px;
+  flex-wrap:wrap;
+  background:var(--panel);
+  border-bottom:1px solid var(--stroke);
+  box-shadow:0 2px 12px rgba(12,24,40,.06);
+}
+.topbar-brand{flex:0 0 auto;height:auto;padding:0;white-space:nowrap}
+.header-nav{
+  display:flex;
+  align-items:center;
+  gap:4px;
+  flex:1 1 auto;
+  min-width:0;
+}
+.header-nav .nav-button{
+  flex:0 0 auto;
+  height:38px;
+  padding:0 10px;
+  gap:7px;
+  white-space:nowrap;
+  font-size:11px;
+}
+.header-nav .nav-button i{display:none}
+.top-actions{flex:0 0 auto;gap:10px;margin-left:auto}
+@media(max-width:1100px){
+  .topbar{gap:12px;padding-left:16px;padding-right:16px}
+  .topbar-brand{flex-basis:100%;height:38px}
+  .header-nav{order:2;flex:1 1 100%;overflow-x:auto;overflow-y:hidden;white-space:nowrap;padding-bottom:2px;scrollbar-width:thin}
+  .top-actions{order:1;margin-left:auto}
+}
 @media(max-width:760px){
-  .sidebar{
-    width:min( min(300px, 86vw), 300px);
-    padding:20px 14px 15px;
-    transform:translateX(-105%);
-    transition:transform .22s ease;
-    z-index:30;
-    box-shadow:12px 0 34px rgba(0,0,0,.22);
-    overflow-y:auto;
-    overscroll-behavior:contain;
-  }
-  .sidebar.mobile-nav-open{transform:translateX(0)}
-  .mobile-nav-backdrop{
-    display:block;
-    position:fixed;
-    inset:0;
-    z-index:29;
-    border:0;
-    border-radius:0;
-    background:rgba(8,15,25,.56);
-    cursor:pointer;
-  }
-  .main{margin-left:0;width:100%;min-width:0}
-  .topbar{
-    min-height:58px;
-    height:auto;
-    padding:10px 12px;
-    gap:10px;
-    flex-wrap:wrap;
-  }
-  .mobile-nav-toggle{
-    display:inline-grid;
-    place-items:center;
-    flex:0 0 36px;
-    width:36px;
-    height:36px;
-    border:1px solid var(--stroke);
-    border-radius:8px;
-    background:var(--panel);
-    color:var(--text);
-    font-size:20px;
-    line-height:1;
-  }
-  .breadcrumb{flex:1;min-width:0;gap:6px;font-size:10px}
-  .breadcrumb strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .top-actions{width:100%;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+  .topbar{position:relative;padding:10px 12px;gap:8px}
+  .topbar-brand{flex:0 0 auto}
+  .top-actions{gap:7px;flex:1 1 auto;justify-content:flex-end;flex-wrap:wrap}
   .top-actions .market-time{display:none}
   .top-actions .feed-pill{font-size:8px;padding:5px 6px}
-  .top-actions .profile-topbar-meta b{max-width:76px}
   .top-actions .theme-toggle{min-height:30px;padding:0 8px;font-size:10px}
   .top-actions .connect-button{font-size:9px;padding:8px}
+  .header-nav{order:3;flex:0 0 calc(100% + 24px);width:calc(100% + 24px);margin:2px -12px -10px;padding:7px 12px 10px;border-top:1px solid var(--stroke);gap:5px}
+  .header-nav .nav-button{height:36px;padding:0 10px;font-size:10px}
   .content{width:100%;max-width:100%;padding:18px 12px 28px}
   .notice{margin-left:12px;margin-right:12px;flex-wrap:wrap}
   .page-heading{gap:12px;align-items:flex-start;flex-wrap:wrap}
   .heading-actions{max-width:100%;flex-wrap:wrap}
 }
-@media(max-width:420px){
-  .topbar{padding:9px 10px}
-  .top-actions{justify-content:flex-start}
-  .top-actions .feed-pill{max-width:100%;overflow:hidden}
+@media(max-width:480px){
+  .topbar{padding:9px 10px;gap:8px}
+  .topbar-brand{flex:0 0 100%;height:34px}
+  .top-actions{width:100%;justify-content:flex-start;order:2}
   .top-actions .profile-topbar-btn{margin-left:auto}
+  .top-actions .profile-topbar-meta b{max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .header-nav{order:3;flex-basis:calc(100% + 20px);width:calc(100% + 20px);margin-left:-10px;margin-right:-10px;padding-left:10px;padding-right:10px}
   .content{padding-left:10px;padding-right:10px}
 }
