@@ -54,7 +54,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore } from "./components/NeuralNetworkCore";
-import { createPaperMarketPosition, getPaperMarketSignal, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { confirmsDailyTrend, createPaperMarketPosition, getPaperMarketSignal, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
@@ -1521,16 +1521,22 @@ function App() {
     const scanCashAndCommodity = async () => {
       if (paperMarketScanInFlightRef.current) return;
       paperMarketScanInFlightRef.current = true;
-      const candidates = currentGroup === "stocks" || currentGroup === "commodity"
-        ? activeInstruments.filter((item) => item.optionType === "CE" || item.optionType === "PE").slice(0, 20)
+      const universe = (currentGroup === "stocks" || currentGroup === "commodity")
+        ? activeInstruments.filter((item) => item.optionType === "CE" || item.optionType === "PE").slice(0, 300)
         : [];
       const openBefore = paperMarketPositionsRef.current;
-      const keys = [...new Set([...candidates.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
+      const keys = [...new Set([...universe.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
       if (keys.length === 0) { paperMarketScanInFlightRef.current = false; return; }
       try {
-        const result = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(keys.join(","))}`);
-        if (disposed) return;
-        const quotesMap = result?.quotes ?? {};
+        const quotesMap: Record<string, Quote> = {};
+        // Upstox quote endpoint accepts at most 100 instruments per request.
+        for (let offset = 0; offset < keys.length; offset += 100) {
+          const batch = keys.slice(offset, offset + 100);
+          const result = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(batch.join(","))}`);
+          Object.assign(quotesMap, result?.quotes ?? {});
+          if (disposed) return;
+        }
+        const candidates = rankOpenInterestContracts(universe, quotesMap, currentGroup as "stocks" | "commodity", 10);
         const nextOpen: PaperMarketPosition[] = [];
         const newlyClosed: ClosedPaperMarketTrade[] = [];
 
@@ -1589,11 +1595,32 @@ function App() {
             const side = getPaperMarketSignal(cached.candles, liveQuote);
             if (!side) continue;
 
+            // A valid setup must also agree with the completed daily-candle trend.
+            const dailyCacheKey = `${instrument.instrumentKey}:1D`;
+            let dailyCached = paperMarketCandleCacheRef.current.get(dailyCacheKey);
+            if (!dailyCached || Date.now() - dailyCached.loadedAt > 15 * 60_000) {
+              try {
+                const dailyRes = await api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: instrument.instrumentKey, timeframe: "1D" })}`);
+                dailyCached = { candles: Array.isArray(dailyRes.candles) ? dailyRes.candles : [], loadedAt: Date.now() };
+                paperMarketCandleCacheRef.current.set(dailyCacheKey, dailyCached);
+              } catch {
+                continue;
+              }
+            }
+            if (!dailyCached || !confirmsDailyTrend(dailyCached.candles, side)) continue;
+            if (liveQuote.openInterest === null || liveQuote.previousOpenInterest === null || liveQuote.volume === null) continue;
+
             const currentDeployedOptions = positionsRef.current.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
             const currentDeployed = deployed + currentDeployedOptions;
             const available = Math.max(0, INITIAL_PAPER_BALANCE + realizedPnl + realized - currentDeployed);
-            const newPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
-            if (!newPosition) continue;
+            const createdPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
+            if (!createdPosition) continue;
+            const newPosition = {
+              ...createdPosition,
+              openInterest: liveQuote.openInterest,
+              oiChange: liveQuote.openInterest - liveQuote.previousOpenInterest,
+              volume: liveQuote.volume,
+            };
             nextOpen.push(newPosition);
             deployed += newPosition.entry * newPosition.quantity * (newPosition.group === "commodity" ? 0.2 : 1);
             pushNeuralEvent({
@@ -1614,7 +1641,7 @@ function App() {
     };
 
     void scanCashAndCommodity();
-    const timer = window.setInterval(() => { void scanCashAndCommodity(); }, 3_000);
+    const timer = window.setInterval(() => { void scanCashAndCommodity(); }, 15_000);
     return () => {
       disposed = true;
       window.clearInterval(timer);
