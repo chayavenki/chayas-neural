@@ -1,19 +1,26 @@
 FROM node:22-alpine AS build
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY index.html tsconfig.json tsconfig.app.json vite.config.ts ./
-COPY src ./src
-COPY public ./public
-COPY server ./server
-RUN npm run build
+
+# The repository uses Bun's lockfile (bun.lock), not package-lock.json.
+RUN npm install --global bun
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+
+COPY . .
+RUN bun run build
 
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-COPY package*.json ./
-RUN npm ci --omit=dev
+
+# Use the same committed Bun lockfile for runtime dependencies as well.
+RUN npm install --global bun
+COPY package.json bun.lock ./
+RUN bun install --production --frozen-lockfile
+
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
+COPY --from=build /app/firebase-applet-config.json ./firebase-applet-config.json
+
 EXPOSE 8080
-CMD ["npm", "start"]
+CMD ["bun", "run", "start"]

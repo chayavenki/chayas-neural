@@ -145,3 +145,24 @@ Do not commit your real API key or paste it into source files, browser configura
 - New users can submit an access request using either Google or a verified mobile number. The existing server-side approval policy remains authoritative; phone verification does not bypass Admin approval.
 - To enable mobile login, enable **Phone** under Firebase Authentication → Sign-in method, configure the SMS region policy and quotas, and add each production hostname to Firebase Authentication's authorized domains. Add test phone numbers in Firebase for development.
 - Firebase Phone Authentication can incur SMS charges and is subject to regional availability, quotas, and abuse protection. The browser must be able to load Firebase's reCAPTCHA challenge.
+
+## GitHub Actions deployment to Cloud Run
+
+The repository includes an optional deployment workflow at `.github/workflows/deploy-cloud-run.yml`. It deploys the Dockerfile to Cloud Run after a push to `main`, or on manual workflow dispatch, when the required GitHub secrets are present.
+
+Configure these repository Actions secrets:
+
+- `GCP_WIF_PROVIDER`: full Workload Identity Provider resource name.
+- `GCP_SERVICE_ACCOUNT`: deployer service-account email authorized by that provider.
+- `APP_SESSION_SECRET`: random secret with at least 32 characters. The workflow stores/rotates it in Secret Manager as `chayas-app-session-secret`.
+
+Optional repository Actions variables:
+
+- `GCP_PROJECT_ID` (defaults to `chayas-518219`).
+- `GCP_REGION` (defaults to `asia-south1`).
+- `CLOUD_RUN_SERVICE` (defaults to `chayas-neural`).
+- `GCP_RUNTIME_SERVICE_ACCOUNT`: service account for the running Cloud Run service. Grant it Firestore access (for example, `roles/datastore.user`) and Secret Manager access to the session secret.
+
+The deployer identity needs permission to build and deploy Cloud Run source, create/update Secret Manager secrets, and act as the runtime service account. Enable Cloud Run, Cloud Build, Artifact Registry, Secret Manager, and Firestore APIs first. Configure Workload Identity Federation for the GitHub repository; avoid long-lived service-account JSON keys.
+
+The workflow skips deployment safely when the required GitHub secrets are absent. After the first successful deploy, add the Cloud Run service hostname to Firebase Authentication's authorized domains. If Upstox OAuth is enabled, register `<Cloud Run URL>/api/auth/callback` as the exact redirect URI. The workflow deploys a Cloud Run service URL; mapping `chayas.ai.studio` to it requires a separate domain-mapping/DNS change and is not performed automatically.

@@ -30,3 +30,5 @@ jobs:
         run: bun run test
       - name: Production build
         run: bun run build
+      - name: Container build
+        run: docker build --tag chayas-neural:ci .
