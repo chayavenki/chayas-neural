@@ -56,6 +56,7 @@ import {
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore, type NeuralNetworkCoreProps } from "./components/NeuralNetworkCore";
 import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { evaluateIctStructure, PaperTradeStructureLearner } from "./agents/ictStructureEngine";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
@@ -294,13 +295,24 @@ function App() {
   const [paperMarketPositions, setPaperMarketPositions] = useState<PaperMarketPosition[]>([]);
   const [paperMarketHydratedUid, setPaperMarketHydratedUid] = useState("");
   const [closedPaperMarketTrades, setClosedPaperMarketTrades] = useState<ClosedPaperMarketTrade[]>([]);
-  const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);
+  const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);\n  const paperStructureLearnerRef = useRef(new PaperTradeStructureLearner());\n  const paperStructureTrainedIdsRef = useRef(new Set<string>());
   const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
   const paperMarketOpeningRef = useRef(new Set<string>());
   const paperMarketScanInFlightRef = useRef(false);
   const paperMarketHydratedUidRef = useRef("");
   const paperSessionDateRef = useRef(getIndiaDateKey());
   paperMarketPositionsRef.current = paperMarketPositions;
+
+  // Train only from completed paper trades; replay persisted history once per trade ID.
+  useEffect(() => {
+    for (const trade of closedPaperMarketTrades) {
+      if (paperStructureTrainedIdsRef.current.has(trade.id)) continue;
+      const features = trade.modelContext?.structureFeatures;
+      if (!features || features.length !== 10) continue;
+      paperStructureLearnerRef.current.observe(features, trade.pnl);
+      paperStructureTrainedIdsRef.current.add(trade.id);
+    }
+  }, [closedPaperMarketTrades]);
   const [indexDecisions, setIndexDecisions] = useState<Record<string, InterModelDecision>>({});
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
   const [, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
