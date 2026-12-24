@@ -2237,7 +2237,33 @@ async function serveApi(request, response, url) {
         console.warn("Authenticated Upstox quotes failed, falling back to authenticated candles:", error.message);
       }
     }
-    const missingInstruments = authorizedInstruments.filter((item) => !quotes[item.instrument_key]);
+    // MCX contracts can be absent from the full-quote snapshot while still
+    // returning an LTP. Retry only missing instruments through the dedicated
+    // authenticated LTP endpoint before attempting candle-based fallback.
+    let missingInstruments = authorizedInstruments.filter((item) => !quotes[item.instrument_key]);
+    if (token && missingInstruments.length > 0) {
+      try {
+        const missingKeys = missingInstruments.map((item) => item.instrument_key);
+        const query = new URLSearchParams({ instrument_key: missingKeys.join(",") });
+        const ltpResult = await upstoxJson(`/v3/market-quote/ltp?${query}`, token);
+        const requestedByKey = new Map(missingKeys.map((key) => [key.replace(/:/g, "|"), key]));
+        for (const [responseKey, ltp] of Object.entries(ltpResult?.data ?? {})) {
+          if (!ltp || typeof ltp !== "object") continue;
+          const tokenKey = String(ltp.instrument_token ?? "").replace(/:/g, "|");
+          const normalizedResponseKey = String(responseKey).replace(/:/g, "|");
+          const instrumentKey = requestedByKey.get(tokenKey) ?? requestedByKey.get(normalizedResponseKey);
+          if (!instrumentKey || quotes[instrumentKey]) continue;
+          const parsed = parseQuote(instrumentKey, {
+            ...ltp,
+            prev_close_price: ltp.prev_close_price ?? ltp.cp,
+          });
+          if (parsed && parsed.lastPrice > 0) quotes[instrumentKey] = parsed;
+        }
+      } catch (error) {
+        console.warn("Authenticated Upstox LTP fallback failed:", error.message);
+      }
+      missingInstruments = authorizedInstruments.filter((item) => !quotes[item.instrument_key]);
+    }
     if (missingInstruments.length > 0) {
       const fallbackQuotes = await fetchPublicQuotesForInstruments(missingInstruments, token ?? "");
       Object.assign(quotes, fallbackQuotes);
