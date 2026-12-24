@@ -55,6 +55,7 @@ import {
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore } from "./components/NeuralNetworkCore";
 import { createPaperMarketPosition, getPaperMarketSignal, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { getSegmentMarketSession } from "./agents/marketSessions";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
@@ -334,7 +335,11 @@ function App() {
   const filteredInstruments = activeInstruments.filter((item) => {
     const option = item.optionType === "CE" || item.optionType === "PE";
     if (!option) return false;
-    if (currentGroup === "commodity") return item.segment === "MCX_FO";
+    if (currentGroup === "commodity") {
+      if (item.segment !== "MCX_FO") return false;
+      const underlying = (item.underlyingSymbol ?? item.symbol ?? item.name).toUpperCase().replace(/[^A-Z0-9]/g, "");
+      return ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"].some((symbol) => underlying.startsWith(symbol));
+    }
     if (currentGroup === "stocks") {
       if (item.segment !== "NSE_FO" && item.segment !== "BSE_FO") return false;
       const underlying = (item.underlyingSymbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -1507,22 +1512,20 @@ function App() {
     let disposed = false;
 
     const isPaperSessionOpen = () => {
-      if (currentGroup === "stocks") return marketSession.isLive;
-      const parts = new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false,
-      }).formatToParts(new Date());
-      const values = Object.fromEntries(parts.filter((p) => p.type !== "literal").map((p) => [p.type, p.value]));
-      const weekday = values.weekday;
-      const minutes = Number(values.hour) * 60 + Number(values.minute);
-      // Conservative weekday MCX window; live quote freshness is also required.
-      return weekday !== "Sat" && weekday !== "Sun" && minutes >= 9 * 60 && minutes <= 23 * 60;
+      return getSegmentMarketSession(currentGroup, new Date()).isLive;
     };
 
     const scanCashAndCommodity = async () => {
       if (paperMarketScanInFlightRef.current) return;
       paperMarketScanInFlightRef.current = true;
       const candidates = currentGroup === "stocks" || currentGroup === "commodity"
-        ? activeInstruments.filter((item) => item.optionType === "CE" || item.optionType === "PE").slice(0, 20)
+        ? activeInstruments.filter((item) => {
+            if (item.optionType !== "CE" && item.optionType !== "PE") return false;
+            if (currentGroup === "stocks") return item.segment === "NSE_FO" || item.segment === "BSE_FO";
+            const underlying = (item.underlyingSymbol ?? item.symbol ?? item.name).toUpperCase().replace(/[^A-Z0-9]/g, "");
+            return item.segment === "MCX_FO"
+              && ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"].some((symbol) => underlying.startsWith(symbol));
+          }).slice(0, 20)
         : [];
       const openBefore = paperMarketPositionsRef.current;
       const keys = [...new Set([...candidates.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
