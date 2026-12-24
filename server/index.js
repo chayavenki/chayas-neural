@@ -1224,9 +1224,19 @@ async function serveApi(request, response, url) {
         realizedPnl: Number.isFinite(saved.realizedPnl) ? saved.realizedPnl : 0,
         realizedLoss: Number.isFinite(saved.realizedLoss) ? saved.realizedLoss : 0,
       };
-      if (typeof saved.sessionDate === "string" && saved.sessionDate !== currentDay) {
+      const isNewTradingDay = typeof saved.sessionDate === "string" && saved.sessionDate !== currentDay;
+      const expiredMarketCloses = state.marketPositions
+        .filter((position) => position?.expiry && instrumentExpiryMs(position.expiry) <= Date.now())
+        .map((position) => {
+          // Use the last recorded mark; do not invent an exchange settlement price.
+          const exitPrice = Number.isFinite(position.currentPrice) && position.currentPrice > 0 ? position.currentPrice : position.entry;
+          const direction = position.side === "SHORT" ? -1 : 1;
+          const pnl = Number(((exitPrice - position.entry) * position.quantity * direction).toFixed(2));
+          return { ...position, currentPrice: exitPrice, exitPrice, pnl, exitReason: "EXPIRED_CONTRACT", closedAt: Date.now() };
+        });
+      if (isNewTradingDay || expiredMarketCloses.length > 0) {
         const closedAt = Date.now();
-        const dailyIndexCloses = state.positions.filter((position) => position?.mode === "PAPER").map((position) => {
+        const dailyIndexCloses = isNewTradingDay ? state.positions.filter((position) => position?.mode === "PAPER").map((position) => {
           const exitPrice = Number.isFinite(position.currentPrice) ? position.currentPrice : position.entry;
           const pnl = Number(((exitPrice - position.entry) * position.quantity).toFixed(2));
           const riskPerUnit = Number(position.riskPerUnit) || 0;
@@ -1250,27 +1260,25 @@ async function serveApi(request, response, url) {
             modelContext: position.modelContext,
             modelReview: position.modelReview ?? "UNREVIEWED",
           };
-        });
-        const dailyMarketCloses = state.marketPositions.filter((position) => position?.mode !== "LIVE_UPSTOX").map((position) => {
-          const exitPrice = Number.isFinite(position.currentPrice) ? position.currentPrice : position.entry;
-          const direction = position.side === "SHORT" ? -1 : 1;
-          const pnl = Number(((exitPrice - position.entry) * position.quantity * direction).toFixed(2));
-          return {
-            ...position,
-            currentPrice: exitPrice,
-            exitPrice,
-            pnl,
-            exitReason: "DAILY_SESSION_CLOSE",
-            closedAt,
-          };
-        });
+        }) : [];
+        const expiredIds = new Set(expiredMarketCloses.map((trade) => trade.id));
+        const dailyMarketCloses = isNewTradingDay ? state.marketPositions
+          .filter((position) => position?.mode !== "LIVE_UPSTOX" && !expiredIds.has(position.id))
+          .map((position) => {
+            const exitPrice = Number.isFinite(position.currentPrice) ? position.currentPrice : position.entry;
+            const direction = position.side === "SHORT" ? -1 : 1;
+            const pnl = Number(((exitPrice - position.entry) * position.quantity * direction).toFixed(2));
+            return { ...position, currentPrice: exitPrice, exitPrice, pnl, exitReason: "DAILY_SESSION_CLOSE", closedAt };
+          }) : [];
         state = {
-          positions: state.positions.filter((position) => position?.mode !== "PAPER"),
+          positions: isNewTradingDay ? state.positions.filter((position) => position?.mode !== "PAPER") : state.positions,
           closedTrades: [...dailyIndexCloses, ...state.closedTrades].slice(0, 500),
-          marketPositions: state.marketPositions.filter((position) => position?.mode === "LIVE_UPSTOX"),
-          marketClosedTrades: [...dailyMarketCloses, ...state.marketClosedTrades].slice(0, 500),
+          marketPositions: state.marketPositions.filter((position) =>
+            position?.mode === "LIVE_UPSTOX"
+            || (!expiredIds.has(position.id) && !isNewTradingDay)),
+          marketClosedTrades: [...expiredMarketCloses, ...dailyMarketCloses, ...state.marketClosedTrades].slice(0, 500),
           realizedPnl: Number((state.realizedPnl + dailyIndexCloses.reduce((sum, trade) => sum + trade.pnl, 0)).toFixed(2)),
-          realizedLoss: 0,
+          realizedLoss: isNewTradingDay ? 0 : state.realizedLoss,
         };
         await ref.set({ ...state, sessionDate: currentDay, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       }
