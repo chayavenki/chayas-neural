@@ -470,6 +470,11 @@ function App() {
     openingIndexRef.current.clear();
     closingPositionRef.current.clear();
     cooldownUntilRef.current.clear();
+    paperMarketPositionsRef.current = [];
+    paperMarketCandleCacheRef.current.clear();
+    paperMarketOpeningRef.current.clear();
+    setPaperMarketPositions([]);
+    setClosedPaperMarketTrades([]);
     quoteRef.current = null;
     indexQuoteRef.current = {};
     setQuote(null);
