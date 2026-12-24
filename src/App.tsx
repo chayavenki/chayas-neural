@@ -482,6 +482,7 @@ function App() {
     paperMarketOpeningRef.current.clear();
     paperMarketScanInFlightRef.current = false;
     paperMarketHydratedUidRef.current = "";
+    setPaperMarketHydratedUid("");
     setPaperMarketPositions([]);
     setClosedPaperMarketTrades([]);
     quoteRef.current = null;
@@ -773,6 +774,7 @@ function App() {
     const uid = status?.authenticated ? status.user?.uid : "";
     if (!uid) {
       paperMarketHydratedUidRef.current = "";
+      setPaperMarketHydratedUid("");
       return;
     }
     if (paperMarketHydratedUidRef.current === uid) return;
@@ -818,6 +820,7 @@ function App() {
       // Do not let the scanner or persistence effect run until this user's
       // saved positions have been restored (or confirmed absent).
       paperMarketHydratedUidRef.current = uid;
+      setPaperMarketHydratedUid(uid);
     }
   }, [status?.authenticated, status?.user?.uid]);
 
