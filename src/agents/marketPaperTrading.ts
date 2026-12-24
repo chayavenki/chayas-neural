@@ -96,7 +96,10 @@ export function updatePaperMarketPosition(position: PaperMarketPosition, price: 
   const stopped = position.side === "LONG" ? price <= position.stop : price >= position.stop;
   const targeted = position.side === "LONG" ? price >= position.target : price <= position.target;
   if (!stopped && !targeted) return { position: updated, closed: null };
-  const exitPrice = stopped ? position.stop : position.target;
+  // Stop orders are market exits: if the observed quote gaps through the stop,
+  // simulate the worse executable quote, never an artificially improved stop fill.
+  // Targets are limit exits and are filled at the target threshold.
+  const exitPrice = stopped ? price : position.target;
   const pnl = Number(((exitPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1)).toFixed(2));
   return {
     position: updated,
