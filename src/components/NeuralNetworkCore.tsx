@@ -169,7 +169,7 @@ export function NeuralNetworkCore({
         </div>
           <div className="nc-visual-stage">
             <span className="nc-lane-pill lane-top">history/ · {candlesLoadedCount} indices · 5m + 1D</span>
-            <span className="nc-lane-pill lane-right">combos/ · {totalCombosPassed} passing</span>
+            <span className="nc-lane-pill lane-right">combos/ · {combosPassed} passing</span>
             <span className="nc-lane-pill lane-bottom">execute/ · {marketSession.isLive ? "1:3+ auto live" : "standby · ready"}</span>
 
             <svg className="nc-quantum-svg" viewBox="0 0 420 290" role="img" aria-label="Quantum Neural Core and Endless Loop diagram">
