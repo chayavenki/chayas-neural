@@ -1315,3 +1315,20 @@ html[data-theme="light"] .onboarding-panel p{color:#536981}
 html[data-theme="light"] .neural-system-header h2,html[data-theme="light"] .neural-health-card>b,html[data-theme="light"] .loop-path-step>b,html[data-theme="light"] .loop-cycle-head>b,html[data-theme="light"] .loop-cycle-card>strong{color:#142238}
 html[data-theme="light"] .neural-health-card,html[data-theme="light"] .loop-cycle-card{background:#fff;border-color:#dce4ee}
 html[data-theme="light"] .loop-path-step{background:#f6faff;border-color:#dce8f3}
+
+
+.history-panel { margin-top: 18px; }
+.history-review-note { color: var(--muted, #718096); font-size: 12px; line-height: 1.5; margin: 0 0 14px; }
+.history-trade-list { display: grid; gap: 10px; }
+.history-trade-row { display: grid; grid-template-columns: minmax(180px, 1.4fr) minmax(140px, .8fr) auto minmax(180px, 1fr); gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--border, rgba(128,128,128,.2)); border-radius: 12px; }
+.history-trade-main, .history-trade-prices, .history-trade-review { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.history-trade-main span, .history-trade-prices span, .history-trade-main small { color: var(--muted, #718096); font-size: 11px; }
+.history-trade-review { align-items: flex-start; gap: 5px; }
+.history-model-evidence { grid-column: 1 / -1; color: var(--muted, #718096); font-size: 12px; }
+.history-model-evidence summary { cursor: pointer; color: var(--text, inherit); font-weight: 600; }
+.history-model-evidence p { margin: 7px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .history-trade-row { grid-template-columns: 1fr 1fr; }
+  .history-trade-review { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .history-model-evidence { grid-column: 1 / -1; }
+}

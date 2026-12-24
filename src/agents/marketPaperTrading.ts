@@ -22,12 +22,16 @@ export interface PaperMarketPosition {
   openInterest?: number;
   oiChange?: number;
   volume?: number;
+  modelContext?: { signal: "LONG" | "SHORT"; neuralUpProbability: number | null; logisticUpProbability: number | null; labeledSamples: number; dailyTrendConfirmed: boolean; openInterest: number | null; previousOpenInterest: number | null; volume: number | null };
+  modelReview?: "UNREVIEWED" | "VALIDATED" | "MODEL_MISTAKE";
 }
 
 export interface ClosedPaperMarketTrade extends PaperMarketPosition {
   exitPrice: number;
   pnl: number;
-  exitReason: "STOP_LOSS" | "TARGET";
+  exitReason: "STOP_LOSS" | "TARGET" | "DAILY_SESSION_CLOSE";
+  modelContext?: PaperMarketPosition["modelContext"];
+  modelReview?: "UNREVIEWED" | "VALIDATED" | "MODEL_MISTAKE";
   closedAt: number;
 }
 

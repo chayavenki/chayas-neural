@@ -1150,6 +1150,108 @@ async function serveApi(request, response, url) {
   if (url.pathname === "/api/health" && request.method === "GET") {
     return sendJson(response, 200, { ok: true, service: "chayas" });
   }
+
+  if (url.pathname === "/api/paper-trading/state" && (request.method === "GET" || request.method === "PUT")) {
+    const session = getAppSession(request);
+    if (!session) return sendJson(response, 401, { error: "Sign in to access your paper-trading history." });
+    const ref = firestore().collection("paperTrading").doc(session.uid);
+    const currentDay = indiaDateKey();
+    if (request.method === "GET") {
+      const snapshot = await ref.get();
+      if (!snapshot.exists) {
+        return sendJson(response, 200, {
+          state: null,
+          sessionDate: currentDay,
+        });
+      }
+      const saved = snapshot.data() ?? {};
+      let state = {
+        positions: Array.isArray(saved.positions) ? saved.positions : [],
+        closedTrades: Array.isArray(saved.closedTrades) ? saved.closedTrades : [],
+        marketPositions: Array.isArray(saved.marketPositions) ? saved.marketPositions : [],
+        marketClosedTrades: Array.isArray(saved.marketClosedTrades) ? saved.marketClosedTrades : [],
+        realizedPnl: Number.isFinite(saved.realizedPnl) ? saved.realizedPnl : 0,
+        realizedLoss: Number.isFinite(saved.realizedLoss) ? saved.realizedLoss : 0,
+      };
+      if (typeof saved.sessionDate === "string" && saved.sessionDate !== currentDay) {
+        const closedAt = Date.now();
+        const dailyIndexCloses = state.positions.filter((position) => position?.mode === "PAPER").map((position) => {
+          const exitPrice = Number.isFinite(position.currentPrice) ? position.currentPrice : position.entry;
+          const pnl = Number(((exitPrice - position.entry) * position.quantity).toFixed(2));
+          const riskPerUnit = Number(position.riskPerUnit) || 0;
+          return {
+            id: position.id,
+            underlyingKey: position.underlyingKey,
+            underlyingSymbol: position.underlyingSymbol,
+            tradingSymbol: position.tradingSymbol,
+            optionType: position.optionType,
+            quantity: position.quantity,
+            entry: position.entry,
+            exitPrice,
+            pnl,
+            achievedR: riskPerUnit > 0 ? Number((pnl / (riskPerUnit * position.quantity)).toFixed(2)) : 0,
+            targetR: position.targetR,
+            enhanced: position.enhanced,
+            mode: "PAPER",
+            exitReason: "DAILY_SESSION_CLOSE",
+            openedAt: position.openedAt,
+            closedAt,
+            modelContext: position.modelContext,
+            modelReview: position.modelReview ?? "UNREVIEWED",
+          };
+        });
+        const dailyMarketCloses = state.marketPositions.filter((position) => position?.mode !== "LIVE_UPSTOX").map((position) => {
+          const exitPrice = Number.isFinite(position.currentPrice) ? position.currentPrice : position.entry;
+          const direction = position.side === "SHORT" ? -1 : 1;
+          const pnl = Number(((exitPrice - position.entry) * position.quantity * direction).toFixed(2));
+          return {
+            ...position,
+            currentPrice: exitPrice,
+            exitPrice,
+            pnl,
+            exitReason: "DAILY_SESSION_CLOSE",
+            closedAt,
+          };
+        });
+        state = {
+          positions: state.positions.filter((position) => position?.mode !== "PAPER"),
+          closedTrades: [...dailyIndexCloses, ...state.closedTrades].slice(0, 500),
+          marketPositions: state.marketPositions.filter((position) => position?.mode === "LIVE_UPSTOX"),
+          marketClosedTrades: [...dailyMarketCloses, ...state.marketClosedTrades].slice(0, 500),
+          realizedPnl: Number((state.realizedPnl + dailyIndexCloses.reduce((sum, trade) => sum + trade.pnl, 0)).toFixed(2)),
+          realizedLoss: 0,
+        };
+        await ref.set({ ...state, sessionDate: currentDay, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
+      return sendJson(response, 200, { state, sessionDate: currentDay });
+    }
+    const body = await readJsonBody(request, 900_000);
+    if (!body || body.sessionDate !== currentDay) {
+      return sendJson(response, 409, { error: "Paper-trading state belongs to a different IST trading day. Refresh and retry." });
+    }
+    const existingSnapshot = await ref.get();
+    const existingState = existingSnapshot.exists ? existingSnapshot.data() : null;
+    if (existingState?.sessionDate && existingState.sessionDate !== currentDay) {
+      return sendJson(response, 409, { error: "The previous IST paper session needs its midnight close before this wallet can be saved. Reload the wallet to apply rollover." });
+    }
+    const boundedArray = (value, limit) => Array.isArray(value) ? value.slice(0, limit) : [];
+    const positions = boundedArray(body.positions, 200).filter((position) => position && position.mode === "PAPER");
+    const closedTrades = boundedArray(body.closedTrades, 500);
+    const marketPositions = boundedArray(body.marketPositions, 200).filter((position) => position && position.mode !== "LIVE_UPSTOX");
+    const marketClosedTrades = boundedArray(body.marketClosedTrades, 500);
+    const state = {
+      positions,
+      closedTrades,
+      marketPositions,
+      marketClosedTrades,
+      realizedPnl: Number.isFinite(body.realizedPnl) ? body.realizedPnl : 0,
+      realizedLoss: Number.isFinite(body.realizedLoss) ? body.realizedLoss : 0,
+      sessionDate: currentDay,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    await ref.set(state, { merge: true });
+    return sendJson(response, 200, { saved: true, sessionDate: currentDay });
+  }
   if (url.pathname === "/api/config" && request.method === "GET") {
     const cfg = getEffectiveFirebaseConfig();
     const firebaseConfig = {
