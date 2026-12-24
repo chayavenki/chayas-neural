@@ -1169,3 +1169,8 @@ html[data-theme="light"] .onboarding-panel p{color:#536981}
 @media (prefers-reduced-motion:no-preference){
   html[data-theme="light"] .panel,html[data-theme="light"] .instrument-card,html[data-theme="light"] .nav-button{transition:background-color .16s ease,border-color .16s ease,color .16s ease}
 }
+
+/* Theme switch control is intentionally high-contrast in both modes. */
+.theme-toggle{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:32px;padding:0 10px;border:1px solid #35465b;border-radius:7px;background:#182435;color:#e5edf8;font-size:11px;font-weight:650;white-space:nowrap}
+.theme-toggle:hover{border-color:#7894bd;background:#213149}
+.theme-toggle span:first-child{font-size:15px;line-height:1}
