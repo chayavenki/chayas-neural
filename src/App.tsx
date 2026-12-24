@@ -1478,7 +1478,7 @@ function App() {
     status?.upstoxConnected,
   ]);
 
-  // Independent paper-only engine for NSE/BSE cash equities and MCX futures.
+  // Independent paper-only engine for NSE/BSE stock options and MCX commodity options.
   // It never calls the Upstox order endpoint and is separate from index option execution.
   useEffect(() => {
     const uid = status?.authenticated ? status.user?.uid ?? "" : "";
@@ -1500,7 +1500,9 @@ function App() {
     const scanCashAndCommodity = async () => {
       if (paperMarketScanInFlightRef.current) return;
       paperMarketScanInFlightRef.current = true;
-      const candidates = currentGroup === "stocks" || currentGroup === "commodity" ? activeInstruments.slice(0, 20) : [];
+      const candidates = currentGroup === "stocks" || currentGroup === "commodity"
+        ? activeInstruments.filter((item) => item.optionType === "CE" || item.optionType === "PE").slice(0, 20)
+        : [];
       const openBefore = paperMarketPositionsRef.current;
       const keys = [...new Set([...candidates.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
       if (keys.length === 0) { paperMarketScanInFlightRef.current = false; return; }
@@ -1533,7 +1535,7 @@ function App() {
               tag: "TRADE",
               symbol: trade.symbol,
               headline: `Paper ${trade.exitReason === "TARGET" ? "target hit" : "stop hit"} · ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`,
-              detail: `${trade.group === "stocks" ? "NSE/BSE cash" : "MCX futures"} · ${trade.side} · ${trade.quantity} qty`,
+              detail: `${trade.group === "stocks" ? "NSE/BSE stock options" : "MCX commodity options"} · ${trade.optionType} · ${trade.side} · ${trade.quantity} qty`,
             });
           }
         }
@@ -2088,8 +2090,8 @@ function App() {
       : page === "equity"
         ? "Equity Indices"
         : page === "stocks"
-          ? "Index Stocks"
-          : "Commodities";
+          ? "Stock Options"
+          : "Commodity Options";
   const liveBadge = feedStatus === "connected"
     ? (status.upstoxConnected ? "LIVE · UPSTOX" : "LIVE · INDIA MARKETS")
     : feedStatus === "connecting"
@@ -2106,7 +2108,7 @@ function App() {
           <NavButton active={page === "home"} icon="⌂" label="Home" onClick={() => choosePage("home")} />
           <NavButton active={page === "equity"} icon="◫" label="Equity" onClick={() => choosePage("equity")} />
           <NavButton active={page === "stocks"} icon="▤" label="Stock Options" onClick={() => choosePage("stocks")} />
-          <NavButton active={page === "commodity"} icon="◇" label="Commodity" onClick={() => choosePage("commodity")} />
+          <NavButton active={page === "commodity"} icon="◇" label="Commodity Options" onClick={() => choosePage("commodity")} />
           {isAdminUser && (
             <NavButton
               active={page === "admin"}
