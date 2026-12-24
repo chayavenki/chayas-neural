@@ -1085,17 +1085,19 @@ function App() {
       } catch { /* Keep the last verified quote; never synthesize a replacement. */ }
     };
     setCommodityFuturesLoading(true);
-    void loadContracts().then(loadQuotes);
-    const quoteTimer = window.setInterval(loadQuotes, 15_000);
-    const contractTimer = window.setInterval(() => { void loadContracts().then(loadQuotes); }, 60_000);
-    return () => { disposed = true; window.clearInterval(quoteTimer); window.clearInterval(contractTimer); };
-  }, [page, status?.authenticated]);
+    void loadContracts().then(() => { if (!status?.upstoxConnected) void loadQuotes(); });
+    const quoteTimer = status?.upstoxConnected ? null : window.setInterval(loadQuotes, 15_000);
+    const contractTimer = window.setInterval(() => { void loadContracts().then(() => { if (!status?.upstoxConnected) void loadQuotes(); }); }, 60_000);
+    return () => { disposed = true; if (quoteTimer !== null) window.clearInterval(quoteTimer); window.clearInterval(contractTimer); };
+  }, [page, status?.authenticated, status?.upstoxConnected]);
 
   useEffect(() => {
-    setQuote(null);
-    quoteRef.current = null;
-    setCandles([]);
-    if (!status?.authenticated || !activeInstrument) return;
+    if (!activeInstrument) return;
+    if (quoteRef.current?.instrumentKey !== activeInstrument.instrumentKey) {
+      setQuote(null);
+      quoteRef.current = null;
+    }
+    if (!status?.authenticated || status?.upstoxConnected) return;
     const controller = new AbortController();
     const loadQuote = () => api<{ quotes: Record<string, Quote> }>(
       `/api/quotes?keys=${encodeURIComponent(activeInstrument.instrumentKey)}`,
@@ -1126,7 +1128,7 @@ function App() {
       ...groupInstruments.equity.map((item) => item.instrumentKey),
       ...(groupInstruments[currentGroup] ?? []).slice(0, 15).map((item) => item.instrumentKey),
     ])];
-    if (!status?.authenticated || visibleKeys.length === 0) return;
+    if (!status?.authenticated || status?.upstoxConnected || visibleKeys.length === 0) return;
     const controller = new AbortController();
     const loadIndexQuotes = () => api<{ quotes: Record<string, Quote> }>(
       `/api/quotes?keys=${encodeURIComponent(visibleKeys.join(","))}`,
@@ -1188,7 +1190,7 @@ function App() {
       socketRef.current = socket;
       socket.onopen = async () => {
         retryDelay = 1000;
-        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), ...commodityFutures.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
         const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
         try {
           await Promise.all(modelKeys.map((key) => loadTickModel(key)));
@@ -1310,7 +1312,7 @@ function App() {
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [activeInstrument, activeInstruments, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
+  }, [activeInstrument, activeInstruments, commodityFutures, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
 
   useEffect(() => {
     if (!showChain || !activeInstrument || !status?.upstoxConnected) return;
