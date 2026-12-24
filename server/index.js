@@ -1223,6 +1223,7 @@ async function serveApi(request, response, url) {
         marketClosedTrades: Array.isArray(saved.marketClosedTrades) ? saved.marketClosedTrades : [],
         realizedPnl: Number.isFinite(saved.realizedPnl) ? saved.realizedPnl : 0,
         realizedLoss: Number.isFinite(saved.realizedLoss) ? saved.realizedLoss : 0,
+        clientSavedAt: Number.isFinite(saved.clientSavedAt) ? saved.clientSavedAt : 0,
       };
       const isNewTradingDay = typeof saved.sessionDate === "string" && saved.sessionDate !== currentDay;
       const expiredMarketCloses = state.marketPositions
@@ -1305,6 +1306,7 @@ async function serveApi(request, response, url) {
       marketClosedTrades,
       realizedPnl: Number.isFinite(body.realizedPnl) ? body.realizedPnl : 0,
       realizedLoss: Number.isFinite(body.realizedLoss) ? body.realizedLoss : 0,
+      clientSavedAt: Number.isFinite(body.clientSavedAt) ? body.clientSavedAt : Date.now(),
       sessionDate: currentDay,
       updatedAt: FieldValue.serverTimestamp(),
     };
