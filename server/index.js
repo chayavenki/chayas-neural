@@ -374,14 +374,6 @@ const indexAliases = [
   { symbol: "FINNIFTY", name: "Nifty Fin Service" },
 ];
 
-const commodityAliases = [
-  { symbol: "CRUDEOIL", name: "Crude Oil", contractPrefix: "CRUDEOIL FUT" },
-  { symbol: "NATURALGAS", name: "Natural Gas", contractPrefix: "NATURALGAS FUT" },
-  { symbol: "GOLD", name: "Gold", contractPrefix: "GOLD FUT" },
-  { symbol: "SILVER", name: "Silver", contractPrefix: "SILVER FUT" },
-  { symbol: "COPPER", name: "Copper", contractPrefix: "COPPER FUT" },
-];
-
 const feedSchema = `
 syntax = "proto3";
 package com.upstox.marketdatafeederv3udapi.rpc.proto;
@@ -876,12 +868,15 @@ function normalizeInstrument(item, group) {
     exchange: typeof item.exchange === "string" ? item.exchange : "",
     lotSize: Number(item.lot_size) || 1,
     expiry: Number.isFinite(Number(item.expiry)) ? new Date(Number(item.expiry)).toISOString().slice(0, 10) : undefined,
+    optionType: ["CE", "PE"].includes(String(item.instrument_type).toUpperCase()) ? String(item.instrument_type).toUpperCase() : undefined,
+    strikePrice: Number.isFinite(Number(item.strike_price)) ? Number(item.strike_price) : undefined,
   };
 }
 
 async function getInstrumentCatalog(group, query = "") {
   const rows = await fetchInstrumentMaster();
   const normalizedQuery = query.trim().toLowerCase();
+  const now = Date.now();
   if (group === "equity") {
     return indexAliases.map((alias) => {
       const item = rows.find((row) => row.instrument_type === "INDEX"
@@ -891,39 +886,35 @@ async function getInstrumentCatalog(group, query = "") {
     }).filter(Boolean);
   }
   if (group === "commodity") {
-    const now = Date.now();
-    return commodityAliases.map((alias) => {
-      const item = rows
-        .filter((row) => row.segment === "MCX_FO"
-          && row.instrument_type === "FUT"
-          && row.trading_symbol?.toUpperCase().startsWith(alias.contractPrefix)
-          && Number(row.expiry) > now)
-        .sort((left, right) => Number(left.expiry) - Number(right.expiry))[0];
-      return item ? { ...normalizeInstrument(item, "commodity"), name: alias.name, symbol: alias.symbol } : null;
-    }).filter(Boolean);
+    // MCX_FO + CE/PE is the complete commodity-options universe.
+    // Outright MCX futures are deliberately excluded.
+    return rows
+      .filter((row) => row.segment === "MCX_FO"
+        && ["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
+        && Number(row.expiry) > now)
+      .sort((left, right) => Number(left.expiry) - Number(right.expiry))
+      .slice(0, 300)
+      .map((row) => normalizeInstrument(row, "commodity"));
   }
   if (group === "stocks") {
-    if (normalizedQuery.length < 2) {
-      return getDefaultStockSymbols().map((symbol) => {
-        const item = rows.find((row) => row.segment === "NSE_EQ"
-          && row.instrument_type === "EQ"
-          && row.trading_symbol?.toUpperCase() === symbol);
-        return item ? normalizeInstrument(item, "stocks") : null;
-      }).filter(Boolean);
-    }
+    // Only NSE/BSE stock-option contracts are allowed. Resolve each contract's
+    // underlying and require a cash-equity instrument, excluding all indices.
+    const equityByKey = new Map(rows
+      .filter((row) => ["NSE_EQ", "BSE_EQ"].includes(row.segment) && row.instrument_type === "EQ")
+      .map((row) => [row.instrument_key, row]));
     return rows
-      .filter((row) => ["NSE_EQ", "BSE_EQ"].includes(row.segment)
-        && row.instrument_type === "EQ"
-        && `${row.trading_symbol} ${row.name} ${row.short_name}`.toLowerCase().includes(normalizedQuery))
-      .sort((left, right) => {
-        const leftNse = left.segment === "NSE_EQ" ? 0 : 1;
-        const rightNse = right.segment === "NSE_EQ" ? 0 : 1;
-        if (leftNse !== rightNse) return leftNse - rightNse;
-        const leftExact = left.trading_symbol?.toLowerCase().startsWith(normalizedQuery) ? 0 : 1;
-        const rightExact = right.trading_symbol?.toLowerCase().startsWith(normalizedQuery) ? 0 : 1;
-        return leftExact - rightExact;
+      .filter((row) => ["NSE_FO", "BSE_FO"].includes(row.segment)
+        && ["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
+        && Number(row.expiry) > now)
+      .filter((row) => {
+        const underlying = equityByKey.get(row.underlying_key);
+        if (!underlying) return false;
+        if (!normalizedQuery) return true;
+        return `${underlying.trading_symbol} ${underlying.name} ${row.trading_symbol} ${row.name}`
+          .toLowerCase().includes(normalizedQuery);
       })
-      .slice(0, 50)
+      .sort((left, right) => Number(left.expiry) - Number(right.expiry))
+      .slice(0, 300)
       .map((row) => normalizeInstrument(row, "stocks"));
   }
   if (group === "all") {

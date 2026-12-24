@@ -9,6 +9,8 @@ export interface Instrument {
   exchange: string;
   lotSize: number;
   expiry?: string;
+  optionType?: "CE" | "PE";
+  strikePrice?: number;
 }
 
 export interface Candle {

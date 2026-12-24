@@ -54,6 +54,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore } from "./components/NeuralNetworkCore";
+import { createPaperMarketPosition, getPaperMarketSignal, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
@@ -207,6 +208,14 @@ function authErrorMessage(error: unknown) {
 }
 
 function App() {
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try { return window.localStorage.getItem("chayas_theme") === "dark" ? "dark" : "light"; }
+    catch { return "light"; }
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { window.localStorage.setItem("chayas_theme", theme); } catch { /* storage may be unavailable */ }
+  }, [theme]);
   const [page, setPage] = useState<Page>("equity");
   const [firebaseAuth, setFirebaseAuth] = useState<Auth | null>(null);
   const [status, setStatus] = useState<AppStatus | null>(null);
@@ -260,6 +269,15 @@ function App() {
   const [liveAlgoExpanded, setLiveAlgoExpanded] = useState(false);
   const [positions, setPositions] = useState<AutoOptionPosition[]>([]);
   const [closedTrades, setClosedTrades] = useState<ClosedOptionTrade[]>([]);
+  const [paperMarketPositions, setPaperMarketPositions] = useState<PaperMarketPosition[]>([]);
+  const [paperMarketHydratedUid, setPaperMarketHydratedUid] = useState("");
+  const [closedPaperMarketTrades, setClosedPaperMarketTrades] = useState<ClosedPaperMarketTrade[]>([]);
+  const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);
+  const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
+  const paperMarketOpeningRef = useRef(new Set<string>());
+  const paperMarketScanInFlightRef = useRef(false);
+  const paperMarketHydratedUidRef = useRef("");
+  paperMarketPositionsRef.current = paperMarketPositions;
   const [indexDecisions, setIndexDecisions] = useState<Record<string, InterModelDecision>>({});
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
   const [, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
@@ -304,15 +322,15 @@ function App() {
   indexQuoteRef.current = indexQuotes;
   quoteRef.current = quote;
   candlesRef.current = candles;
+  const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
+  const activeInstruments = groupInstruments[currentGroup];
   const activeInstrument = useMemo(
-    () => Object.values(groupInstruments).flat().find((item) => item.instrumentKey === selectedKey) ?? null,
-    [groupInstruments, selectedKey],
+    () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
+    [activeInstruments, selectedKey],
   );
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
-  const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
-  const activeInstruments = groupInstruments[currentGroup];
   const filteredInstruments = activeInstruments;
   const quoteChange = quote?.netChange ?? (
     quote?.previousClose !== null && quote?.previousClose !== undefined
@@ -323,13 +341,17 @@ function App() {
     ? quoteChange / quote.previousClose * 100
     : null;
   const price = quote?.lastPrice ?? null;
-  const openRisk = positions.reduce((total, position) => total + position.risk, 0);
+  const openRisk = positions.reduce((total, position) => total + position.risk, 0)
+    + paperMarketPositions.reduce((total, position) => total + position.risk, 0);
   const openUnrealizedPnl = positions.reduce((total, pos) => total + (pos.currentPrice - pos.entry) * pos.quantity, 0);
-  const deployedCapital = positions.reduce((total, pos) => total + pos.entry * pos.quantity, 0);
-  const paperBalance = Number((INITIAL_PAPER_BALANCE + realizedPnl + openUnrealizedPnl).toFixed(2));
-  const totalPaperGain = Number((realizedPnl + openUnrealizedPnl).toFixed(2));
+  const marketPaperRealizedPnl = closedPaperMarketTrades.reduce((total, trade) => total + trade.pnl, 0);
+  const marketPaperUnrealizedPnl = paperMarketPositions.reduce((total, pos) => total + (pos.currentPrice - pos.entry) * pos.quantity * (pos.side === "LONG" ? 1 : -1), 0);
+  const deployedCapital = positions.reduce((total, pos) => total + pos.entry * pos.quantity, 0)
+    + paperMarketPositions.reduce((total, pos) => total + pos.entry * pos.quantity * (pos.group === "commodity" ? 0.2 : 1), 0);
+  const paperBalance = Number((INITIAL_PAPER_BALANCE + realizedPnl + marketPaperRealizedPnl + openUnrealizedPnl + marketPaperUnrealizedPnl).toFixed(2));
+  const totalPaperGain = Number((realizedPnl + marketPaperRealizedPnl + openUnrealizedPnl + marketPaperUnrealizedPnl).toFixed(2));
   const totalPaperGainPct = (totalPaperGain / INITIAL_PAPER_BALANCE) * 100;
-  const availablePaperCapital = Math.max(0, Number((INITIAL_PAPER_BALANCE + realizedPnl - deployedCapital).toFixed(2)));
+  const availablePaperCapital = Math.max(0, Number((INITIAL_PAPER_BALANCE + realizedPnl + marketPaperRealizedPnl - deployedCapital).toFixed(2)));
   const remainingDailyBudget = Math.max(0, INTERNAL_DAILY_LOSS_LIMIT - realizedLoss - openRisk);
   const dailyGatePass = realizedLoss + openRisk <= INTERNAL_DAILY_LOSS_LIMIT;
   const quoteFresh = quote !== null && Date.now() - quote.receivedAt < 60_000;
@@ -463,6 +485,14 @@ function App() {
     openingIndexRef.current.clear();
     closingPositionRef.current.clear();
     cooldownUntilRef.current.clear();
+    paperMarketPositionsRef.current = [];
+    paperMarketCandleCacheRef.current.clear();
+    paperMarketOpeningRef.current.clear();
+    paperMarketScanInFlightRef.current = false;
+    paperMarketHydratedUidRef.current = "";
+    setPaperMarketHydratedUid("");
+    setPaperMarketPositions([]);
+    setClosedPaperMarketTrades([]);
     quoteRef.current = null;
     indexQuoteRef.current = {};
     setQuote(null);
@@ -750,7 +780,16 @@ function App() {
   // Restore persisted ₹5,00,000 paper wallet and safely saved historical strategies per user
   useEffect(() => {
     const uid = status?.authenticated ? status.user?.uid : "";
-    if (!uid) return;
+    if (!uid) {
+      paperMarketHydratedUidRef.current = "";
+      setPaperMarketHydratedUid("");
+      return;
+    }
+    if (paperMarketHydratedUidRef.current === uid) return;
+    paperMarketHydratedUidRef.current = "";
+    paperMarketPositionsRef.current = [];
+    setPaperMarketPositions([]);
+    setClosedPaperMarketTrades([]);
     try {
       const savedStratRaw = window.localStorage.getItem(`chayas_strategies_v1_${uid}`);
       if (savedStratRaw) {
@@ -760,12 +799,20 @@ function App() {
           preparedStrategiesRef.current = parsed;
         }
       }
+      const savedMarketRaw = window.localStorage.getItem(`chayas_market_paper_v1_${uid}`);
+      if (savedMarketRaw) {
+        const marketWallet = JSON.parse(savedMarketRaw) as { positions?: PaperMarketPosition[]; closedTrades?: ClosedPaperMarketTrade[] };
+        // Drop legacy cash-equity/futures records: these workspaces now accept options only.
+        if (Array.isArray(marketWallet.positions)) setPaperMarketPositions(marketWallet.positions.filter((position) => ["CE", "PE"].includes(position.optionType)));
+        if (Array.isArray(marketWallet.closedTrades)) setClosedPaperMarketTrades(marketWallet.closedTrades.filter((trade) => ["CE", "PE"].includes(trade.optionType)).slice(0, 100));
+      }
       const savedWalletRaw = window.localStorage.getItem(`chayas_paper_wallet_v1_${uid}`);
       if (savedWalletRaw) {
         const wallet = JSON.parse(savedWalletRaw) as {
           realizedPnl?: number;
           realizedLoss?: number;
           closedTrades?: ClosedOptionTrade[];
+          positions?: AutoOptionPosition[];
         };
         if (typeof wallet.realizedPnl === "number" && Number.isFinite(wallet.realizedPnl)) {
           setRealizedPnl(wallet.realizedPnl);
@@ -776,25 +823,46 @@ function App() {
         if (Array.isArray(wallet.closedTrades)) {
           setClosedTrades(wallet.closedTrades.slice(0, 60));
         }
+        if (Array.isArray(wallet.positions)) {
+          const safePositions = wallet.positions.filter((position) => position && position.mode === "PAPER"
+            && Number.isFinite(position.entry) && Number.isFinite(position.activeStop)
+            && Number.isFinite(position.activeTarget) && position.quantity > 0);
+          setPositions(safePositions);
+          positionsRef.current = safePositions;
+        }
       }
     } catch {
       // Ignore malformed localStorage cache
+    } finally {
+      // Do not let the scanner or persistence effect run until this user's
+      // saved positions have been restored (or confirmed absent).
+      paperMarketHydratedUidRef.current = uid;
+      setPaperMarketHydratedUid(uid);
     }
   }, [status?.authenticated, status?.user?.uid]);
+
+  // Persist independent cash-equity and MCX paper positions/history
+  useEffect(() => {
+    const uid = status?.authenticated ? status.user?.uid : "";
+    if (!uid || paperMarketHydratedUid !== uid) return;
+    try {
+      window.localStorage.setItem(`chayas_market_paper_v1_${uid}`, JSON.stringify({ positions: paperMarketPositions, closedTrades: closedPaperMarketTrades.slice(0, 100) }));
+    } catch { /* Ignore local storage quota errors */ }
+  }, [closedPaperMarketTrades, paperMarketHydratedUid, paperMarketPositions, status?.authenticated, status?.user?.uid]);
 
   // Persist paper wallet realized P&L and closed trade history
   useEffect(() => {
     const uid = status?.authenticated ? status.user?.uid : "";
-    if (!uid) return;
+    if (!uid || paperMarketHydratedUid !== uid) return;
     try {
       window.localStorage.setItem(
         `chayas_paper_wallet_v1_${uid}`,
-        JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 60) }),
+        JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 60), positions }),
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [closedTrades, realizedLoss, realizedPnl, status?.authenticated, status?.user?.uid]);
+  }, [closedTrades, positions, paperMarketHydratedUid, realizedLoss, realizedPnl, status?.authenticated, status?.user?.uid]);
 
   useEffect(() => {
     setModelSnapshot(activeInstrument
@@ -1096,7 +1164,7 @@ function App() {
 
   // Load historical 5m + 1D candles across all 5 indices, run 24-combination historical analysis, and save strategies safely
   useEffect(() => {
-    if (!status?.authenticated || groupInstruments.equity.length === 0) return;
+    if (!status?.authenticated || paperMarketHydratedUid !== (status.user?.uid ?? "") || groupInstruments.equity.length === 0) return;
     let disposed = false;
     const uid = status.user?.uid ?? "";
 
@@ -1172,7 +1240,7 @@ function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [groupInstruments.equity, pushNeuralEvent, status?.authenticated, status?.user?.uid]);
+  }, [groupInstruments.equity, paperMarketHydratedUid, pushNeuralEvent, status?.authenticated, status?.user?.uid]);
 
   const executeOptionExit = useCallback(async (position: AutoOptionPosition, exitPrice: number, exitReason: string) => {
     if (closingPositionRef.current.has(position.id)) return;
@@ -1418,6 +1486,128 @@ function App() {
     status?.upstoxConnected,
   ]);
 
+  // Independent paper-only engine for NSE/BSE stock options and MCX commodity options.
+  // It never calls the Upstox order endpoint and is separate from index option execution.
+  useEffect(() => {
+    const uid = status?.authenticated ? status.user?.uid ?? "" : "";
+    if (!uid || paperMarketHydratedUid !== uid || ((currentGroup !== "stocks" && currentGroup !== "commodity" || activeInstruments.length === 0) && paperMarketPositionsRef.current.length === 0)) return;
+    let disposed = false;
+
+    const isPaperSessionOpen = () => {
+      if (currentGroup === "stocks") return marketSession.isLive;
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false,
+      }).formatToParts(new Date());
+      const values = Object.fromEntries(parts.filter((p) => p.type !== "literal").map((p) => [p.type, p.value]));
+      const weekday = values.weekday;
+      const minutes = Number(values.hour) * 60 + Number(values.minute);
+      // Conservative weekday MCX window; live quote freshness is also required.
+      return weekday !== "Sat" && weekday !== "Sun" && minutes >= 9 * 60 && minutes <= 23 * 60;
+    };
+
+    const scanCashAndCommodity = async () => {
+      if (paperMarketScanInFlightRef.current) return;
+      paperMarketScanInFlightRef.current = true;
+      const candidates = currentGroup === "stocks" || currentGroup === "commodity"
+        ? activeInstruments.filter((item) => item.optionType === "CE" || item.optionType === "PE").slice(0, 20)
+        : [];
+      const openBefore = paperMarketPositionsRef.current;
+      const keys = [...new Set([...candidates.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
+      if (keys.length === 0) { paperMarketScanInFlightRef.current = false; return; }
+      try {
+        const result = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(keys.join(","))}`);
+        if (disposed) return;
+        const quotesMap = result?.quotes ?? {};
+        const nextOpen: PaperMarketPosition[] = [];
+        const newlyClosed: ClosedPaperMarketTrade[] = [];
+
+        for (const position of openBefore) {
+          const liveQuote = quotesMap[position.instrumentKey];
+          // Missing/stale quotes are not exit prices. Keep the position open until
+          // a fresh broker quote can confirm a stop or target crossing.
+          if (!liveQuote || !Number.isFinite(liveQuote.lastPrice) || liveQuote.lastPrice <= 0
+            || !Number.isFinite(liveQuote.receivedAt) || Date.now() - liveQuote.receivedAt > 120_000) {
+            nextOpen.push(position);
+            continue;
+          }
+          const evaluated = updatePaperMarketPosition(position, liveQuote.lastPrice);
+          if (evaluated.closed) newlyClosed.push(evaluated.closed);
+          else nextOpen.push(evaluated.position);
+        }
+
+        if (newlyClosed.length > 0) {
+          setClosedPaperMarketTrades((current) => [...newlyClosed, ...current].slice(0, 100));
+          for (const trade of newlyClosed) {
+            setMessage(`PAPER ${trade.exitReason === "TARGET" ? "target reached" : "stop loss"}: ${trade.symbol} ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`);
+            pushNeuralEvent({
+              tag: "TRADE",
+              symbol: trade.symbol,
+              headline: `Paper ${trade.exitReason === "TARGET" ? "target hit" : "stop hit"} · ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`,
+              detail: `${trade.group === "stocks" ? "NSE/BSE stock options" : "MCX commodity options"} · ${trade.optionType} · ${trade.side} · ${trade.quantity} qty`,
+            });
+          }
+        }
+
+        if (isPaperSessionOpen()) {
+          const realized = closedPaperMarketTrades.reduce((sum, trade) => sum + trade.pnl, 0)
+            + newlyClosed.reduce((sum, trade) => sum + trade.pnl, 0);
+          let deployed = nextOpen.reduce((sum, pos) => sum + pos.entry * pos.quantity * (pos.group === "commodity" ? 0.2 : 1), 0);
+          for (const instrument of candidates) {
+            if (nextOpen.some((pos) => pos.instrumentKey === instrument.instrumentKey)
+              || paperMarketOpeningRef.current.has(instrument.instrumentKey)) continue;
+            const liveQuote = quotesMap[instrument.instrumentKey];
+            if (!liveQuote || !Number.isFinite(liveQuote.lastPrice) || liveQuote.lastPrice <= 0
+              || Date.now() - liveQuote.receivedAt > 120_000) continue;
+
+            let cached = paperMarketCandleCacheRef.current.get(instrument.instrumentKey);
+            if (!cached || Date.now() - cached.loadedAt > 60_000) {
+              paperMarketOpeningRef.current.add(instrument.instrumentKey);
+              try {
+                const candlesRes = await api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: instrument.instrumentKey, timeframe: "5m" })}`);
+                cached = { candles: Array.isArray(candlesRes.candles) ? candlesRes.candles : [], loadedAt: Date.now() };
+                paperMarketCandleCacheRef.current.set(instrument.instrumentKey, cached);
+              } catch {
+                continue;
+              } finally {
+                paperMarketOpeningRef.current.delete(instrument.instrumentKey);
+              }
+            }
+            if (!cached || cached.candles.length < 25) continue;
+            const side = getPaperMarketSignal(cached.candles, liveQuote);
+            if (!side) continue;
+
+            const currentDeployedOptions = positionsRef.current.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
+            const currentDeployed = deployed + currentDeployedOptions;
+            const available = Math.max(0, INITIAL_PAPER_BALANCE + realizedPnl + realized - currentDeployed);
+            const newPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
+            if (!newPosition) continue;
+            nextOpen.push(newPosition);
+            deployed += newPosition.entry * newPosition.quantity * (newPosition.group === "commodity" ? 0.2 : 1);
+            pushNeuralEvent({
+              tag: "TRADE",
+              symbol: instrument.symbol,
+              headline: `Paper ${side} opened · ${newPosition.quantity} qty`,
+              detail: `${currentGroup === "stocks" ? "NSE/BSE stock options" : "MCX commodity options"} · Entry ₹${fmtPrice(newPosition.entry)} · SL ₹${fmtPrice(newPosition.stop)} · Target ₹${fmtPrice(newPosition.target)}`,
+            });
+          }
+        }
+
+        if (!disposed) setPaperMarketPositions(nextOpen);
+      } catch (error) {
+        if (!disposed) setPageError(error instanceof Error ? error.message : "Could not scan stock and commodity paper trades.");
+      } finally {
+        paperMarketScanInFlightRef.current = false;
+      }
+    };
+
+    void scanCashAndCommodity();
+    const timer = window.setInterval(() => { void scanCashAndCommodity(); }, 3_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, paperMarketHydratedUid, pushNeuralEvent, realizedPnl, status?.authenticated, status?.user?.uid]);
+
   useEffect(() => {
     if (!status?.authenticated || positions.length === 0) return;
     let disposed = false;
@@ -1435,7 +1625,8 @@ function App() {
 
         setPositions((current) => current.map((pos) => {
           const liveQuote = quotesMap[pos.instrumentKey];
-          if (!liveQuote || !Number.isFinite(liveQuote.lastPrice) || liveQuote.lastPrice <= 0) return pos;
+          if (!liveQuote || !Number.isFinite(liveQuote.lastPrice) || liveQuote.lastPrice <= 0
+            || !Number.isFinite(liveQuote.receivedAt) || Date.now() - liveQuote.receivedAt > 120_000) return pos;
           const decision = indexDecisions[pos.underlyingKey] ?? null;
           const evalResult = evaluateOptionPositionLifecycle(pos, liveQuote.lastPrice, decision);
           if (evalResult.enhancedJustNow) {
@@ -1450,7 +1641,15 @@ function App() {
             });
           }
           if (evalResult.shouldClose) {
-            exitsToRun.push({ pos: evalResult.updated, price: liveQuote.lastPrice, reason: evalResult.exitReason });
+            const isStopExit = /stop|breakeven/i.test(evalResult.exitReason);
+            const isTargetExit = /target/i.test(evalResult.exitReason);
+            const paperExitPrice = isStopExit ? evalResult.updated.activeStop
+              : isTargetExit ? evalResult.updated.activeTarget : liveQuote.lastPrice;
+            exitsToRun.push({
+              pos: evalResult.updated,
+              price: evalResult.updated.mode === "PAPER" ? paperExitPrice : liveQuote.lastPrice,
+              reason: evalResult.exitReason,
+            });
           }
           return evalResult.updated;
         }));
@@ -1897,91 +2096,38 @@ function App() {
     : page === "admin"
       ? "Admin"
       : page === "equity"
-        ? "Equity Indices"
+        ? "Index"
         : page === "stocks"
-          ? "Index Stocks"
-          : "Commodities";
+          ? "Stock Options"
+          : "Commodity Options";
   const liveBadge = feedStatus === "connected"
     ? (status.upstoxConnected ? "LIVE · UPSTOX" : "LIVE · INDIA MARKETS")
     : feedStatus === "connecting"
       ? "CONNECTING FEED"
       : "MARKET FEED IDLE";
-  const canOpenOptions = currentGroup !== "commodity";
+  const canOpenOptions = currentGroup === "equity";
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand"><div className="brand-mark">C</div><div><strong>Chayas</strong><small>INDIA MARKETS · AI ANALYSIS</small></div></div>
-        <div className="side-label">WORKSPACE</div>
-        <nav className="main-nav" aria-label="Main navigation">
-          <NavButton active={page === "home"} icon="⌂" label="Home" onClick={() => choosePage("home")} />
-          <NavButton active={page === "equity"} icon="◫" label="Equity" onClick={() => choosePage("equity")} />
-          <NavButton active={page === "stocks"} icon="▤" label="Index Stocks" onClick={() => choosePage("stocks")} />
-          <NavButton active={page === "commodity"} icon="◇" label="Commodity" onClick={() => choosePage("commodity")} />
-          {isAdminUser && (
-            <NavButton
-              active={page === "admin"}
-              icon="⛨"
-              label={pendingRequestCount > 0 ? `Admin (${pendingRequestCount})` : "Admin"}
-              onClick={() => choosePage("admin")}
-            />
-          )}
-        </nav>
-        <div className="sidebar-spacer" />
-        <button
-          type="button"
-          className="account-mini account-mini-button"
-          onClick={() => setShowProfile(true)}
-          aria-label="View user profile and role details"
-        >
-          <div className="avatar">
-            {(status.user?.photoURL || firebaseAuth?.currentUser?.photoURL) ? (
-              <img
-                src={status.user?.photoURL ?? firebaseAuth?.currentUser?.photoURL ?? ""}
-                alt={status.user?.displayName ?? status.user?.email ?? "Profile"}
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              String(status.user?.displayName || status.profile?.user_name || status.user?.email || "A").slice(0, 1).toUpperCase()
-            )}
-          </div>
-          <div className="account-mini-text">
-            <b>{status.user?.displayName ?? status.profile?.user_name ?? status.user?.email ?? "Account"}</b>
-            <small>{isAdminUser ? "Admin" : "User"} · Profile ↗</small>
-          </div>
-          <span className="status-dot online" />
-        </button>
-        <button className="sidebar-logout" onClick={() => void logout()}>Sign out</button>
-        <div className="sidebar-foot">{liveUpstoxTrading && status.upstoxConnected ? "Upstox live algo enabled" : "₹5.00L Paper · Auto 1:3+"}</div>
-      </aside>
-
       <main className="main">
         <header className="topbar">
-          <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{currentPageTitle}</strong></div>
+          <div className="brand topbar-brand"><div className="brand-mark">C</div><div><strong>Chayas</strong><small>INDIA MARKETS · AI ANALYSIS</small></div></div>
+          <nav className="main-nav header-nav" aria-label="Main navigation">
+            <NavButton active={page === "home"} icon="⌂" label="Overview" onClick={() => choosePage("home")} />
+            <NavButton active={page === "equity"} icon="◫" label="Index" onClick={() => choosePage("equity")} />
+            <NavButton active={page === "stocks"} icon="▤" label="Stock Options" onClick={() => choosePage("stocks")} />
+            <NavButton active={page === "commodity"} icon="◇" label="Commodity Options" onClick={() => choosePage("commodity")} />
+            {isAdminUser && <NavButton active={page === "admin"} icon="⛨" label={pendingRequestCount > 0 ? `Admin (${pendingRequestCount})` : "Admin"} onClick={() => choosePage("admin")} />}
+          </nav>
           <div className="top-actions">
+            <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`} title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}><span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span><span>{theme === "light" ? "Dark" : "Light"} mode</span></button>
             <span className={`feed-pill ${marketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {marketSession.isLive ? liveBadge : marketSession.statusLabel}</span>
             <span className="market-time">{marketSession.istTimeLabel}</span>
-            <button
-              type="button"
-              className="profile-topbar-btn"
-              onClick={() => setShowProfile(true)}
-              aria-label="Open user profile"
-            >
+            <button type="button" className="profile-topbar-btn" onClick={() => setShowProfile(true)} aria-label="Open user profile">
               <span className="profile-topbar-avatar" aria-hidden="true">
-                {(status.user?.photoURL || firebaseAuth?.currentUser?.photoURL) ? (
-                  <img
-                    src={status.user?.photoURL ?? firebaseAuth?.currentUser?.photoURL ?? ""}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  String(status.user?.displayName || status.user?.email || "A").slice(0, 1).toUpperCase()
-                )}
+                {(status.user?.photoURL || firebaseAuth?.currentUser?.photoURL) ? <img src={status.user?.photoURL ?? firebaseAuth?.currentUser?.photoURL ?? ""} alt="" referrerPolicy="no-referrer" /> : String(status.user?.displayName || status.user?.email || "A").slice(0, 1).toUpperCase()}
               </span>
-              <span className="profile-topbar-meta">
-                <b>{status.user?.displayName ?? status.user?.email?.split("@")[0] ?? "Account"}</b>
-                <small className={isAdminUser ? "role-admin-text" : "role-user-text"}>{isAdminUser ? "Admin" : "User"}</small>
-              </span>
+              <span className="profile-topbar-meta"><b>{status.user?.displayName ?? status.user?.email?.split("@")[0] ?? "Account"}</b><small className={isAdminUser ? "role-admin-text" : "role-user-text"}>{isAdminUser ? "Admin" : "User"}</small></span>
             </button>
             <button className="connect-button" onClick={() => setShowConnect(true)}>{status.upstoxConnected ? "Upstox Account" : "Connect Upstox"} <span>↗</span></button>
           </div>
@@ -2096,18 +2242,18 @@ function App() {
         ) : (
           <div className="content">
             <div className="page-heading">
-              <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · EQUITY INDICES" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCKS" : "INDIA MARKETS · MCX COMMODITIES"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
+              <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · INDEX" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCK OPTIONS" : "INDIA MARKETS · MCX COMMODITY OPTIONS"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
               <div className="heading-actions">
-                <button className="secondary-button" disabled={!canOpenOptions || !status.upstoxConnected || !activeInstrument} title={status.upstoxConnected ? "Open live option chain" : "Connect Upstox account to view option chain & Greeks"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
+                <button className="secondary-button" hidden={!canOpenOptions} disabled={!canOpenOptions || !status.upstoxConnected || !activeInstrument} title={status.upstoxConnected ? "Open live option chain" : "Connect Upstox account to view option chain & Greeks"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
                 <button className="secondary-button" onClick={() => void refreshStatus()}>↻ <span>Refresh</span></button>
               </div>
             </div>
 
             <section className="instrument-strip" aria-label="Instruments">
-              {page === "stocks" && <label className="instrument-search"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search NSE/BSE stocks (e.g. RELIANCE, TCS)" aria-label="Search Indian stocks" /></label>}
+              {page === "stocks" && <label className="instrument-search"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search stock options (e.g. RELIANCE, TCS)" aria-label="Search NSE/BSE stock options" /></label>}
               {filteredInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
               {catalogLoading && <span className="empty-search">Loading instruments…</span>}
-              {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No matching Indian stocks found.</span>}
+              {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No matching option contracts found.</span>}
             </section>
 
             <section className="instrument-summary">
@@ -2128,6 +2274,63 @@ function App() {
                 <Stat label="VOLUME" value={quote?.volume === null || quote?.volume === undefined ? "—" : fmtCompact(quote.volume)} />
               </div>
             </section>
+
+            {(page === "stocks" || page === "commodity") && (
+              <section className="panel positions-panel" aria-label="Stock and commodity paper trades">
+                <div className="panel-head">
+                  <div>
+                    <h3>{page === "stocks" ? "Stock Options" : "Commodity Options"} Paper Trades</h3>
+                    <span className="panel-subtitle">
+                      Automatic 5-minute EMA and breakout signals · 1:3 risk/reward · no broker orders
+                    </span>
+                  </div>
+                  <span className="position-count">
+                    {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length} OPEN · PAPER ONLY
+                  </span>
+                </div>
+                {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length === 0 ? (
+                  <div className="empty-positions">
+                    No open paper trades in this category. The scanner waits for a confirmed breakout, fresh market quotes and the applicable market session; it will not force trades when no setup qualifies.
+                  </div>
+                ) : (
+                  <div className="position-list">
+                    {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).map((position) => {
+                      const pnl = (position.currentPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1);
+                      return (
+                        <div className="position-row option-pos-row" key={position.id}>
+                          <div><b>{position.symbol}</b><small className="muted"> PAPER · {position.exchange} · {position.optionType} {position.strikePrice ? fmtPrice(position.strikePrice) : ""} · {position.expiry ?? "—"} · {position.quantity} qty</small></div>
+                          <span className="tag-neutral">{position.side}</span>
+                          <span>Entry ₹{fmtPrice(position.entry)}</span>
+                          <span>LTP <b>₹{fmtPrice(position.currentPrice)}</b></span>
+                          <span className="negative">SL ₹{fmtPrice(position.stop)}</span>
+                          <span className="positive">TGT ₹{fmtPrice(position.target)}</span>
+                          <span className={pnl >= 0 ? "positive" : "negative"}><b>{pnl >= 0 ? "+" : ""}₹{fmtPrice(pnl)}</b></span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length > 0 && (
+                  <>
+                    <div className="panel-head">
+                      <div><h3>Completed Paper Trades</h3><span className="panel-subtitle">Stop-loss and target exits</span></div>
+                    </div>
+                    <div className="position-list">
+                      {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 20).map((trade) => (
+                        <div className="position-row option-pos-row" key={trade.id}>
+                          <div><b>{trade.symbol}</b><small className="muted"> PAPER · {trade.optionType} {trade.strikePrice ? fmtPrice(trade.strikePrice) : ""} · {trade.side} · {trade.quantity} qty</small></div>
+                          <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : "STOP LOSS"}</span>
+                          <span>Entry ₹{fmtPrice(trade.entry)}</span>
+                          <span>Exit ₹{fmtPrice(trade.exitPrice)}</span>
+                          <span className={trade.pnl >= 0 ? "positive" : "negative"}><b>{trade.pnl >= 0 ? "+" : ""}₹{fmtPrice(trade.pnl)}</b></span>
+                          <span className="muted">{formatTime(trade.closedAt)} IST</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
 
             <NeuralNetworkCore
               marketSession={marketSession}
@@ -2381,7 +2584,7 @@ function NavButton({ active, icon, label, onClick }: { active: boolean; icon: st
 }
 
 function InstrumentCard({ item, active, onClick, quote }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null }) {
-  return <button className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
+  return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -2874,7 +3077,7 @@ function ProfileModal({
             <small>
               {isAdmin
                 ? "Full access to user approval management, 6-digit Admin code settings, Upstox PIN approval requests, and Live/Paper algo trading."
-                : "Approved member access to Equity Indices, Index Stocks, Commodities, ₹5,00,000 Paper Options engine, and personal Upstox OAuth connection."}
+                : "Approved member access to Index, Stock Options, Commodity Options, ₹5,00,000 Paper Options engine, and personal Upstox OAuth connection."}
             </small>
           </div>
         </div>
