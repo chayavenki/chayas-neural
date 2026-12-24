@@ -867,6 +867,7 @@ function normalizeInstrument(item, group) {
     group,
     exchange: typeof item.exchange === "string" ? item.exchange : "",
     segment: typeof item.segment === "string" ? item.segment : "",
+    underlyingSymbol: typeof item.underlying_symbol === "string" ? item.underlying_symbol : undefined,
     lotSize: Number(item.lot_size) || 1,
     expiry: Number.isFinite(Number(item.expiry)) ? new Date(Number(item.expiry)).toISOString().slice(0, 10) : undefined,
     optionType: ["CE", "PE"].includes(String(item.instrument_type).toUpperCase()) ? String(item.instrument_type).toUpperCase() : undefined,
@@ -884,6 +885,24 @@ async function getInstrumentCatalog(group, query = "") {
         && (row.trading_symbol?.toUpperCase() === alias.symbol
           || row.name?.toLowerCase() === alias.name.toLowerCase()));
       return item ? normalizeInstrument(item, "equity") : null;
+    }).filter(Boolean);
+  }
+  if (group === "commodity-futures") {
+    // Return the nearest unexpired MCX futures contract for each requested product.
+    // The selection is based on the futures expiry calendar, never the options expiry.
+    const products = new Set(["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"]);
+    const nextByProduct = new Map();
+    for (const row of rows) {
+      if (row.segment !== "MCX_FO" || String(row.instrument_type).toUpperCase() !== "FUT") continue;
+      const product = String(row.underlying_symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const expiry = Number(row.expiry);
+      if (!products.has(product) || !Number.isFinite(expiry) || expiry <= now) continue;
+      const current = nextByProduct.get(product);
+      if (!current || expiry < Number(current.expiry)) nextByProduct.set(product, row);
+    }
+    return [...products].map((product) => {
+      const row = nextByProduct.get(product);
+      return row ? normalizeInstrument(row, "commodity") : null;
     }).filter(Boolean);
   }
   if (group === "commodity") {
