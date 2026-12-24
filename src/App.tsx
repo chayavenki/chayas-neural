@@ -243,6 +243,9 @@ function App() {
     stocks: [],
     commodity: [],
   });
+  const [commodityFutures, setCommodityFutures] = useState<Instrument[]>([]);
+  const [commodityFutureQuotes, setCommodityFutureQuotes] = useState<Record<string, Quote>>({});
+  const [commodityFuturesLoading, setCommodityFuturesLoading] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
   const timeframe: Timeframe = "5m";
@@ -917,6 +920,55 @@ function App() {
       controller.abort();
     };
   }, [currentGroup, search, selectedKey, status?.authenticated]);
+
+  useEffect(() => {
+    if (page !== "commodity" || !status?.authenticated) {
+      setCommodityFutureQuotes({});
+      return;
+    }
+    let disposed = false;
+    let activeContracts: Instrument[] = [];
+    const loadContracts = async () => {
+      try {
+        const result = await api<{ instruments: Instrument[] }>("/api/instruments?group=commodity-futures");
+        if (disposed) return;
+        activeContracts = Array.isArray(result.instruments) ? result.instruments : [];
+        setCommodityFutures(activeContracts);
+        setCommodityFuturesLoading(false);
+        const validKeys = new Set(activeContracts.map((item) => item.instrumentKey));
+        setCommodityFutureQuotes((current) => Object.fromEntries(
+          Object.entries(current).filter(([key]) => validKeys.has(key)),
+        ));
+      } catch (error) {
+        if (!disposed) {
+          setCommodityFutures([]);
+          setCommodityFuturesLoading(false);
+          setPageError(error instanceof Error ? error.message : "Could not load MCX futures contracts.");
+        }
+      }
+    };
+    const loadQuotes = async () => {
+      const keys = activeContracts.map((item) => item.instrumentKey);
+      if (keys.length === 0) return;
+      try {
+        const result = await api<{ quotes: Record<string, Quote> }>(
+          `/api/quotes?keys=${encodeURIComponent(keys.join(","))}`,
+        );
+        if (!disposed) setCommodityFutureQuotes(result?.quotes ?? {});
+      } catch {
+        if (!disposed) setCommodityFutureQuotes((current) => current);
+      }
+    };
+    setCommodityFuturesLoading(true);
+    void loadContracts().then(loadQuotes);
+    const quoteTimer = window.setInterval(loadQuotes, 15_000);
+    const contractTimer = window.setInterval(() => { void loadContracts().then(loadQuotes); }, 60_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(quoteTimer);
+      window.clearInterval(contractTimer);
+    };
+  }, [page, status?.authenticated]);
 
   useEffect(() => {
     setQuote(null);
@@ -2275,6 +2327,44 @@ function App() {
                 <Stat label="VOLUME" value={quote?.volume === null || quote?.volume === undefined ? "—" : fmtCompact(quote.volume)} />
               </div>
             </section>
+            )}
+
+            {page === "commodity" && (
+              <section className="panel commodity-futures-panel" aria-label="MCX next-expiry futures prices">
+                <div className="panel-head">
+                  <div>
+                    <h3>MCX Futures · Next Expiry</h3>
+                    <span className="panel-subtitle">Live futures prices · automatically rolls to the next unexpired futures contract</span>
+                  </div>
+                  <span className="position-count">UPSTOX MARKET DATA</span>
+                </div>
+                <div className="commodity-futures-grid">
+                  {[
+                    { symbol: "CRUDEOIL", label: "Crude Oil" },
+                    { symbol: "NATURALGAS", label: "Natural Gas" },
+                    { symbol: "SILVERM", label: "Silver Mini" },
+                    { symbol: "GOLDM", label: "Gold Mini" },
+                    { symbol: "COPPER", label: "Copper" },
+                  ].map((product) => {
+                    const contract = commodityFutures.find((item) => (item.underlyingSymbol ?? "").toUpperCase() === product.symbol);
+                    const liveQuote = contract ? commodityFutureQuotes[contract.instrumentKey] : null;
+                    const fresh = Boolean(liveQuote && Number.isFinite(liveQuote.lastPrice) && liveQuote.lastPrice > 0
+                      && Number.isFinite(liveQuote.receivedAt) && Date.now() - liveQuote.receivedAt <= 60_000);
+                    return (
+                      <article className="commodity-future-tile" key={product.symbol}>
+                        <div className="commodity-future-title">
+                          <b>{product.label}</b>
+                          <span>{contract ? `FUT · ${contract.expiry ?? "—"}` : "No active contract"}</span>
+                        </div>
+                        <strong>{fresh ? fmtInr(liveQuote?.lastPrice) : commodityFuturesLoading ? "Loading…" : "Not available"}</strong>
+                        <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined
+                          ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}`
+                          : contract ? "Waiting for live quote" : "No next-expiry contract in feed"}</small>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
             )}
 
             {(page === "stocks" || page === "commodity") && (
