@@ -563,7 +563,14 @@ function App() {
       const current = await api<AppStatus>(query ? `/api/status?${query}` : "/api/status");
       setStatus(current);
       setPageError("");
-      if (!current.upstoxConnected) {
+      if (current.upstoxConnected) {
+        try {
+          const liveSettings = await api<{ enabled: boolean }>("/api/upstox/live-trading");
+          setLiveUpstoxTrading(liveSettings.enabled === true);
+        } catch {
+          setLiveUpstoxTrading(false);
+        }
+      } else {
         setLiveUpstoxTrading(false);
       }
       if (current.authenticated && !current.upstoxConnected && current.upstoxAccessRequest?.status === "pending" && !autoPromptedUpstoxRef.current) {
@@ -2212,18 +2219,27 @@ function App() {
     }
   }
 
-  function toggleLiveUpstoxTrading(nextEnabled: boolean) {
+  async function toggleLiveUpstoxTrading(nextEnabled: boolean) {
     if (nextEnabled && !status?.upstoxConnected) {
       setShowConnect(true);
-      setMessage("Connect your Upstox account first to enable live Upstox algo trading.");
+      setMessage("Connect your own Upstox account first. Paper trading remains active.");
       return;
     }
-    setLiveUpstoxTrading(nextEnabled);
-    setMessage(
-      nextEnabled
-        ? "Real Upstox live algo trading ENABLED. Model-triggered entries and auto-closes will execute in your Upstox account."
-        : "Switched back to automated Paper Options mode. Real Upstox order execution is OFF.",
-    );
+    try {
+      const result = await api<{ enabled: boolean }>("/api/upstox/live-trading", {
+        method: "PUT",
+        body: JSON.stringify({ enabled: nextEnabled, acknowledged: nextEnabled }),
+      });
+      setLiveUpstoxTrading(result.enabled === true);
+      setMessage(
+        result.enabled
+          ? "Live execution is armed for this signed-in session and your connected Upstox account."
+          : "Paper mode is active. Live order execution is disabled for this session.",
+      );
+    } catch (error) {
+      if (nextEnabled) setLiveUpstoxTrading(false);
+      setPageError(error instanceof Error ? error.message : "Could not update live-trading authorization.");
+    }
   }
 
   function closePosition(position: AutoOptionPosition) {
