@@ -162,6 +162,85 @@ export function NeuralNetworkCore({
         </div>
       </section>
 
+      <section className="panel nc-col nc-core-col" aria-label="Quantum Core and Endless Loop visual">
+        <div className="nc-col-head">
+          <span>THE ENDLESS LOOP · QUANTUM CORE</span>
+          <small>{liveExecutionActive ? "LIVE EXECUTION ROUTE" : "PAPER ENGINE"}</small>
+        </div>
+          <div className="nc-visual-stage">
+            <span className="nc-lane-pill lane-top">history/ · {candlesLoadedCount} indices · 5m + 1D</span>
+            <span className="nc-lane-pill lane-right">combos/ · {totalCombosPassed} passing</span>
+            <span className="nc-lane-pill lane-bottom">execute/ · {marketSession.isLive ? "1:3+ auto live" : "standby · ready"}</span>
+
+            <svg className="nc-quantum-svg" viewBox="0 0 420 290" role="img" aria-label="Quantum Neural Core and Endless Loop diagram">
+              <defs>
+                <radialGradient id="ncCoreGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#38e8ff" stopOpacity="0.95" />
+                  <stop offset="35%" stopColor="#0ea5e9" stopOpacity="0.48" />
+                  <stop offset="72%" stopColor="#1e3a8a" stopOpacity="0.16" />
+                  <stop offset="100%" stopColor="#060c16" stopOpacity="0" />
+                </radialGradient>
+                <radialGradient id="ncRingGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="70%" stopColor="#22d3ee" stopOpacity="0" />
+                  <stop offset="88%" stopColor="#22d3ee" stopOpacity="0.32" />
+                  <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+                </radialGradient>
+                <linearGradient id="ncOrbitCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#38e8ff" stopOpacity="0.95" />
+                  <stop offset="50%" stopColor="#818cf8" stopOpacity="0.55" />
+                  <stop offset="100%" stopColor="#f43f5e" stopOpacity="0.85" />
+                </linearGradient>
+                <linearGradient id="ncOrbitCrimson" x1="100%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="#f43f5e" stopOpacity="0.85" />
+                  <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.4" />
+                  <stop offset="100%" stopColor="#34d399" stopOpacity="0.85" />
+                </linearGradient>
+              </defs>
+
+              <circle cx="210" cy="145" r="126" fill="url(#ncCoreGlow)" />
+              <circle cx="210" cy="145" r="102" fill="url(#ncRingGlow)" />
+
+              <g className="nc-orbit-group nc-orbit-slow" style={{ transformOrigin: "210px 145px" }}>
+                <ellipse cx="210" cy="145" rx="164" ry="72" transform="rotate(-18 210 145)" fill="none" stroke="url(#ncOrbitCyan)" strokeWidth="1.5" strokeOpacity="0.7" />
+                <circle cx="366" cy="96" r="3.5" fill="#38e8ff" />
+                <circle cx="54" cy="194" r="3" fill="#f43f5e" />
+              </g>
+              <g className="nc-orbit-group nc-orbit-med" style={{ transformOrigin: "210px 145px" }}>
+                <ellipse cx="210" cy="145" rx="142" ry="60" transform="rotate(14 210 145)" fill="none" stroke="url(#ncOrbitCrimson)" strokeWidth="1.25" strokeOpacity="0.65" />
+                <circle cx="348" cy="179" r="3" fill="#34d399" />
+              </g>
+              <g className="nc-orbit-group nc-orbit-fast" style={{ transformOrigin: "210px 145px" }}>
+                <ellipse cx="210" cy="145" rx="116" ry="48" transform="rotate(-6 210 145)" fill="none" stroke="#38e8ff" strokeWidth="1" strokeDasharray="6 6" strokeOpacity="0.6" />
+                <circle cx="94" cy="157" r="2.8" fill="#7dd3fc" />
+              </g>
+
+              <g className="nc-ring-cw" style={{ transformOrigin: "210px 145px" }}>
+                <circle cx="210" cy="145" r="88" fill="none" stroke="#0e7490" strokeWidth="1.5" strokeDasharray="18 8 4 8" strokeOpacity="0.85" />
+                <circle cx="210" cy="145" r="78" fill="none" stroke="#22d3ee" strokeWidth="2.5" strokeDasharray="34 14 10 18" strokeOpacity="0.78" />
+              </g>
+              <g className="nc-ring-ccw" style={{ transformOrigin: "210px 145px" }}>
+                <circle cx="210" cy="145" r="68" fill="none" stroke="#38bdf8" strokeWidth="1.2" strokeDasharray="4 5" strokeOpacity="0.9" />
+                <circle cx="210" cy="145" r="58" fill="none" stroke="#06b6d4" strokeWidth="3" strokeDasharray="24 22" strokeOpacity="0.65" />
+              </g>
+
+              <circle cx="210" cy="145" r="46" fill="#06121f" stroke="#22d3ee" strokeWidth="1.8" strokeOpacity="0.9" />
+              <circle cx="210" cy="145" r="39" fill="none" stroke="#38e8ff" strokeWidth="0.8" strokeDasharray="3 4" strokeOpacity="0.6" />
+
+              <text x="210" y="137" textAnchor="middle" className="nc-svg-title">CHAYAS</text>
+              <text x="210" y="151" textAnchor="middle" className="nc-svg-sub">QUANTUM CORE</text>
+              <text x="210" y="165" textAnchor="middle" className="nc-svg-state">
+                {marketSession.isLive ? "LIVE AUTO" : "PREP READY"}
+              </text>
+            </svg>
+          </div>
+          <div className="nc-core-diag">
+            <div><span>ARCHITECTURE</span><b>4→8→1 MLP + BUS</b></div>
+            <div><span>SESSION</span><b className={marketSession.isLive ? "positive" : ""}>{marketSession.phase}</b></div>
+            <div><span>NEXT WINDOW</span><b>{marketSession.nextOpenLabel}</b></div>
+          </div>
+      </section>
+
+
       <section className="panel endless-loop-panel" aria-label="Endless Loop engine status">
         <header className="neural-system-header">
           <div>
