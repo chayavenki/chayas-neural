@@ -1440,6 +1440,115 @@ function App() {
     status?.upstoxConnected,
   ]);
 
+  // Independent paper-only engine for NSE/BSE cash equities and MCX futures.
+  // It never calls the Upstox order endpoint and is separate from index option execution.
+  useEffect(() => {
+    if (!status?.authenticated || (currentGroup !== "stocks" && currentGroup !== "commodity") || activeInstruments.length === 0) return;
+    let disposed = false;
+
+    const isPaperSessionOpen = () => {
+      if (currentGroup === "stocks") return marketSession.isLive;
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false,
+      }).formatToParts(new Date());
+      const values = Object.fromEntries(parts.filter((p) => p.type !== "literal").map((p) => [p.type, p.value]));
+      const weekday = values.weekday;
+      const minutes = Number(values.hour) * 60 + Number(values.minute);
+      // Conservative weekday MCX window; live quote freshness is also required.
+      return weekday !== "Sat" && weekday !== "Sun" && minutes >= 9 * 60 && minutes <= 23 * 60;
+    };
+
+    const scanCashAndCommodity = async () => {
+      const candidates = activeInstruments.slice(0, 20);
+      const openBefore = paperMarketPositionsRef.current;
+      const keys = [...new Set([...candidates.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
+      if (keys.length === 0) return;
+      try {
+        const result = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(keys.join(","))}`);
+        if (disposed) return;
+        const quotesMap = result?.quotes ?? {};
+        const nextOpen: PaperMarketPosition[] = [];
+        const newlyClosed: ClosedPaperMarketTrade[] = [];
+
+        for (const position of openBefore) {
+          const liveQuote = quotesMap[position.instrumentKey];
+          const priceNow = liveQuote?.lastPrice ?? position.currentPrice;
+          const evaluated = updatePaperMarketPosition(position, priceNow);
+          if (evaluated.closed) newlyClosed.push(evaluated.closed);
+          else nextOpen.push(evaluated.position);
+        }
+
+        if (newlyClosed.length > 0) {
+          setClosedPaperMarketTrades((current) => [...newlyClosed, ...current].slice(0, 100));
+          for (const trade of newlyClosed) {
+            setMessage(`PAPER ${trade.exitReason === "TARGET" ? "target reached" : "stop loss"}: ${trade.symbol} ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`);
+            pushNeuralEvent({
+              tag: "TRADE",
+              symbol: trade.symbol,
+              headline: `Paper ${trade.exitReason === "TARGET" ? "target hit" : "stop hit"} · ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`,
+              detail: `${trade.group === "stocks" ? "NSE/BSE cash" : "MCX futures"} · ${trade.side} · ${trade.quantity} qty`,
+            });
+          }
+        }
+
+        if (isPaperSessionOpen()) {
+          const realized = closedPaperMarketTrades.reduce((sum, trade) => sum + trade.pnl, 0)
+            + newlyClosed.reduce((sum, trade) => sum + trade.pnl, 0);
+          let deployed = nextOpen.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
+          for (const instrument of candidates) {
+            if (nextOpen.some((pos) => pos.instrumentKey === instrument.instrumentKey)
+              || paperMarketOpeningRef.current.has(instrument.instrumentKey)) continue;
+            const liveQuote = quotesMap[instrument.instrumentKey];
+            if (!liveQuote || !Number.isFinite(liveQuote.lastPrice) || liveQuote.lastPrice <= 0
+              || Date.now() - liveQuote.receivedAt > 120_000) continue;
+
+            let cached = paperMarketCandleCacheRef.current.get(instrument.instrumentKey);
+            if (!cached || Date.now() - cached.loadedAt > 60_000) {
+              paperMarketOpeningRef.current.add(instrument.instrumentKey);
+              try {
+                const candlesRes = await api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: instrument.instrumentKey, timeframe: "5m" })}`);
+                cached = { candles: Array.isArray(candlesRes.candles) ? candlesRes.candles : [], loadedAt: Date.now() };
+                paperMarketCandleCacheRef.current.set(instrument.instrumentKey, cached);
+              } catch {
+                continue;
+              } finally {
+                paperMarketOpeningRef.current.delete(instrument.instrumentKey);
+              }
+            }
+            if (!cached || cached.candles.length < 25) continue;
+            const side = getPaperMarketSignal(cached.candles, liveQuote);
+            if (!side) continue;
+
+            const currentDeployedOptions = positions.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
+            const currentDeployed = deployed + currentDeployedOptions;
+            const available = Math.max(0, INITIAL_PAPER_BALANCE + realizedPnl + realized - currentDeployed);
+            const newPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
+            if (!newPosition) continue;
+            nextOpen.push(newPosition);
+            deployed += newPosition.entry * newPosition.quantity;
+            pushNeuralEvent({
+              tag: "TRADE",
+              symbol: instrument.symbol,
+              headline: `Paper ${side} opened · ${newPosition.quantity} qty`,
+              detail: `${currentGroup === "stocks" ? "NSE/BSE cash" : "MCX futures"} · Entry ₹${fmtPrice(newPosition.entry)} · SL ₹${fmtPrice(newPosition.stop)} · Target ₹${fmtPrice(newPosition.target)}`,
+            });
+          }
+        }
+
+        if (!disposed) setPaperMarketPositions(nextOpen);
+      } catch (error) {
+        if (!disposed) setPageError(error instanceof Error ? error.message : "Could not scan stock and commodity paper trades.");
+      }
+    };
+
+    void scanCashAndCommodity();
+    const timer = window.setInterval(() => { void scanCashAndCommodity(); }, 20_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, positions, pushNeuralEvent, realizedPnl, status?.authenticated]);
+
   useEffect(() => {
     if (!status?.authenticated || positions.length === 0) return;
     let disposed = false;
