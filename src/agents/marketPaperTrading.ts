@@ -19,6 +19,9 @@ export interface PaperMarketPosition {
   optionType: "CE" | "PE";
   strikePrice: number;
   expiry?: string;
+  openInterest?: number;
+  oiChange?: number;
+  volume?: number;
 }
 
 export interface ClosedPaperMarketTrade extends PaperMarketPosition {
@@ -165,8 +168,9 @@ export function rankOpenInterestContracts(
 /** Require the daily trend to agree with the intraday breakout direction. */
 export function confirmsDailyTrend(candles: Candle[], side: "LONG" | "SHORT"): boolean {
   if (candles.length < 20) return false;
-  const completed = candles.slice(0, -1).slice(-20);
-  if (completed.length < 19) return false;
+  const ordered = [...candles].filter((candle) => Number.isFinite(candle.time)).sort((left, right) => left.time - right.time);
+  const completed = ordered.slice(-20);
+  if (completed.length < 20) return false;
   const closes = completed.map((candle) => candle.close).filter((value) => Number.isFinite(value) && value > 0);
   if (closes.length < 19) return false;
   const fast = closes.slice(-5).reduce((sum, value) => sum + value, 0) / 5;
