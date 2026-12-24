@@ -2860,7 +2860,7 @@ function App() {
                   const idxSpotChangePct = idxQuote && idxQuote.previousClose && idxQuote.previousClose > 0 && idxQuote.netChange !== null
                     ? (idxQuote.netChange / idxQuote.previousClose) * 100
                     : null;
-                  const idxCandles = currentGroup === "equity" ? indexCandlesRef.current.get(item.instrumentKey) ?? [] : candlesRef.current;
+                  const idxCandles = currentGroup === "equity" ? indexCandlesRef.current.get(item.instrumentKey) ?? [] : selectedKey === item.instrumentKey ? candlesRef.current : [];
                   const sparkSeries = idxCandles.slice(-18).map((c) => c.close);
                   const sparkPoints = (() => {
                     if (sparkSeries.length < 2) return "0,20 120,20";
@@ -2898,8 +2898,8 @@ function App() {
                             {idxQuote ? `₹${fmtPrice(idxQuote.lastPrice)}` : "—"}
                           </span>
                         </div>
-                        <span className={`lct-live-state ${idxOpen.length > 0 || marketSession.isLive ? "is-active" : ""}`}>
-                          {marketSession.isLive && feedStatus === "connected" && <i aria-hidden="true" />}
+                        <span className={`lct-live-state ${idxOpen.length > 0 || displayMarketSession.isLive ? "is-active" : ""}`}>
+                          {displayMarketSession.isLive && feedStatus === "connected" && <i aria-hidden="true" />}
                           {idxOpen.length > 0 ? `${idxOpen.length} Open` : displayMarketSession.isLive ? "Live" : "Standby"}
                         </span>
                       </div>
