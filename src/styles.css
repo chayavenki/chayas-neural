@@ -1160,6 +1160,22 @@ html[data-theme="light"] .nc-feed-card,html[data-theme="light"] .nc-compact-metr
 html[data-theme="light"] .nc-compact-metric-head span,html[data-theme="light"] .nc-compact-metric small,html[data-theme="light"] .nc-compact-header p{color:#53647a}
 html[data-theme="light"] .nc-compact-account span{color:#53647a}
 html[data-theme="light"] .nc-compact-account b{color:#172337}
+/* Quantum Core labels: readable contrast in light theme. */
+html[data-theme="light"] .neural-core-hud.nc-compact *{text-shadow:none}
+html[data-theme="light"] .nc-compact-eyebrow{color:#36577f}
+html[data-theme="light"] .nc-compact-header h2{color:#142238}
+html[data-theme="light"] .nc-compact-status b{color:#243b59}
+html[data-theme="light"] .nc-compact-status small{color:#53647a}
+html[data-theme="light"] .nc-compact-metric-head span{color:#405873}
+html[data-theme="light"] .nc-compact-metric-head b{color:#142238}
+html[data-theme="light"] .nc-compact-metric small{color:#53647a}
+html[data-theme="light"] .nc-compact-stage>span{color:#155e9b;border-color:#8bb6dc;background:#edf6ff}
+html[data-theme="light"] .nc-compact-stage b{color:#1d3554}
+html[data-theme="light"] .nc-compact-stage small{color:#53647a}
+html[data-theme="light"] .nc-compact-account span{color:#53647a}
+html[data-theme="light"] .nc-compact-account b{color:#172337}
+html[data-theme="light"] .nc-compact-footer{border-color:#dce4ee}
+
 html[data-theme="light"] .profile-topbar-btn{color:#172337}
 html[data-theme="light"] .profile-topbar-meta b{color:#172337}
 html[data-theme="light"] .profile-topbar-meta small{color:#53647a}
