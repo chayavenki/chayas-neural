@@ -375,7 +375,7 @@ function App() {
     : Array.from(new Map([
         ...paperMarketPositions.filter((position) => position.group === currentGroup).map((position) => [position.instrumentKey, { instrumentKey: position.instrumentKey, symbol: position.symbol }] as const),
         ...closedPaperMarketTrades.filter((trade) => trade.group === currentGroup).map((trade) => [trade.instrumentKey, { instrumentKey: trade.instrumentKey, symbol: trade.symbol }] as const),
-      ]).values()) as Instrument[];
+       ]).values()) as unknown as Instrument[];
   const displayMarketSession = currentGroup === "commodity" ? commodityMarketSession : marketSession;
   const activeInstrument = useMemo(
     () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
