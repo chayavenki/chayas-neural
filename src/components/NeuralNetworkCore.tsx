@@ -69,6 +69,16 @@ export function NeuralNetworkCore({
   const lastRun = selectedLoop.lastCycleAt
     ? new Date(selectedLoop.lastCycleAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit" })
     : "Not run yet";
+  const feedLabel = !authenticated
+    ? "SIGN IN REQUIRED"
+    : feedStatus === "connected"
+      ? "WEBSOCKET LIVE"
+      : quoteFresh
+        ? "REST QUOTE LIVE"
+        : feedStatus === "connecting"
+          ? "CONNECTING"
+          : "WAITING FOR FEED";
+  const feedGood = feedStatus === "connected" || quoteFresh;
   const healthBars = [
     { label: "MARKET DATA", value: feedGood ? 100 : quoteFresh ? 72 : 16, detail: feedLabel },
     { label: "STRATEGY", value: marketGroup === "equity" ? (strategyList.length ? readyStrategies.length / strategyList.length * 100 : 0) : selectedLoop.candidateCount > 0 ? 82 : 18, detail: marketGroup === "equity" ? `${readyStrategies.length}/${strategyList.length} ready` : `${selectedLoop.candidateCount} candidates` },
@@ -81,16 +91,6 @@ export function NeuralNetworkCore({
   const currentStrategyDetail = marketGroup === "equity"
     ? `${activeSignals} active signals · ${waitingStrategies} waiting · ${unqualifiedStrategies} no qualified edge · ${combosPassed}/${combosTested} passing combinations`
     : "OI ranking only; entry also requires fresh quotes, 5m structure, daily trend and neural confirmation";
-  const feedLabel = !authenticated
-    ? "SIGN IN REQUIRED"
-    : feedStatus === "connected"
-      ? "WEBSOCKET LIVE"
-      : quoteFresh
-        ? "REST QUOTE LIVE"
-        : feedStatus === "connecting"
-          ? "CONNECTING"
-          : "WAITING FOR FEED";
-  const feedGood = feedStatus === "connected" || quoteFresh;
   const marketState = marketSession.isLive ? "MARKET LIVE" : marketSession.phase === "PRE_OPEN" ? "PRE-OPEN" : "MARKET CLOSED";
   const allOpenPositions = openPositionsCount + marketOpenPositionsCount;
   const loopPath = [
