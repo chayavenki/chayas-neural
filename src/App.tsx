@@ -2724,85 +2724,7 @@ function App() {
               </section>
             )}
 
-            {(page === "stocks" || page === "commodity") && (
-              <section className="panel positions-panel" aria-label="Stock and commodity paper trades">
-                <div className="panel-head">
-                  <div>
-                    <h3>{page === "stocks" ? "Stock Options" : "Commodity Options"} Paper Trades</h3>
-                    <span className="panel-subtitle">
-                      OI-ranked candidates · 5m breakout + daily trend confirmation · 1:3 risk/reward · paper only
-                    </span>
-                  </div>
-                  <span className="position-count">
-                    {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length} OPEN · PAPER ONLY
-                  </span>
-                </div>
-                <div className="paper-wallet-strip" aria-label="Shared paper trading account">
-                  <div><span>START CAPITAL</span><b>₹{INITIAL_PAPER_BALANCE.toLocaleString("en-IN")}</b></div>
-                  <div><span>SHARED ACCOUNT BALANCE</span><b>₹{fmtPrice(paperBalance)}</b></div>
-                  <div><span>AVAILABLE CAPITAL</span><b>₹{fmtPrice(availablePaperCapital)}</b></div>
-                  <div><span>NET P&amp;L</span><b className={totalPaperGain >= 0 ? "positive" : "negative"}>{totalPaperGain >= 0 ? "+" : ""}₹{fmtPrice(totalPaperGain)}</b></div>
-                </div>
-                {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length === 0 ? (
-                  <div className="empty-positions">
-                    No active trades. The scanner ranks liquid contracts using live OI change and volume, then requires fresh quotes, 5-minute price structure and an agreeing daily trend. Missing OI or history blocks entry.
-                  </div>
-                ) : (
-                  <div className="index-gains-grid live-curved-grid" aria-label="Active paper trade tiles">
-                    {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).map((position) => {
-                      const pnl = (position.currentPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1);
-                      return (
-                        <article className={`live-curved-tile ${pnl >= 0 ? "is-profit" : "is-loss"}`} key={position.id}>
-                          <div className="lct-head">
-                            <div className="lct-symbol-wrap">
-                              <b>{position.symbol}</b>
-                              <span className="lct-spot">{position.optionType} {position.strikePrice ? fmtPrice(position.strikePrice) : ""} · {position.expiry ?? "—"}</span>
-                            </div>
-                            <span className="lct-live-state is-active">PAPER · {position.side}</span>
-                          </div>
-                          <div className="lct-pnl-block">
-                            <strong className={pnl >= 0 ? "positive" : "negative"}>{pnl >= 0 ? "+" : ""}₹{fmtPrice(pnl)}</strong>
-                            <span>{position.quantity} qty · {position.exchange}</span>
-                          </div>
-                          <div className="lct-foot">
-                            <span>Entry ₹{fmtPrice(position.entry)}</span>
-                            <span>LTP ₹{fmtPrice(position.currentPrice)}</span>
-                          </div>
-                          <div className="lct-foot">
-                            <span className="negative">SL ₹{fmtPrice(position.stop)}</span>
-                            <span className="positive">TGT ₹{fmtPrice(position.target)}</span>
-                          </div>
-                          <div className="lct-foot">
-                            <span>OI {position.openInterest ? fmtCompact(position.openInterest) : "—"}</span>
-                            <span>OI Δ {position.oiChange !== undefined ? fmtCompact(position.oiChange) : "—"}</span>
-                            <span>Vol {position.volume ? fmtCompact(position.volume) : "—"}</span>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-                {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length > 0 && (
-                  <>
-                    <div className="panel-head">
-                      <div><h3>Paper Trade History</h3><span className="panel-subtitle">Latest 50 shown · {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length} saved · up to 500 retained per account</span></div>
-                    </div>
-                    <div className="position-list paper-history-list">
-                      {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 50).map((trade) => (
-                        <div className="position-row option-pos-row" key={trade.id}>
-                          <div><b>{trade.symbol}</b><small className="muted"> PAPER · {trade.optionType} {trade.strikePrice ? fmtPrice(trade.strikePrice) : ""} · {trade.side} · {trade.quantity} qty</small></div>
-                          <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : trade.exitReason === "DAILY_SESSION_CLOSE" ? "DAILY CLOSE" : trade.exitReason === "EXPIRED_CONTRACT" ? "CONTRACT EXPIRED" : "STOP LOSS"}</span>
-                          <span>Entry ₹{fmtPrice(trade.entry)}</span>
-                          <span>Exit ₹{fmtPrice(trade.exitPrice)}</span>
-                          <span className={trade.pnl >= 0 ? "positive" : "negative"}><b>{trade.pnl >= 0 ? "+" : ""}₹{fmtPrice(trade.pnl)}</b></span>
-                          <span className="muted">{formatTime(trade.closedAt)} IST</span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </section>
-            )}
+
 
             <NeuralNetworkCore
               marketSession={displayMarketSession}
@@ -2975,7 +2897,81 @@ function App() {
             </section>
             )}
 
-            {page === "equity" && (
+            {(page === "stocks" || page === "commodity") && (
+              <section className="panel positions-panel" aria-label="Stock and commodity paper trades">
+                <div className="panel-head">
+                  <div>
+                    <h3>{page === "stocks" ? "Stock Options" : "Commodity Options"} Paper Trades</h3>
+                    <span className="panel-subtitle">
+                      OI-ranked candidates · 5m breakout + daily trend confirmation · 1:3 risk/reward · paper only
+                    </span>
+                  </div>
+                  <span className="position-count">
+                    {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length} OPEN · PAPER ONLY
+                  </span>
+                </div>
+                {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length === 0 ? (
+                  <div className="empty-positions">
+                    No active trades. The scanner ranks liquid contracts using live OI change and volume, then requires fresh quotes, 5-minute price structure and an agreeing daily trend. Missing OI or history blocks entry.
+                  </div>
+                ) : (
+                  <div className="index-gains-grid live-curved-grid" aria-label="Active paper trade tiles">
+                    {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).map((position) => {
+                      const pnl = (position.currentPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1);
+                      return (
+                        <article className={`live-curved-tile ${pnl >= 0 ? "is-profit" : "is-loss"}`} key={position.id}>
+                          <div className="lct-head">
+                            <div className="lct-symbol-wrap">
+                              <b>{position.symbol}</b>
+                              <span className="lct-spot">{position.optionType} {position.strikePrice ? fmtPrice(position.strikePrice) : ""} · {position.expiry ?? "—"}</span>
+                            </div>
+                            <span className="lct-live-state is-active">PAPER · {position.side}</span>
+                          </div>
+                          <div className="lct-pnl-block">
+                            <strong className={pnl >= 0 ? "positive" : "negative"}>{pnl >= 0 ? "+" : ""}₹{fmtPrice(pnl)}</strong>
+                            <span>{position.quantity} qty · {position.exchange}</span>
+                          </div>
+                          <div className="lct-foot">
+                            <span>Entry ₹{fmtPrice(position.entry)}</span>
+                            <span>LTP ₹{fmtPrice(position.currentPrice)}</span>
+                          </div>
+                          <div className="lct-foot">
+                            <span className="negative">SL ₹{fmtPrice(position.stop)}</span>
+                            <span className="positive">TGT ₹{fmtPrice(position.target)}</span>
+                          </div>
+                          <div className="lct-foot">
+                            <span>OI {position.openInterest ? fmtCompact(position.openInterest) : "—"}</span>
+                            <span>OI Δ {position.oiChange !== undefined ? fmtCompact(position.oiChange) : "—"}</span>
+                            <span>Vol {position.volume ? fmtCompact(position.volume) : "—"}</span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+                {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length > 0 && (
+                  <>
+                    <div className="panel-head">
+                      <div><h3>Paper Trade History</h3><span className="panel-subtitle">Latest 50 shown · {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length} saved · up to 500 retained per account</span></div>
+                    </div>
+                    <div className="position-list paper-history-list">
+                      {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 50).map((trade) => (
+                        <div className="position-row option-pos-row" key={trade.id}>
+                          <div><b>{trade.symbol}</b><small className="muted"> PAPER · {trade.optionType} {trade.strikePrice ? fmtPrice(trade.strikePrice) : ""} · {trade.side} · {trade.quantity} qty</small></div>
+                          <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : trade.exitReason === "DAILY_SESSION_CLOSE" ? "DAILY CLOSE" : trade.exitReason === "EXPIRED_CONTRACT" ? "CONTRACT EXPIRED" : "STOP LOSS"}</span>
+                          <span>Entry ₹{fmtPrice(trade.entry)}</span>
+                          <span>Exit ₹{fmtPrice(trade.exitPrice)}</span>
+                          <span className={trade.pnl >= 0 ? "positive" : "negative"}><b>{trade.pnl >= 0 ? "+" : ""}₹{fmtPrice(trade.pnl)}</b></span>
+                          <span className="muted">{formatTime(trade.closedAt)} IST</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+
+                        {page === "equity" && (
             <section className="panel positions-panel">
               <div className="panel-head">
                 <div>
