@@ -1494,7 +1494,7 @@ function App() {
         if (isPaperSessionOpen()) {
           const realized = closedPaperMarketTrades.reduce((sum, trade) => sum + trade.pnl, 0)
             + newlyClosed.reduce((sum, trade) => sum + trade.pnl, 0);
-          let deployed = nextOpen.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
+          let deployed = nextOpen.reduce((sum, pos) => sum + pos.entry * pos.quantity * (pos.group === "commodity" ? 0.2 : 1), 0);
           for (const instrument of candidates) {
             if (nextOpen.some((pos) => pos.instrumentKey === instrument.instrumentKey)
               || paperMarketOpeningRef.current.has(instrument.instrumentKey)) continue;
@@ -1525,7 +1525,7 @@ function App() {
             const newPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
             if (!newPosition) continue;
             nextOpen.push(newPosition);
-            deployed += newPosition.entry * newPosition.quantity;
+            deployed += newPosition.entry * newPosition.quantity * (newPosition.group === "commodity" ? 0.2 : 1);
             pushNeuralEvent({
               tag: "TRADE",
               symbol: instrument.symbol,
