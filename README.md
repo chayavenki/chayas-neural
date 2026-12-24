@@ -138,3 +138,10 @@ Do not commit your real API key or paste it into source files, browser configura
 - This is online fitting, not an out-of-sample backtest. The models exclude fees and slippage and do not submit orders or override paper-trading risk gates.
 - Market structure, OI, Greeks, volume, and option-chain details appear only when the corresponding Upstox endpoints supply those values. Unsupported social/news sentiment and index constituent weights are not fabricated.
 - Paper positions and risk inputs remain browser-local. There is no live order API in this build. No accuracy, return, or target hit rate is guaranteed.
+
+## Authentication providers
+
+- Sign-in supports Google OAuth and Firebase Phone Authentication with SMS verification and invisible reCAPTCHA.
+- New users can submit an access request using either Google or a verified mobile number. The existing server-side approval policy remains authoritative; phone verification does not bypass Admin approval.
+- To enable mobile login, enable **Phone** under Firebase Authentication → Sign-in method, configure the SMS region policy and quotas, and add each production hostname to Firebase Authentication's authorized domains. Add test phone numbers in Firebase for development.
+- Firebase Phone Authentication can incur SMS charges and is subject to regional availability, quotas, and abuse protection. The browser must be able to load Firebase's reCAPTCHA challenge.
