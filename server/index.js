@@ -851,16 +851,23 @@ async function fetchInstrumentMaster() {
   return rows;
 }
 
-function instrumentExpiryMs(rawExpiry) {
+function instrumentExpiryMs(rawExpiry, marketGroup = "equity") {
   if (typeof rawExpiry === "number" && Number.isFinite(rawExpiry)) return rawExpiry > 1e12 ? rawExpiry : rawExpiry * 1000;
   const numeric = Number(rawExpiry);
   if (Number.isFinite(numeric) && numeric > 0) return numeric > 1e12 ? numeric : numeric * 1000;
   const raw = String(rawExpiry ?? "").trim();
-  // Instrument masters often encode expiry as YYYY-MM-DD. Date.parse() treats
-  // that as 05:30 IST, incorrectly marking an expiry-day contract expired
-  // before the exchange session. Keep it valid through the expiry date.
+  // Date-only instrument-master expiries must expire after the relevant
+  // exchange session, not at JavaScript's implicit midnight/UTC boundary.
   const dateOnly = /^(\d{4}-\d{2}-\d{2})$/.exec(raw);
-  const parsed = dateOnly ? Date.parse(`${dateOnly[1]}T23:59:59+05:30`) : Date.parse(raw);
+  if (!dateOnly) {
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+  }
+  const month = Number(dateOnly[1].slice(5, 7));
+  const closeTime = marketGroup === "commodity"
+    ? (month >= 11 || month <= 3 ? "23:55:59" : "23:30:59")
+    : "15:30:59";
+  const parsed = Date.parse(`${dateOnly[1]}T${closeTime}+05:30`);
   return Number.isFinite(parsed) ? parsed : Number.NaN;
 }
 
@@ -875,7 +882,7 @@ function normalizeInstrument(item, group) {
     segment: typeof item.segment === "string" ? item.segment : "",
     underlyingSymbol: typeof item.underlying_symbol === "string" ? item.underlying_symbol : undefined,
     lotSize: Number(item.lot_size) || 1,
-    expiry: Number.isFinite(instrumentExpiryMs(item.expiry)) ? new Date(instrumentExpiryMs(item.expiry)).toISOString().slice(0, 10) : undefined,
+    expiry: Number.isFinite(instrumentExpiryMs(item.expiry, group)) ? new Date(instrumentExpiryMs(item.expiry, group)).toISOString().slice(0, 10) : undefined,
     optionType: ["CE", "PE"].includes(String(item.instrument_type).toUpperCase()) ? String(item.instrument_type).toUpperCase() : undefined,
     strikePrice: Number.isFinite(Number(item.strike_price)) ? Number(item.strike_price) : undefined,
   };
@@ -901,7 +908,7 @@ async function getInstrumentCatalog(group, query = "") {
       if (row.segment !== "MCX_FO" || String(row.instrument_type).toUpperCase() !== "FUT") continue;
       const product = String(row.underlying_symbol ?? row.trading_symbol ?? "")
         .toUpperCase().replace(/[^A-Z0-9]/g, "");
-      const expiry = instrumentExpiryMs(row.expiry);
+      const expiry = instrumentExpiryMs(row.expiry, group);
       if (!product || !Number.isFinite(expiry) || expiry <= now) continue;
       const current = nextByProduct.get(product);
       if (!current || expiry < instrumentExpiryMs(current.expiry)) nextByProduct.set(product, row);
@@ -917,8 +924,8 @@ async function getInstrumentCatalog(group, query = "") {
     return rows
       .filter((row) => row.segment === "MCX_FO"
         && ["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
-        && instrumentExpiryMs(row.expiry) > now)
-      .sort((left, right) => instrumentExpiryMs(left.expiry) - instrumentExpiryMs(right.expiry))
+        && instrumentExpiryMs(row.expiry, group) > now)
+      .sort((left, right) => instrumentExpiryMs(left.expiry, group) - instrumentExpiryMs(right.expiry, group))
       .slice(0, 300)
       .map((row) => normalizeInstrument(row, "commodity"));
   }
@@ -931,7 +938,7 @@ async function getInstrumentCatalog(group, query = "") {
     return rows
       .filter((row) => ["NSE_FO", "BSE_FO"].includes(row.segment)
         && ["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
-        && Number(row.expiry) > now)
+        && instrumentExpiryMs(row.expiry, group) > now)
       .filter((row) => {
         const underlying = equityByKey.get(row.underlying_key);
         if (!underlying) return false;
@@ -947,7 +954,7 @@ async function getInstrumentCatalog(group, query = "") {
         return `${underlying.trading_symbol} ${underlying.name} ${row.trading_symbol} ${row.name}`
           .toLowerCase().includes(normalizedQuery);
       })
-      .sort((left, right) => Number(left.expiry) - Number(right.expiry))
+      .sort((left, right) => instrumentExpiryMs(left.expiry, group) - instrumentExpiryMs(right.expiry, group))
       .slice(0, 300)
       .map((row) => ({ ...normalizeInstrument(row, "stocks"), underlyingSymbol: equityByKey.get(row.underlying_key)?.trading_symbol ?? "" }));
   }
@@ -1228,7 +1235,7 @@ async function serveApi(request, response, url) {
       };
       const isNewTradingDay = typeof saved.sessionDate === "string" && saved.sessionDate !== currentDay;
       const expiredMarketCloses = state.marketPositions
-        .filter((position) => !position?.expiry || !Number.isFinite(instrumentExpiryMs(position.expiry)) || instrumentExpiryMs(position.expiry) <= Date.now())
+        .filter((position) => !position?.expiry || !Number.isFinite(instrumentExpiryMs(position.expiry, position.group)) || instrumentExpiryMs(position.expiry, position.group) <= Date.now())
         .map((position) => {
           // Use the last recorded mark; do not invent an exchange settlement price.
           const exitPrice = Number.isFinite(position.currentPrice) && position.currentPrice > 0 ? position.currentPrice : position.entry;
@@ -2366,8 +2373,8 @@ async function serveApi(request, response, url) {
     const expiries = [...new Set(master
       .filter((item) => item.underlying_key === instrumentKey
         && optionSegments.includes(item.segment)
-        && instrumentExpiryMs(item.expiry) > Date.now())
-      .map((item) => new Date(instrumentExpiryMs(item.expiry)).toISOString().slice(0, 10)))]
+        && instrumentExpiryMs(item.expiry, optionSegments.includes("MCX_FO") ? "commodity" : "equity") > Date.now())
+      .map((item) => new Date(instrumentExpiryMs(item.expiry, optionSegments.includes("MCX_FO") ? "commodity" : "equity")).toISOString().slice(0, 10)))]
       .sort();
     if (expiries.length === 0) {
       return sendJson(response, 404, { error: "No active option expiries for this underlying were found in the Upstox instrument master." });
@@ -2405,13 +2412,13 @@ async function serveApi(request, response, url) {
     const candidates = master.filter((item) => item.underlying_key === underlyingKey
       && optionSegments.includes(item.segment)
       && String(item.instrument_type).toUpperCase() === optionType
-      && instrumentExpiryMs(item.expiry) > now
+      && instrumentExpiryMs(item.expiry, optionSegments.includes("MCX_FO") ? "commodity" : "equity") > now
       && Number.isFinite(Number(item.strike_price)));
     if (candidates.length === 0) {
       return sendJson(response, 404, { error: "No active option contracts found for this underlying." });
     }
-    const nearestExpiry = Math.min(...candidates.map((item) => instrumentExpiryMs(item.expiry)));
-    const expiryContracts = candidates.filter((item) => instrumentExpiryMs(item.expiry) === nearestExpiry);
+    const nearestExpiry = Math.min(...candidates.map((item) => instrumentExpiryMs(item.expiry, optionSegments.includes("MCX_FO") ? "commodity" : "equity")));
+    const expiryContracts = candidates.filter((item) => instrumentExpiryMs(item.expiry, optionSegments.includes("MCX_FO") ? "commodity" : "equity") === nearestExpiry);
     expiryContracts.sort((left, right) => Math.abs(Number(left.strike_price) - spot) - Math.abs(Number(right.strike_price) - spot));
     const chosen = expiryContracts[0];
     const contract = {
