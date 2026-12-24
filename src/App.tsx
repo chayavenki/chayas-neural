@@ -1986,58 +1986,25 @@ function App() {
             <button type="button" role="tab" aria-selected={authMode === "signin"} className={authMode === "signin" ? "active" : ""} onClick={() => switchAuthMode("signin")}>Sign in</button>
             <button type="button" role="tab" aria-selected={authMode === "signup"} className={authMode === "signup" ? "active" : ""} onClick={() => switchAuthMode("signup")}>Admin</button>
           </div>
-          <h1>{phoneConfirmation ? "Verify your phone" : authMode === "signin" ? "Sign in to Chayas" : adminSetupRequired ? "Set static Admin code" : "Admin login"}</h1>
-          <p>{phoneConfirmation
-            ? `Enter the SMS verification code sent to ${phoneNumber}.`
-            : authMode === "signin"
-              ? "Sign in with Google or a verified mobile number. New users can submit an access request for Admin approval."
-              : adminSetupRequired
-                ? "Confirm your 6-digit static Admin code below to store it securely in Firestore and enter with Admin privileges."
-                : "Enter your 6-digit static Admin code and authenticate with Google for Admin privileges."}</p>
+          <h1>{authMode === "signin" ? "Sign in to Chayas" : adminSetupRequired ? "Set static Admin code" : "Admin login"}</h1>
+          <p>{authMode === "signin"
+            ? "Sign in securely with your Google account. New users can submit an access request for Admin approval."
+            : adminSetupRequired
+              ? "Confirm your 6-digit static Admin code below to store it securely in Firestore and enter with Admin privileges."
+              : "Enter your 6-digit static Admin code and authenticate with Google for Admin privileges."}</p>
           {!firebaseAuth && <div className="auth-error" role="alert">{pageError || "Firebase authentication configuration is missing or still loading. Refresh to retry."}</div>}
           {loginError && <div className="auth-error" role="alert">{loginError}</div>}
-          <div id="phone-recaptcha" />
           {authNotice && <div className="auth-success" role="status">{authNotice}</div>}
 
-          {phoneConfirmation ? (
-            <form className="phone-auth-form" onSubmit={(event) => void confirmPhoneCode(event)}>
-              <label>SMS verification code
-                <input inputMode="numeric" autoComplete="one-time-code" placeholder="Enter verification code" value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.replace(/\\D/g, "").slice(0, 8))} required minLength={4} maxLength={8} />
-              </label>
-              <button className="primary-button full-button" type="submit" disabled={authBusy || !firebaseAuth}>{authBusy ? "Verifying…" : phoneAuthMode === "register" ? "Verify and send access request" : "Verify and sign in"}</button>
-              <button className="auth-link" type="button" onClick={() => { setPhoneConfirmation(null); setVerificationCode(""); recaptchaVerifierRef.current?.clear(); recaptchaVerifierRef.current = null; }} disabled={authBusy}>Use a different number</button>
-            </form>
-          ) : authMode === "signin" ? (
+          {authMode === "signin" ? (
             <>
               <form className="google-signin-form" onSubmit={(event) => { event.preventDefault(); void signInWithGoogle(); }}>
                 <button className="google-button" type="submit" disabled={authBusy || !firebaseAuth}><span aria-hidden="true">G</span>{authBusy ? "Signing in…" : "Continue with Google"}</button>
               </form>
-              <div className="auth-divider"><span>or use mobile</span></div>
-              <form className="phone-auth-form" onSubmit={(event) => void requestPhoneCode(event, "signin")}>
-                <label>Mobile number
-                  <input type="tel" autoComplete="tel" placeholder="+919876543210" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} required />
-                </label>
-                <button className="primary-button full-button" type="submit" disabled={authBusy || !firebaseAuth}>{authBusy ? "Sending code…" : "Send SMS sign-in code"}</button>
-              </form>
               <div className="auth-divider"><span>new to Chayas?</span></div>
-              {loginErrorCode === "admin-code-required" ? (
-                <button className="secondary-button full-button auth-submit" type="button" onClick={() => switchAuthMode("signup")} disabled={authBusy}>
-                  Open Admin tab →
-                </button>
-              ) : (
-                <>
-                  <button className="secondary-button full-button auth-submit" type="button" onClick={() => void registerWithGoogle()} disabled={authBusy || !firebaseAuth}>
-                    {authBusy ? "Submitting request…" : "Register with Google (Send request to Admin)"}
-                  </button>
-                  <form className="phone-auth-form" onSubmit={(event) => void requestPhoneCode(event, "register")}>
-                    <label>Register mobile number
-                      <input type="tel" autoComplete="tel" placeholder="+919876543210" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} required />
-                    </label>
-                    <button className="secondary-button full-button auth-submit" type="submit" disabled={authBusy || !firebaseAuth}>{authBusy ? "Sending code…" : "Register with phone (Send request to Admin)"}</button>
-                  </form>
-                </>
-              )}
-              <small className="auth-footnote">Phone sign-in uses Firebase SMS verification and reCAPTCHA. New accounts remain pending until Admin approval; Firebase SMS quotas and charges may apply.</small>
+              <button className="secondary-button full-button auth-submit" type="button" onClick={() => void registerWithGoogle()} disabled={authBusy || !firebaseAuth}>
+                {authBusy ? "Submitting request…" : "Register with Google (Send request to Admin)"}
+              </button>
             </>
           ) : (
             <>
@@ -2071,18 +2038,8 @@ function App() {
                     />
                   </label>
                 )}
-                <button className="primary-button full-button" type="submit" disabled={authBusy || !firebaseAuth || adminCode.length !== 6}>
-                  {authBusy
-                    ? "Authenticating with Google…"
-                    : adminSetupRequired
-                      ? "Save code & Re-authenticate with Google"
-                      : "Verify Code & Authenticate with Google"}
-                </button>
-                {adminSetupRequired && (
-                  <button className="auth-link" type="button" onClick={cancelAdminSetup} disabled={authBusy}>Cancel</button>
-                )}
+                <button className="primary-button full-button" type="submit" disabled={authBusy || !firebaseAuth || adminCode.length !== 6 || (adminSetupRequired && adminCodeConfirm.length !== 6)}>{authBusy ? "Verifying…" : adminSetupRequired ? "Save Admin code & sign in" : "Continue with Google"}</button>
               </form>
-              <small className="auth-footnote">Entering with the 6-digit Admin code always requires fresh Google re-authentication and verification against Firestore before granting Admin privileges.</small>
             </>
           )}
         </section>
