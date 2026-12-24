@@ -876,6 +876,8 @@ function normalizeInstrument(item, group) {
     exchange: typeof item.exchange === "string" ? item.exchange : "",
     lotSize: Number(item.lot_size) || 1,
     expiry: Number.isFinite(Number(item.expiry)) ? new Date(Number(item.expiry)).toISOString().slice(0, 10) : undefined,
+    optionType: ["CE", "PE"].includes(String(item.instrument_type).toUpperCase()) ? String(item.instrument_type).toUpperCase() : undefined,
+    strikePrice: Number.isFinite(Number(item.strike_price)) ? Number(item.strike_price) : undefined,
   };
 }
 
