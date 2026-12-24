@@ -850,12 +850,14 @@ function App() {
     const uid = status?.authenticated ? status.user?.uid : "";
     if (!uid) {
       paperMarketHydratedUidRef.current = "";
+      paperWalletPayloadRef.current = null;
       setPaperMarketHydratedUid("");
       return;
     }
     if (paperMarketHydratedUidRef.current === uid) return;
     let cancelled = false;
     paperMarketHydratedUidRef.current = "";
+    paperWalletPayloadRef.current = null;
     paperMarketPositionsRef.current = [];
     setPaperMarketPositions([]);
     setPositions([]);
@@ -872,25 +874,48 @@ function App() {
             marketClosedTrades?: ClosedPaperMarketTrade[];
             realizedPnl?: number;
             realizedLoss?: number;
+            clientSavedAt?: number;
           } | null;
           sessionDate: string;
         }>("/api/paper-trading/state");
         if (cancelled) return;
         if (result.state) {
           const wallet = result.state;
-          const safeIndexPositions = (wallet.positions ?? []).filter((position) => position?.mode === "PAPER"
+          // A refresh can happen before the debounced Firestore write completes.
+          // Prefer a newer browser snapshot, but only when its timestamp is newer
+          // than the last snapshot acknowledged by the server.
+          let localMarketWallet: { positions?: PaperMarketPosition[]; closedTrades?: ClosedPaperMarketTrade[]; savedAt?: number } = {};
+          let localIndexWallet: { positions?: AutoOptionPosition[]; closedTrades?: ClosedOptionTrade[]; realizedPnl?: number; realizedLoss?: number; savedAt?: number } = {};
+          try {
+            const marketRaw = window.localStorage.getItem(`chayas_market_paper_v1_${uid}`);
+            const indexRaw = window.localStorage.getItem(`chayas_paper_wallet_v1_${uid}`);
+            if (marketRaw) localMarketWallet = JSON.parse(marketRaw);
+            if (indexRaw) localIndexWallet = JSON.parse(indexRaw);
+          } catch { /* Invalid local cache is ignored; Firestore remains authoritative. */ }
+          const localSavedAt = Math.max(Number(localMarketWallet.savedAt) || 0, Number(localIndexWallet.savedAt) || 0);
+          const useNewerLocalSnapshot = localSavedAt > (Number(wallet.clientSavedAt) || 0);
+          const restoredWallet = useNewerLocalSnapshot ? {
+            ...wallet,
+            positions: Array.isArray(localIndexWallet.positions) ? localIndexWallet.positions : wallet.positions,
+            closedTrades: Array.isArray(localIndexWallet.closedTrades) ? localIndexWallet.closedTrades : wallet.closedTrades,
+            marketPositions: Array.isArray(localMarketWallet.positions) ? localMarketWallet.positions : wallet.marketPositions,
+            marketClosedTrades: Array.isArray(localMarketWallet.closedTrades) ? localMarketWallet.closedTrades : wallet.marketClosedTrades,
+            realizedPnl: Number.isFinite(localIndexWallet.realizedPnl) ? localIndexWallet.realizedPnl : wallet.realizedPnl,
+            realizedLoss: Number.isFinite(localIndexWallet.realizedLoss) ? localIndexWallet.realizedLoss : wallet.realizedLoss,
+          } : wallet;
+          const safeIndexPositions = (restoredWallet.positions ?? []).filter((position) => position?.mode === "PAPER"
             && Number.isFinite(position.entry) && Number.isFinite(position.activeStop)
             && Number.isFinite(position.activeTarget) && position.quantity > 0);
-          const safeMarketPositions = (wallet.marketPositions ?? []).filter((position) => position
+          const safeMarketPositions = (restoredWallet.marketPositions ?? []).filter((position) => position
             && ["CE", "PE"].includes(position.optionType) && position.quantity > 0);
           setPositions(safeIndexPositions);
           positionsRef.current = safeIndexPositions;
-          setClosedTrades((wallet.closedTrades ?? []).slice(0, 500));
+          setClosedTrades((restoredWallet.closedTrades ?? []).slice(0, 500));
           setPaperMarketPositions(safeMarketPositions);
           paperMarketPositionsRef.current = safeMarketPositions;
-          setClosedPaperMarketTrades((wallet.marketClosedTrades ?? []).slice(0, 500));
-          setRealizedPnl(Number.isFinite(wallet.realizedPnl) ? wallet.realizedPnl! : 0);
-          setRealizedLoss(Number.isFinite(wallet.realizedLoss) ? wallet.realizedLoss! : 0);
+          setClosedPaperMarketTrades((restoredWallet.marketClosedTrades ?? []).slice(0, 500));
+          setRealizedPnl(Number.isFinite(restoredWallet.realizedPnl) ? restoredWallet.realizedPnl! : 0);
+          setRealizedLoss(Number.isFinite(restoredWallet.realizedLoss) ? restoredWallet.realizedLoss! : 0);
           restoredFromServer = true;
         }
       } catch {
@@ -947,6 +972,7 @@ function App() {
     if (!uid || paperMarketHydratedUid !== uid) return;
     const payload = {
       sessionDate: getIndiaDateKey(),
+      clientSavedAt: Date.now(),
       positions: positions.filter((position) => position.mode === "PAPER"),
       closedTrades: closedTrades.slice(0, 500),
       marketPositions: paperMarketPositions,
@@ -956,8 +982,8 @@ function App() {
     };
     paperWalletPayloadRef.current = payload;
     try {
-      window.localStorage.setItem(`chayas_market_paper_v1_${uid}`, JSON.stringify({ positions: paperMarketPositions, closedTrades: closedPaperMarketTrades.slice(0, 500) }));
-      window.localStorage.setItem(`chayas_paper_wallet_v1_${uid}`, JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 500), positions: payload.positions }));
+      window.localStorage.setItem(`chayas_market_paper_v1_${uid}`, JSON.stringify({ positions: paperMarketPositions, closedTrades: closedPaperMarketTrades.slice(0, 500), savedAt: payload.clientSavedAt }));
+      window.localStorage.setItem(`chayas_paper_wallet_v1_${uid}`, JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 500), positions: payload.positions, savedAt: payload.clientSavedAt }));
     } catch { /* Browser cache is optional; Firestore is authoritative. */ }
     const timer = window.setTimeout(() => {
       void api("/api/paper-trading/state", { method: "PUT", body: JSON.stringify(payload) }).catch(async (error) => {
