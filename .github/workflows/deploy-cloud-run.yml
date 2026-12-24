@@ -69,6 +69,7 @@ jobs:
           REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
           SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'chayas-neural' }}
           RUNTIME_SERVICE_ACCOUNT: ${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
+          VPC_CONNECTOR: ${{ vars.CLOUD_RUN_VPC_CONNECTOR }}
         run: |
           args=(
             "$SERVICE"
@@ -79,12 +80,15 @@ jobs:
             --port 8080
             --max-instances 1
             --timeout 3600
-            --set-env-vars "NODE_ENV=production,FIREBASE_PROJECT_ID=chayas-518219"
-            --set-secrets "APP_SESSION_SECRET=chayas-app-session-secret:latest"
+            --update-env-vars "NODE_ENV=production,FIREBASE_PROJECT_ID=chayas-518219"
+            --update-secrets "APP_SESSION_SECRET=chayas-app-session-secret:latest"
             --quiet
           )
           if [[ -n "$RUNTIME_SERVICE_ACCOUNT" ]]; then
             args+=(--service-account="$RUNTIME_SERVICE_ACCOUNT")
+          fi
+          if [[ -n "$VPC_CONNECTOR" ]]; then
+            args+=(--vpc-connector="$VPC_CONNECTOR" --vpc-egress=all)
           fi
           gcloud run deploy "${args[@]}"
           service_url="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"

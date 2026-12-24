@@ -196,17 +196,9 @@ function canUseUpstoxAccessRequest(session) {
 }
 
 function identityTokenKeys(identity) {
-  const keys = [];
-  if (typeof identity?.uid === "string" && identity.uid) keys.push(`uid:${identity.uid}`);
-  const normalizedPhone = normalizePhoneNumber(identity?.phoneNumber);
-  if (normalizedPhone) keys.push(`phone:${normalizedPhone}`);
-  if (typeof identity?.email === "string" && identity.email.trim()) {
-    keys.push(`email:${identity.email.trim().toLowerCase()}`);
-  }
-  if (identity?.includeAdminOwner === true || canUseUpstoxAccessRequest(identity)) {
-    keys.push("role:admin");
-  }
-  return keys;
+  // Broker credentials are strictly scoped to the authenticated Chayas UID.
+  // Email/phone aliases can collide across app accounts and must never share tokens.
+  return typeof identity?.uid === "string" && identity.uid ? [`uid:${identity.uid}`] : [];
 }
 
 function storeUpstoxAutoToken(identity, token, expiresAt, profile = null) {
@@ -966,6 +958,19 @@ function hasAppAccess(request, response) {
     return false;
   }
   return true;
+}
+
+function upstoxLiveTradingIsApproved() {
+  const registeredIp = process.env.UPSTOX_REGISTERED_STATIC_IP?.trim() ?? "";
+  const runtimeEgressIp = process.env.UPSTOX_EGRESS_STATIC_IP?.trim() ?? "";
+  return process.env.UPSTOX_LIVE_TRADING_ENABLED === "true"
+    && process.env.UPSTOX_ALGO_COMPLIANCE_APPROVED === "true"
+    && Boolean(registeredIp && runtimeEgressIp && registeredIp === runtimeEgressIp);
+}
+
+function sessionBrokerSettingsId(session) {
+  const sessionKey = `${session.uid}:${session.signedInAt ?? 0}:${session.expiresAt ?? 0}`;
+  return createHash("sha256").update(sessionKey).digest("hex");
 }
 
 async function upstoxJson(path, token, options = {}) {
@@ -1881,7 +1886,7 @@ async function serveApi(request, response, url) {
     const accessRequest = await initiateUpstoxAccessRequest(session, request, { force: true });
     const message = accessRequest.notifierMismatch
       ? `Approval prompt sent, but Upstox My Apps has Notifier URL set to ${accessRequest.registeredNotifierUrl}. Update it to ${accessRequest.expectedNotifierUrl} or use Sign in with Upstox OAuth.`
-      : "Approval prompt sent to your Upstox mobile app and WhatsApp. Approve it with your Upstox PIN to connect automatically.";
+      : "Approval notification sent. Complete Sign in with Upstox OAuth in this Chayas session to securely connect your account.";
     return sendJson(response, 200, {
       requested: true,
       ...accessRequest,
@@ -1920,43 +1925,21 @@ async function serveApi(request, response, url) {
     const expiresAt = parseUpstoxExpiryMs(
       payload?.expires_at ?? payload?.expiry ?? body?.expires_at ?? body?.expiry,
     );
-    const profileEmail = typeof profile.email === "string" ? profile.email.trim().toLowerCase() : null;
-    const boundIdentities = [];
-    for (const [uid, pending] of pendingUpstoxRequests.entries()) {
-      const emailMatches = Boolean(profileEmail && pending.email && pending.email === profileEmail);
-      const isOwnerPending = pending.phoneNumber === ADMIN_PHONE || pending.email === ADMIN_EMAIL || Boolean(pending.uid);
-      if (pending.status === "pending" && (emailMatches || isOwnerPending)) {
-        pending.status = "approved";
-        pending.error = null;
-        boundIdentities.push({
-          uid,
-          phoneNumber: pending.phoneNumber,
-          email: pending.email ?? profileEmail,
-          includeAdminOwner: true,
-        });
-        profileCache.delete(uid);
-      }
-    }
-    // Always bind the owner's verified app token to the admin owner identity so
-    // Cloud Run cold starts or differing Google vs Upstox emails never drop approval.
-    boundIdentities.push({
-      phoneNumber: ADMIN_PHONE,
-      email: ADMIN_EMAIL,
-      includeAdminOwner: true,
-    });
-    if (profileEmail && profileEmail !== ADMIN_EMAIL) {
-      boundIdentities.push({ email: profileEmail, includeAdminOwner: true });
-    }
-    for (const identity of boundIdentities) {
-      storeUpstoxAutoToken(identity, accessToken, expiresAt, profile);
-    }
+    // The notifier payload identifies the Upstox app, not the Chayas UID that
+    // initiated authorization. Never bind its token to pending users: doing so
+    // can leak one user's broker credentials into another user's session.
     lastUpstoxNotifierMeta = {
       receivedAt: Date.now(),
       expiresAt,
       userId: sanitizeShortString(profile.user_id, 64),
     };
     globalThis.__chayasLastUpstoxNotifierMeta = lastUpstoxNotifierMeta;
-    return sendJson(response, 200, { received: true, status: "approved", expiresAt });
+    return sendJson(response, 202, {
+      received: true,
+      connected: false,
+      message: "Notifier received. Complete Upstox OAuth sign-in from your own Chayas session to securely bind your account.",
+      expiresAt,
+    });
   }
   if (url.pathname === "/api/webhooks/upstox/postback" && request.method === "POST") {
     const expectedToken = process.env.UPSTOX_POSTBACK_TOKEN?.trim();
@@ -2212,9 +2195,6 @@ async function serveApi(request, response, url) {
       marketStreamManager.stop(boundSession.uid);
       setCookie(response, tokenCookie, encryptToken(result.access_token, tokenExpiresAt, boundSession.uid), expiresIn, request);
       storeUpstoxAutoToken(boundSession, result.access_token, tokenExpiresAt);
-      if (canUseUpstoxAccessRequest(boundSession)) {
-        storeUpstoxAutoToken({ phoneNumber: ADMIN_PHONE, email: ADMIN_EMAIL, includeAdminOwner: true }, result.access_token, tokenExpiresAt);
-      }
       pendingUpstoxRequests.delete(boundSession.uid);
       profileCache.delete(boundSession.uid);
       return sendOAuthCallbackHtml(response, 200, {
@@ -2426,24 +2406,98 @@ async function serveApi(request, response, url) {
     }
     return sendJson(response, 200, { contract, quote });
   }
+  if (url.pathname === "/api/upstox/live-trading" && ["GET", "PUT"].includes(request.method)) {
+    if (!hasAppAccess(request, response)) return;
+    const session = getAppSession(request);
+    if (!session) return sendJson(response, 401, { error: "Sign in again before changing live-trading settings." });
+    const available = upstoxLiveTradingIsApproved();
+    const document = firestore().collection("brokerSettings").doc(sessionBrokerSettingsId(session));
+    if (request.method === "GET") {
+      try {
+        const snapshot = await document.get();
+        const settings = snapshot.exists ? snapshot.data() : {};
+        const enabled = available
+          && settings?.liveAlgoEnabled === true
+          && Number(settings?.sessionExpiresAt) === Number(session.expiresAt)
+          && Number(session.expiresAt) > Date.now();
+        return sendJson(response, 200, { available, enabled, mode: enabled ? "live" : "paper" });
+      } catch (error) {
+        console.error("Could not read per-session Upstox live settings:", error.message);
+        return sendJson(response, 503, { error: "Could not verify live-trading authorization. Paper mode remains active." });
+      }
+    }
+    const body = await readJsonBody(request, 8 * 1024);
+    if (body?.enabled !== true && body?.enabled !== false) {
+      return sendJson(response, 400, { error: "Provide enabled=true or enabled=false." });
+    }
+    if (body.enabled) {
+      if (!available) {
+        return sendJson(response, 403, {
+          error: "Live execution is locked. The deployment owner must first enable UPSTOX_LIVE_TRADING_ENABLED and confirm broker/exchange algo approval, registered static-IP routing, and applicable user eligibility. Paper mode remains active.",
+        });
+      }
+      if (!resolveSessionUpstoxToken(request, response, session)) {
+        return sendJson(response, 401, { error: "Connect your own Upstox account before enabling live execution." });
+      }
+      if (body.acknowledged !== true) {
+        return sendJson(response, 400, { error: "Explicit live-trading acknowledgement is required." });
+      }
+    }
+    try {
+      const previous = await document.get();
+      const previousSettings = previous.exists ? previous.data() : {};
+      await document.set({
+        uid: session.uid,
+        liveAlgoEnabled: body.enabled,
+        liveExitEnabled: body.enabled || previousSettings?.liveExitEnabled === true,
+        sessionExpiresAt: session.expiresAt,
+        brokerUserId: profileCache.get(session.uid)?.profile?.user_id ?? null,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return sendJson(response, 200, {
+        available,
+        enabled: body.enabled && available,
+        mode: body.enabled && available ? "live" : "paper",
+      });
+    } catch (error) {
+      console.error("Could not persist per-session Upstox live authorization:", error.message);
+      return sendJson(response, 503, { error: "Could not save live-trading authorization. Paper mode remains active." });
+    }
+  }
   if (url.pathname === "/api/upstox/order" && request.method === "POST") {
     if (!hasAppAccess(request, response)) return;
     const session = getAppSession(request);
-    const token = resolveSessionUpstoxToken(request, response, session);
-    if (!token) {
-      return sendJson(response, 401, { error: "Connect your Upstox account before placing live broker orders." });
+    if (!session || !upstoxLiveTradingIsApproved()) {
+      return sendJson(response, 403, { error: "Live order execution is locked until this deployment is approved and configured for Upstox retail algo requirements. Paper mode remains active." });
     }
     const body = await readJsonBody(request, 16 * 1024);
+    const transactionType = sanitizeShortString(body?.transactionType, 8).toUpperCase();
+    const tag = sanitizeShortString(body?.tag, 20) || "chayas_algo";
+    const isManagedExit = transactionType === "SELL" && tag === "chayas_exit";
+    const liveAuthorization = await firestore().collection("brokerSettings").doc(sessionBrokerSettingsId(session)).get();
+    const liveSettings = liveAuthorization.exists ? liveAuthorization.data() : {};
+    const sameSession = Number(liveSettings?.sessionExpiresAt) === Number(session.expiresAt)
+      && Number(session.expiresAt) > Date.now();
+    const entryAuthorized = sameSession && liveSettings?.liveAlgoEnabled === true;
+    const exitAuthorized = sameSession && liveSettings?.liveExitEnabled === true && isManagedExit;
+    if (!entryAuthorized && !exitAuthorized) {
+      return sendJson(response, 403, { error: "Live orders are not authorized for this signed-in session. Enable live trading explicitly or continue in paper mode." });
+    }
+    const token = resolveSessionUpstoxToken(request, response, session);
+    if (!token) {
+      return sendJson(response, 401, { error: "Connect your own Upstox account before placing live broker orders." });
+    }
     if (body?.liveConfirmed !== true) {
       return sendJson(response, 400, { error: "Live Upstox execution must be explicitly enabled." });
     }
+    if (!entryAuthorized && !isManagedExit) {
+      return sendJson(response, 403, { error: "Live mode is disabled; only managed exit orders are permitted." });
+    }
     const instrumentKey = sanitizeShortString(body?.instrumentKey, 80);
-    const transactionType = sanitizeShortString(body?.transactionType, 8).toUpperCase();
     const orderType = sanitizeShortString(body?.orderType, 16).toUpperCase() || "MARKET";
     const product = sanitizeShortString(body?.product, 4).toUpperCase() || "I";
     const quantity = Number(body?.quantity);
     const price = Number(body?.price) || 0;
-    const tag = sanitizeShortString(body?.tag, 20) || "chayas_algo";
     if (!["BUY", "SELL"].includes(transactionType)) {
       return sendJson(response, 400, { error: "transactionType must be BUY or SELL." });
     }

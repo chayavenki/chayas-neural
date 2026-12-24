@@ -563,12 +563,19 @@ function App() {
       const current = await api<AppStatus>(query ? `/api/status?${query}` : "/api/status");
       setStatus(current);
       setPageError("");
-      if (!current.upstoxConnected) {
+      if (current.upstoxConnected) {
+        try {
+          const liveSettings = await api<{ enabled: boolean }>("/api/upstox/live-trading");
+          setLiveUpstoxTrading(liveSettings.enabled === true);
+        } catch {
+          setLiveUpstoxTrading(false);
+        }
+      } else {
         setLiveUpstoxTrading(false);
       }
       if (current.authenticated && !current.upstoxConnected && current.upstoxAccessRequest?.status === "pending" && !autoPromptedUpstoxRef.current) {
         autoPromptedUpstoxRef.current = true;
-        setMessage("Upstox PIN approval requested. Approve the notification in your Upstox app or WhatsApp to connect.");
+        setMessage("Upstox approval notification requested. Finish Sign in with Upstox OAuth in this Chayas session to connect your own account.");
       }
       return current;
     } catch (error) {
@@ -2212,18 +2219,27 @@ function App() {
     }
   }
 
-  function toggleLiveUpstoxTrading(nextEnabled: boolean) {
+  async function toggleLiveUpstoxTrading(nextEnabled: boolean) {
     if (nextEnabled && !status?.upstoxConnected) {
       setShowConnect(true);
-      setMessage("Connect your Upstox account first to enable live Upstox algo trading.");
+      setMessage("Connect your own Upstox account first. Paper trading remains active.");
       return;
     }
-    setLiveUpstoxTrading(nextEnabled);
-    setMessage(
-      nextEnabled
-        ? "Real Upstox live algo trading ENABLED. Model-triggered entries and auto-closes will execute in your Upstox account."
-        : "Switched back to automated Paper Options mode. Real Upstox order execution is OFF.",
-    );
+    try {
+      const result = await api<{ enabled: boolean }>("/api/upstox/live-trading", {
+        method: "PUT",
+        body: JSON.stringify({ enabled: nextEnabled, acknowledged: nextEnabled }),
+      });
+      setLiveUpstoxTrading(result.enabled === true);
+      setMessage(
+        result.enabled
+          ? "Live execution is armed for this signed-in session and your connected Upstox account."
+          : "Paper mode is active. Live order execution is disabled for this session.",
+      );
+    } catch (error) {
+      if (nextEnabled) setLiveUpstoxTrading(false);
+      setPageError(error instanceof Error ? error.message : "Could not update live-trading authorization.");
+    }
   }
 
   function closePosition(position: AutoOptionPosition) {
@@ -3300,10 +3316,10 @@ function ConnectModal({
       <div className="connect-steps">
         <div><i>1</i><span><b>Register URLs in Upstox Developer Console (My Apps)</b><small>Copy the Redirect URI (for OAuth sign-in) and Notifier Webhook URL (for PIN approval) below into your Upstox app settings.</small></span></div>
         <div><i>2</i><span><b>Authorize your Upstox account daily</b><small>Click Sign in with Upstox OAuth to open a secure Upstox login popup, or approve via daily PIN once your Notifier URL matches.</small></span></div>
-        <div><i>3</i><span><b>Enable Live Algo Trading</b><small>Once connected, turn on <b>Execute in Real Upstox Account</b> in the Equity workspace so model-triggered 1:3+ index option entries and auto-closes execute directly on Upstox.</small></span></div>
+        <div><i>3</i><span><b>Paper by default · live execution gated</b><small>Every new session starts in paper mode. Live entries unlock only after broker and exchange approval, eligible-user checks, and matching registered static-IP routing are configured for this deployment. Each user must then explicitly arm live trading for their own account and current session.</small></span></div>
       </div>
       {approvalPending && !accessReq?.notifierMismatch && <div className="auth-success">Approval prompt sent to your Upstox app and WhatsApp{accessReq?.authorizationExpiry ? ` (valid until ${formatTime(accessReq.authorizationExpiry)} IST)` : ""}. Approve with your Upstox PIN and this window will connect automatically.</div>}
-      {accessReq?.notifierMismatch && <div className="connection-warning">PIN approval cannot auto-connect yet because Upstox My Apps has Notifier URL set to <b>{accessReq.registeredNotifierUrl}</b>, while this app receives approvals at <b>{accessReq.expectedNotifierUrl ?? status.upstoxNotifierUrl}</b>. Update the Notifier URL in Upstox My Apps or use <b>Sign in with Upstox OAuth</b> below to connect immediately.</div>}
+      {accessReq?.notifierMismatch && <div className="connection-warning">Notifier approval does not identify a Chayas user session, so it cannot connect an account. Upstox My Apps has Notifier URL set to <b>{accessReq.registeredNotifierUrl}</b>, while this app receives approvals at <b>{accessReq.expectedNotifierUrl ?? status.upstoxNotifierUrl}</b>. Update the Notifier URL if needed, then use <b>Sign in with Upstox OAuth</b> below to connect this session.</div>}
       {oauthError && <div className="connection-warning">{oauthError}</div>}
       {accessReq?.error && <div className="connection-warning">{accessReq.error}</div>}
       {status.upstoxRedirectUri && <div className="account-modal-section">
