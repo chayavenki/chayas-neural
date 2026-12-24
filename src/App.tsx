@@ -56,7 +56,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore, type NeuralNetworkCoreProps } from "./components/NeuralNetworkCore";
-import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, isPaperContractExpired, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 import { evaluateIctStructure, PaperTradeStructureLearner } from "./agents/ictStructureEngine";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
@@ -297,6 +297,7 @@ function App() {
   const [paperMarketHydratedUid, setPaperMarketHydratedUid] = useState("");
   const [closedPaperMarketTrades, setClosedPaperMarketTrades] = useState<ClosedPaperMarketTrade[]>([]);
   const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);
+  const paperWalletPayloadRef = useRef<Record<string, unknown> | null>(null);
   const paperStructureLearnerRef = useRef(new PaperTradeStructureLearner());
   const paperStructureTrainedIdsRef = useRef(new Set<string>());
   const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
@@ -953,6 +954,7 @@ function App() {
       realizedPnl,
       realizedLoss,
     };
+    paperWalletPayloadRef.current = payload;
     try {
       window.localStorage.setItem(`chayas_market_paper_v1_${uid}`, JSON.stringify({ positions: paperMarketPositions, closedTrades: closedPaperMarketTrades.slice(0, 500) }));
       window.localStorage.setItem(`chayas_paper_wallet_v1_${uid}`, JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 500), positions: payload.positions }));
@@ -977,9 +979,27 @@ function App() {
         }
         setPageError(error instanceof Error ? "Paper wallet sync failed: " + error.message : "Paper wallet sync failed.");
       });
-    }, 1200);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [closedPaperMarketTrades, closedTrades, paperMarketHydratedUid, paperMarketPositions, positions, realizedLoss, realizedPnl, status?.authenticated, status?.user?.uid]);
+
+  // Flush the latest wallet snapshot during refresh/navigation; the debounced save
+  // remains the normal path, while keepalive protects trades made just before refresh.
+  useEffect(() => {
+    const flushPaperWallet = () => {
+      const payload = paperWalletPayloadRef.current;
+      if (!payload) return;
+      void fetch("/api/paper-trading/state", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => { /* The next authenticated load still restores the server wallet. */ });
+    };
+    window.addEventListener("pagehide", flushPaperWallet);
+    return () => window.removeEventListener("pagehide", flushPaperWallet);
+  }, []);
 
   // Close paper positions once at the IST date boundary. The server also performs this
   // rollover on the first request after midnight, so sleeping browsers cannot lose it.
@@ -1806,6 +1826,12 @@ function App() {
         const newlyClosed: ClosedPaperMarketTrade[] = [];
 
         for (const position of openBefore) {
+          if (isPaperContractExpired(position.expiry)) {
+            const exitPrice = Number.isFinite(position.currentPrice) && position.currentPrice > 0 ? position.currentPrice : position.entry;
+            const pnl = Number(((exitPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1)).toFixed(2));
+            newlyClosed.push({ ...position, currentPrice: exitPrice, exitPrice, pnl, exitReason: "EXPIRED_CONTRACT", closedAt: Date.now() });
+            continue;
+          }
           const liveQuote = quotesMap[position.instrumentKey];
           // Missing/stale quotes are not exit prices. Keep the position open until
           // a fresh broker quote can confirm a stop or target crossing.
@@ -2653,6 +2679,12 @@ function App() {
                     {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length} OPEN · PAPER ONLY
                   </span>
                 </div>
+                <div className="paper-wallet-strip" aria-label="Shared paper trading account">
+                  <div><span>START CAPITAL</span><b>₹{INITIAL_PAPER_BALANCE.toLocaleString("en-IN")}</b></div>
+                  <div><span>ACCOUNT BALANCE</span><b>₹{fmtPrice(paperBalance)}</b></div>
+                  <div><span>AVAILABLE CAPITAL</span><b>₹{fmtPrice(availablePaperCapital)}</b></div>
+                  <div><span>NET P&amp;L</span><b className={totalPaperGain >= 0 ? "positive" : "negative"}>{totalPaperGain >= 0 ? "+" : ""}₹{fmtPrice(totalPaperGain)}</b></div>
+                </div>
                 {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length === 0 ? (
                   <div className="empty-positions">
                     No active trades. The scanner ranks liquid contracts using live OI change and volume, then requires fresh quotes, 5-minute price structure and an agreeing daily trend. Missing OI or history blocks entry.
@@ -2695,13 +2727,13 @@ function App() {
                 {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length > 0 && (
                   <>
                     <div className="panel-head">
-                      <div><h3>Completed Paper Trades</h3><span className="panel-subtitle">Stop-loss and target exits</span></div>
+                      <div><h3>Completed Paper Trades</h3><span className="panel-subtitle">Stop-loss, target, expiry and daily-session exits</span></div>
                     </div>
                     <div className="position-list">
                       {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 20).map((trade) => (
                         <div className="position-row option-pos-row" key={trade.id}>
                           <div><b>{trade.symbol}</b><small className="muted"> PAPER · {trade.optionType} {trade.strikePrice ? fmtPrice(trade.strikePrice) : ""} · {trade.side} · {trade.quantity} qty</small></div>
-                          <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : "STOP LOSS"}</span>
+                          <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : trade.exitReason === "DAILY_SESSION_CLOSE" ? "DAILY CLOSE" : trade.exitReason === "EXPIRED_CONTRACT" ? "CONTRACT EXPIRED" : "STOP LOSS"}</span>
                           <span>Entry ₹{fmtPrice(trade.entry)}</span>
                           <span>Exit ₹{fmtPrice(trade.exitPrice)}</span>
                           <span className={trade.pnl >= 0 ? "positive" : "negative"}><b>{trade.pnl >= 0 ? "+" : ""}₹{fmtPrice(trade.pnl)}</b></span>
