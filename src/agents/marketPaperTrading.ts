@@ -1,5 +1,5 @@
 import type { Candle, Instrument, Quote } from "../market";
-import { evaluateIctStructure } from "./ictStructureEngine";
+import { evaluateIctStructure } from "./ictStructureEngine.ts";
 
 export interface PaperMarketPosition {
   id: string;
@@ -30,10 +30,24 @@ export interface PaperMarketPosition {
 export interface ClosedPaperMarketTrade extends PaperMarketPosition {
   exitPrice: number;
   pnl: number;
-  exitReason: "STOP_LOSS" | "TARGET" | "DAILY_SESSION_CLOSE";
+  exitReason: "STOP_LOSS" | "TARGET" | "DAILY_SESSION_CLOSE" | "EXPIRED_CONTRACT";
   modelContext?: PaperMarketPosition["modelContext"];
   modelReview?: "UNREVIEWED" | "VALIDATED" | "MODEL_MISTAKE";
   closedAt: number;
+}
+
+/** MCX option expiry is a calendar date; keep the contract valid through the expiry-day session in IST. */
+export function isPaperContractExpired(expiry?: string, now = Date.now(), group?: "stocks" | "commodity"): boolean {
+  if (!expiry) return true;
+  const dateOnly = /^(\d{4}-\d{2}-\d{2})$/.exec(expiry.trim());
+  const month = dateOnly ? Number(dateOnly[1].slice(5, 7)) : 0;
+  const closeTime = group === "stocks" ? "15:30:59"
+    : group === "commodity" ? (month >= 11 || month <= 3 ? "23:55:59" : "23:30:59")
+      : "23:59:59";
+  const expiryMs = dateOnly
+    ? Date.parse(`${dateOnly[1]}T${closeTime}+05:30`)
+    : Date.parse(expiry);
+  return !Number.isFinite(expiryMs) || now > expiryMs;
 }
 
 function ema(values: number[], period: number) {
@@ -136,7 +150,8 @@ export function rankOpenInterestContracts(
 ): Instrument[] {
   const now = Date.now();
   const eligible = instruments.flatMap((instrument) => {
-    if (instrument.group !== group || (instrument.optionType !== "CE" && instrument.optionType !== "PE")) return [];
+    if (instrument.group !== group || (instrument.optionType !== "CE" && instrument.optionType !== "PE")
+      || isPaperContractExpired(instrument.expiry, now, group)) return [];
     const quote = quotes[instrument.instrumentKey];
     if (!quote || !Number.isFinite(quote.receivedAt) || now - quote.receivedAt > 60_000) return [];
     const oi = quote.openInterest;
@@ -157,12 +172,28 @@ export function rankOpenInterestContracts(
     return [{ instrument, score, oiChange: oi - previousOi }];
   });
 
+  // Never let an older-but-still-listed expiry win merely because its OI is higher.
+  // Restrict each underlying/product to its nearest valid expiry first, then rank liquidity.
+  const nearestExpiryByUnderlying = new Map<string, number>();
+  for (const candidate of eligible) {
+    const key = group === "stocks" ? candidate.instrument.underlyingSymbol!.toUpperCase()
+      : ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"].find((name) =>
+          `${candidate.instrument.symbol} ${candidate.instrument.name}`.toUpperCase().includes(name),
+        )!;
+    const expiry = Date.parse(`${candidate.instrument.expiry}T23:59:59+05:30`);
+    const previousExpiry = nearestExpiryByUnderlying.get(key);
+    if (Number.isFinite(expiry) && (previousExpiry === undefined || expiry < previousExpiry)) {
+      nearestExpiryByUnderlying.set(key, expiry);
+    }
+  }
   const bestByUnderlying = new Map<string, (typeof eligible)[number]>();
   for (const candidate of eligible) {
     const key = group === "stocks" ? candidate.instrument.underlyingSymbol!.toUpperCase()
       : ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"].find((name) =>
           `${candidate.instrument.symbol} ${candidate.instrument.name}`.toUpperCase().includes(name),
         )!;
+    const expiry = Date.parse(`${candidate.instrument.expiry}T23:59:59+05:30`);
+    if (expiry !== nearestExpiryByUnderlying.get(key)) continue;
     const previous = bestByUnderlying.get(key);
     if (!previous || candidate.score > previous.score) bestByUnderlying.set(key, candidate);
   }

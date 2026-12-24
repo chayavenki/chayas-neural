@@ -56,7 +56,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore, type NeuralNetworkCoreProps } from "./components/NeuralNetworkCore";
-import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, isPaperContractExpired, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 import { evaluateIctStructure, PaperTradeStructureLearner } from "./agents/ictStructureEngine";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
@@ -296,7 +296,9 @@ function App() {
   const [paperMarketPositions, setPaperMarketPositions] = useState<PaperMarketPosition[]>([]);
   const [paperMarketHydratedUid, setPaperMarketHydratedUid] = useState("");
   const [closedPaperMarketTrades, setClosedPaperMarketTrades] = useState<ClosedPaperMarketTrade[]>([]);
+  const [marketRealizedPnl, setMarketRealizedPnl] = useState(0);
   const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);
+  const paperWalletPayloadRef = useRef<Record<string, unknown> | null>(null);
   const paperStructureLearnerRef = useRef(new PaperTradeStructureLearner());
   const paperStructureTrainedIdsRef = useRef(new Set<string>());
   const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
@@ -399,7 +401,7 @@ function App() {
   const openRisk = positions.reduce((total, position) => total + position.risk, 0)
     + paperMarketPositions.reduce((total, position) => total + position.risk, 0);
   const openUnrealizedPnl = positions.reduce((total, pos) => total + (pos.currentPrice - pos.entry) * pos.quantity, 0);
-  const marketPaperRealizedPnl = closedPaperMarketTrades.reduce((total, trade) => total + trade.pnl, 0);
+  const marketPaperRealizedPnl = marketRealizedPnl;
   const marketPaperUnrealizedPnl = paperMarketPositions.reduce((total, pos) => total + (pos.currentPrice - pos.entry) * pos.quantity * (pos.side === "LONG" ? 1 : -1), 0);
   const deployedCapital = positions.reduce((total, pos) => total + pos.entry * pos.quantity, 0)
     + paperMarketPositions.reduce((total, pos) => total + pos.entry * pos.quantity * (pos.group === "commodity" ? 0.2 : 1), 0);
@@ -849,12 +851,14 @@ function App() {
     const uid = status?.authenticated ? status.user?.uid : "";
     if (!uid) {
       paperMarketHydratedUidRef.current = "";
+      paperWalletPayloadRef.current = null;
       setPaperMarketHydratedUid("");
       return;
     }
     if (paperMarketHydratedUidRef.current === uid) return;
     let cancelled = false;
     paperMarketHydratedUidRef.current = "";
+    paperWalletPayloadRef.current = null;
     paperMarketPositionsRef.current = [];
     setPaperMarketPositions([]);
     setPositions([]);
@@ -869,27 +873,53 @@ function App() {
             closedTrades?: ClosedOptionTrade[];
             marketPositions?: PaperMarketPosition[];
             marketClosedTrades?: ClosedPaperMarketTrade[];
+            marketRealizedPnl?: number;
             realizedPnl?: number;
             realizedLoss?: number;
+            clientSavedAt?: number;
           } | null;
           sessionDate: string;
         }>("/api/paper-trading/state");
         if (cancelled) return;
         if (result.state) {
           const wallet = result.state;
-          const safeIndexPositions = (wallet.positions ?? []).filter((position) => position?.mode === "PAPER"
+          // A refresh can happen before the debounced Firestore write completes.
+          // Prefer a newer browser snapshot, but only when its timestamp is newer
+          // than the last snapshot acknowledged by the server.
+          let localMarketWallet: { positions?: PaperMarketPosition[]; closedTrades?: ClosedPaperMarketTrade[]; realizedPnl?: number; savedAt?: number } = {};
+          let localIndexWallet: { positions?: AutoOptionPosition[]; closedTrades?: ClosedOptionTrade[]; realizedPnl?: number; realizedLoss?: number; savedAt?: number } = {};
+          try {
+            const marketRaw = window.localStorage.getItem(`chayas_market_paper_v1_${uid}`);
+            const indexRaw = window.localStorage.getItem(`chayas_paper_wallet_v1_${uid}`);
+            if (marketRaw) localMarketWallet = JSON.parse(marketRaw);
+            if (indexRaw) localIndexWallet = JSON.parse(indexRaw);
+          } catch { /* Invalid local cache is ignored; Firestore remains authoritative. */ }
+          const localSavedAt = Math.max(Number(localMarketWallet.savedAt) || 0, Number(localIndexWallet.savedAt) || 0);
+          const useNewerLocalSnapshot = localSavedAt > (Number(wallet.clientSavedAt) || 0);
+          const restoredWallet = useNewerLocalSnapshot ? {
+            ...wallet,
+            positions: Array.isArray(localIndexWallet.positions) ? localIndexWallet.positions : wallet.positions,
+            closedTrades: Array.isArray(localIndexWallet.closedTrades) ? localIndexWallet.closedTrades : wallet.closedTrades,
+            marketPositions: Array.isArray(localMarketWallet.positions) ? localMarketWallet.positions : wallet.marketPositions,
+            marketClosedTrades: Array.isArray(localMarketWallet.closedTrades) ? localMarketWallet.closedTrades : wallet.marketClosedTrades,
+            marketRealizedPnl: Number.isFinite(localMarketWallet.realizedPnl) ? localMarketWallet.realizedPnl : wallet.marketRealizedPnl,
+            realizedPnl: Number.isFinite(localIndexWallet.realizedPnl) ? localIndexWallet.realizedPnl : wallet.realizedPnl,
+            realizedLoss: Number.isFinite(localIndexWallet.realizedLoss) ? localIndexWallet.realizedLoss : wallet.realizedLoss,
+          } : wallet;
+          const safeIndexPositions = (restoredWallet.positions ?? []).filter((position) => position?.mode === "PAPER"
             && Number.isFinite(position.entry) && Number.isFinite(position.activeStop)
             && Number.isFinite(position.activeTarget) && position.quantity > 0);
-          const safeMarketPositions = (wallet.marketPositions ?? []).filter((position) => position
+          const safeMarketPositions = (restoredWallet.marketPositions ?? []).filter((position) => position
             && ["CE", "PE"].includes(position.optionType) && position.quantity > 0);
           setPositions(safeIndexPositions);
           positionsRef.current = safeIndexPositions;
-          setClosedTrades((wallet.closedTrades ?? []).slice(0, 500));
+          setClosedTrades((restoredWallet.closedTrades ?? []).slice(0, 500));
           setPaperMarketPositions(safeMarketPositions);
           paperMarketPositionsRef.current = safeMarketPositions;
-          setClosedPaperMarketTrades((wallet.marketClosedTrades ?? []).slice(0, 500));
-          setRealizedPnl(Number.isFinite(wallet.realizedPnl) ? wallet.realizedPnl! : 0);
-          setRealizedLoss(Number.isFinite(wallet.realizedLoss) ? wallet.realizedLoss! : 0);
+          setClosedPaperMarketTrades((restoredWallet.marketClosedTrades ?? []).slice(0, 500));
+          setMarketRealizedPnl(Number.isFinite(restoredWallet.marketRealizedPnl) ? restoredWallet.marketRealizedPnl! : (restoredWallet.marketClosedTrades ?? []).reduce((sum, trade) => sum + trade.pnl, 0));
+          setRealizedPnl(Number.isFinite(restoredWallet.realizedPnl) ? restoredWallet.realizedPnl! : 0);
+          setRealizedLoss(Number.isFinite(restoredWallet.realizedLoss) ? restoredWallet.realizedLoss! : 0);
           restoredFromServer = true;
         }
       } catch {
@@ -908,11 +938,12 @@ function App() {
           }
           const savedMarketRaw = window.localStorage.getItem(`chayas_market_paper_v1_${uid}`);
           if (savedMarketRaw) {
-            const marketWallet = JSON.parse(savedMarketRaw) as { positions?: PaperMarketPosition[]; closedTrades?: ClosedPaperMarketTrade[] };
+            const marketWallet = JSON.parse(savedMarketRaw) as { positions?: PaperMarketPosition[]; closedTrades?: ClosedPaperMarketTrade[]; realizedPnl?: number };
             const safeMarketPositions = (marketWallet.positions ?? []).filter((position) => position && ["CE", "PE"].includes(position.optionType));
             setPaperMarketPositions(safeMarketPositions);
             paperMarketPositionsRef.current = safeMarketPositions;
             setClosedPaperMarketTrades((marketWallet.closedTrades ?? []).slice(0, 500));
+            setMarketRealizedPnl(Number.isFinite(marketWallet.realizedPnl) ? marketWallet.realizedPnl! : (marketWallet.closedTrades ?? []).reduce((sum, trade) => sum + trade.pnl, 0));
           }
           const savedWalletRaw = window.localStorage.getItem(`chayas_paper_wallet_v1_${uid}`);
           if (savedWalletRaw) {
@@ -946,16 +977,19 @@ function App() {
     if (!uid || paperMarketHydratedUid !== uid) return;
     const payload = {
       sessionDate: getIndiaDateKey(),
+      clientSavedAt: Date.now(),
       positions: positions.filter((position) => position.mode === "PAPER"),
       closedTrades: closedTrades.slice(0, 500),
       marketPositions: paperMarketPositions,
       marketClosedTrades: closedPaperMarketTrades.slice(0, 500),
+      marketRealizedPnl,
       realizedPnl,
       realizedLoss,
     };
+    paperWalletPayloadRef.current = payload;
     try {
-      window.localStorage.setItem(`chayas_market_paper_v1_${uid}`, JSON.stringify({ positions: paperMarketPositions, closedTrades: closedPaperMarketTrades.slice(0, 500) }));
-      window.localStorage.setItem(`chayas_paper_wallet_v1_${uid}`, JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 500), positions: payload.positions }));
+      window.localStorage.setItem(`chayas_market_paper_v1_${uid}`, JSON.stringify({ positions: paperMarketPositions, closedTrades: closedPaperMarketTrades.slice(0, 500), realizedPnl: marketRealizedPnl, savedAt: payload.clientSavedAt }));
+      window.localStorage.setItem(`chayas_paper_wallet_v1_${uid}`, JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 500), positions: payload.positions, savedAt: payload.clientSavedAt }));
     } catch { /* Browser cache is optional; Firestore is authoritative. */ }
     const timer = window.setTimeout(() => {
       void api("/api/paper-trading/state", { method: "PUT", body: JSON.stringify(payload) }).catch(async (error) => {
@@ -977,9 +1011,27 @@ function App() {
         }
         setPageError(error instanceof Error ? "Paper wallet sync failed: " + error.message : "Paper wallet sync failed.");
       });
-    }, 1200);
+    }, 250);
     return () => window.clearTimeout(timer);
-  }, [closedPaperMarketTrades, closedTrades, paperMarketHydratedUid, paperMarketPositions, positions, realizedLoss, realizedPnl, status?.authenticated, status?.user?.uid]);
+  }, [closedPaperMarketTrades, closedTrades, marketRealizedPnl, paperMarketHydratedUid, paperMarketPositions, positions, realizedLoss, realizedPnl, status?.authenticated, status?.user?.uid]);
+
+  // Flush the latest wallet snapshot during refresh/navigation; the debounced save
+  // remains the normal path, while keepalive protects trades made just before refresh.
+  useEffect(() => {
+    const flushPaperWallet = () => {
+      const payload = paperWalletPayloadRef.current;
+      if (!payload) return;
+      void fetch("/api/paper-trading/state", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => { /* The next authenticated load still restores the server wallet. */ });
+    };
+    window.addEventListener("pagehide", flushPaperWallet);
+    return () => window.removeEventListener("pagehide", flushPaperWallet);
+  }, []);
 
   // Close paper positions once at the IST date boundary. The server also performs this
   // rollover on the first request after midnight, so sleeping browsers cannot lose it.
@@ -1022,6 +1074,7 @@ function App() {
         setPaperMarketPositions([]);
         paperMarketPositionsRef.current = [];
         setClosedPaperMarketTrades((current) => [...closed, ...current].slice(0, 500));
+        setMarketRealizedPnl((current) => Number((current + closed.reduce((sum, trade) => sum + trade.pnl, 0)).toFixed(2)));
       }
       setRealizedLoss(0);
       setMessage("IST daily paper session closed at 12:00 AM. Open paper positions were recorded in history.");
@@ -1806,6 +1859,12 @@ function App() {
         const newlyClosed: ClosedPaperMarketTrade[] = [];
 
         for (const position of openBefore) {
+          if (isPaperContractExpired(position.expiry)) {
+            const exitPrice = Number.isFinite(position.currentPrice) && position.currentPrice > 0 ? position.currentPrice : position.entry;
+            const pnl = Number(((exitPrice - position.entry) * position.quantity * (position.side === "LONG" ? 1 : -1)).toFixed(2));
+            newlyClosed.push({ ...position, currentPrice: exitPrice, exitPrice, pnl, exitReason: "EXPIRED_CONTRACT", closedAt: Date.now() });
+            continue;
+          }
           const liveQuote = quotesMap[position.instrumentKey];
           // Missing/stale quotes are not exit prices. Keep the position open until
           // a fresh broker quote can confirm a stop or target crossing.
@@ -1820,21 +1879,21 @@ function App() {
         }
 
         if (newlyClosed.length > 0) {
-          setClosedPaperMarketTrades((current) => [...newlyClosed, ...current].slice(0, 100));
+          setClosedPaperMarketTrades((current) => [...newlyClosed, ...current].slice(0, 500));
+          setMarketRealizedPnl((current) => Number((current + newlyClosed.reduce((sum, trade) => sum + trade.pnl, 0)).toFixed(2)));
           for (const trade of newlyClosed) {
-            setMessage(`PAPER ${trade.exitReason === "TARGET" ? "target reached" : "stop loss"}: ${trade.symbol} ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`);
+            setMessage(`PAPER ${trade.exitReason === "TARGET" ? "target reached" : trade.exitReason === "EXPIRED_CONTRACT" ? "contract expired" : "stop loss"}: ${trade.symbol} ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`);
             pushNeuralEvent({
               tag: "TRADE",
               symbol: trade.symbol,
-              headline: `Paper ${trade.exitReason === "TARGET" ? "target hit" : "stop hit"} · ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`,
+              headline: `Paper ${trade.exitReason === "TARGET" ? "target hit" : trade.exitReason === "EXPIRED_CONTRACT" ? "contract expired" : "stop hit"} · ${trade.pnl >= 0 ? "+" : ""}₹${fmtPrice(trade.pnl)}`,
               detail: `${trade.group === "stocks" ? "NSE/BSE stock options" : "MCX commodity options"} · ${trade.optionType} · ${trade.side} · ${trade.quantity} qty`,
             });
           }
         }
 
         if (isPaperSessionOpen()) {
-          const realized = closedPaperMarketTrades.reduce((sum, trade) => sum + trade.pnl, 0)
-            + newlyClosed.reduce((sum, trade) => sum + trade.pnl, 0);
+          const realized = marketRealizedPnl + newlyClosed.reduce((sum, trade) => sum + trade.pnl, 0);
           let deployed = nextOpen.reduce((sum, pos) => sum + pos.entry * pos.quantity * (pos.group === "commodity" ? 0.2 : 1), 0);
           for (const instrument of candidates) {
             if (nextOpen.some((pos) => pos.instrumentKey === instrument.instrumentKey)
@@ -1941,7 +2000,7 @@ function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, paperMarketHydratedUid, pushNeuralEvent, realizedPnl, status?.authenticated, status?.user?.uid]);
+  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketRealizedPnl, marketSession.isLive, paperMarketHydratedUid, pushNeuralEvent, realizedPnl, status?.authenticated, status?.user?.uid]);
 
   useEffect(() => {
     if (!status?.authenticated || positions.length === 0) return;
@@ -2653,6 +2712,12 @@ function App() {
                     {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length} OPEN · PAPER ONLY
                   </span>
                 </div>
+                <div className="paper-wallet-strip" aria-label="Shared paper trading account">
+                  <div><span>START CAPITAL</span><b>₹{INITIAL_PAPER_BALANCE.toLocaleString("en-IN")}</b></div>
+                  <div><span>SHARED ACCOUNT BALANCE</span><b>₹{fmtPrice(paperBalance)}</b></div>
+                  <div><span>AVAILABLE CAPITAL</span><b>₹{fmtPrice(availablePaperCapital)}</b></div>
+                  <div><span>NET P&amp;L</span><b className={totalPaperGain >= 0 ? "positive" : "negative"}>{totalPaperGain >= 0 ? "+" : ""}₹{fmtPrice(totalPaperGain)}</b></div>
+                </div>
                 {paperMarketPositions.filter((item) => item.group === (page === "stocks" ? "stocks" : "commodity")).length === 0 ? (
                   <div className="empty-positions">
                     No active trades. The scanner ranks liquid contracts using live OI change and volume, then requires fresh quotes, 5-minute price structure and an agreeing daily trend. Missing OI or history blocks entry.
@@ -2695,13 +2760,13 @@ function App() {
                 {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length > 0 && (
                   <>
                     <div className="panel-head">
-                      <div><h3>Completed Paper Trades</h3><span className="panel-subtitle">Stop-loss and target exits</span></div>
+                      <div><h3>Paper Trade History</h3><span className="panel-subtitle">Latest 50 shown · {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).length} saved · up to 500 retained per account</span></div>
                     </div>
-                    <div className="position-list">
-                      {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 20).map((trade) => (
+                    <div className="position-list paper-history-list">
+                      {closedPaperMarketTrades.filter((trade) => trade.group === (page === "stocks" ? "stocks" : "commodity")).slice(0, 50).map((trade) => (
                         <div className="position-row option-pos-row" key={trade.id}>
                           <div><b>{trade.symbol}</b><small className="muted"> PAPER · {trade.optionType} {trade.strikePrice ? fmtPrice(trade.strikePrice) : ""} · {trade.side} · {trade.quantity} qty</small></div>
-                          <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : "STOP LOSS"}</span>
+                          <span className="tag-neutral">{trade.exitReason === "TARGET" ? "TARGET HIT" : trade.exitReason === "DAILY_SESSION_CLOSE" ? "DAILY CLOSE" : trade.exitReason === "EXPIRED_CONTRACT" ? "CONTRACT EXPIRED" : "STOP LOSS"}</span>
                           <span>Entry ₹{fmtPrice(trade.entry)}</span>
                           <span>Exit ₹{fmtPrice(trade.exitPrice)}</span>
                           <span className={trade.pnl >= 0 ? "positive" : "negative"}><b>{trade.pnl >= 0 ? "+" : ""}₹{fmtPrice(trade.pnl)}</b></span>
