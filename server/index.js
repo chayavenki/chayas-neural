@@ -889,20 +889,22 @@ async function getInstrumentCatalog(group, query = "") {
     }).filter(Boolean);
   }
   if (group === "commodity-futures") {
-    const products = new Set(["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"]);
+    // Discover every MCX futures underlying in the current instrument master.
+    // For each product, expose only its nearest contract that has not expired.
     const nextByProduct = new Map();
     for (const row of rows) {
       if (row.segment !== "MCX_FO" || String(row.instrument_type).toUpperCase() !== "FUT") continue;
-      const product = String(row.underlying_symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const product = String(row.underlying_symbol ?? row.trading_symbol ?? "")
+        .toUpperCase().replace(/[^A-Z0-9]/g, "");
       const expiry = instrumentExpiryMs(row.expiry);
-      if (!products.has(product) || !Number.isFinite(expiry) || expiry <= now) continue;
+      if (!product || !Number.isFinite(expiry) || expiry <= now) continue;
       const current = nextByProduct.get(product);
       if (!current || expiry < instrumentExpiryMs(current.expiry)) nextByProduct.set(product, row);
     }
-    return [...products].map((product) => {
-      const row = nextByProduct.get(product);
-      return row ? normalizeInstrument(row, "commodity") : null;
-    }).filter(Boolean);
+    return [...nextByProduct.values()]
+      .sort((left, right) => String(left.underlying_symbol ?? left.trading_symbol ?? "")
+        .localeCompare(String(right.underlying_symbol ?? right.trading_symbol ?? "")))
+      .map((row) => normalizeInstrument(row, "commodity"));
   }
   if (group === "commodity") {
     // MCX_FO + CE/PE is the complete commodity-options universe.
@@ -910,8 +912,8 @@ async function getInstrumentCatalog(group, query = "") {
     return rows
       .filter((row) => row.segment === "MCX_FO"
         && ["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
-        && Number(row.expiry) > now)
-      .sort((left, right) => Number(left.expiry) - Number(right.expiry))
+        && instrumentExpiryMs(row.expiry) > now)
+      .sort((left, right) => instrumentExpiryMs(left.expiry) - instrumentExpiryMs(right.expiry))
       .slice(0, 300)
       .map((row) => normalizeInstrument(row, "commodity"));
   }
@@ -2340,11 +2342,13 @@ async function serveApi(request, response, url) {
     const authorized = await getAuthorizedKeys([instrumentKey]);
     if (authorized.length !== 1) return sendJson(response, 400, { error: "Instrument key is not in the current Upstox instrument master." });
     const master = await fetchInstrumentMaster();
+    const underlying = master.find((item) => item.instrument_key === instrumentKey);
+    const optionSegments = underlying?.segment === "MCX_FO" ? ["MCX_FO"] : ["NSE_FO", "BSE_FO"];
     const expiries = [...new Set(master
       .filter((item) => item.underlying_key === instrumentKey
-        && ["NSE_FO", "BSE_FO"].includes(item.segment)
-        && Number(item.expiry) > Date.now())
-      .map((item) => new Date(Number(item.expiry)).toISOString().slice(0, 10)))]
+        && optionSegments.includes(item.segment)
+        && instrumentExpiryMs(item.expiry) > Date.now())
+      .map((item) => new Date(instrumentExpiryMs(item.expiry)).toISOString().slice(0, 10)))]
       .sort();
     if (expiries.length === 0) {
       return sendJson(response, 404, { error: "No active option expiries for this underlying were found in the Upstox instrument master." });
@@ -2377,16 +2381,18 @@ async function serveApi(request, response, url) {
     }
     const master = await fetchInstrumentMaster();
     const now = Date.now();
+    const underlying = master.find((item) => item.instrument_key === underlyingKey);
+    const optionSegments = underlying?.segment === "MCX_FO" ? ["MCX_FO"] : ["NSE_FO", "BSE_FO"];
     const candidates = master.filter((item) => item.underlying_key === underlyingKey
-      && ["NSE_FO", "BSE_FO"].includes(item.segment)
-      && item.instrument_type === optionType
-      && Number(item.expiry) > now
+      && optionSegments.includes(item.segment)
+      && String(item.instrument_type).toUpperCase() === optionType
+      && instrumentExpiryMs(item.expiry) > now
       && Number.isFinite(Number(item.strike_price)));
     if (candidates.length === 0) {
       return sendJson(response, 404, { error: "No active option contracts found for this underlying." });
     }
-    const nearestExpiry = Math.min(...candidates.map((item) => Number(item.expiry)));
-    const expiryContracts = candidates.filter((item) => Number(item.expiry) === nearestExpiry);
+    const nearestExpiry = Math.min(...candidates.map((item) => instrumentExpiryMs(item.expiry)));
+    const expiryContracts = candidates.filter((item) => instrumentExpiryMs(item.expiry) === nearestExpiry);
     expiryContracts.sort((left, right) => Math.abs(Number(left.strike_price) - spot) - Math.abs(Number(right.strike_price) - spot));
     const chosen = expiryContracts[0];
     const contract = {
