@@ -2246,13 +2246,15 @@ function App() {
               </div>
             </div>
 
-            <section className="instrument-strip" aria-label="Instruments">
-              {page === "stocks" && <label className="instrument-search"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search stock options (e.g. RELIANCE, TCS)" aria-label="Search NSE/BSE stock options" /></label>}
-              {filteredInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
-              {catalogLoading && <span className="empty-search">Loading instruments…</span>}
-              {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No matching option contracts found.</span>}
-            </section>
+            {page === "equity" && (
+              <section className="instrument-strip" aria-label="Index instruments">
+                {filteredInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
+                {catalogLoading && <span className="empty-search">Loading indices…</span>}
+                {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No index instruments found.</span>}
+              </section>
+            )}
 
+            {page === "equity" && (
             <section className="instrument-summary">
               <div className="instrument-title">
                 <div className="symbol-badge">{activeInstrument?.symbol?.slice(0, 2) ?? "—"}</div>
@@ -2271,6 +2273,7 @@ function App() {
                 <Stat label="VOLUME" value={quote?.volume === null || quote?.volume === undefined ? "—" : fmtCompact(quote.volume)} />
               </div>
             </section>
+            )}
 
             {(page === "stocks" || page === "commodity") && (
               <section className="panel positions-panel" aria-label="Stock and commodity paper trades">
@@ -2341,6 +2344,7 @@ function App() {
               liveExecutionActive={Boolean(liveUpstoxTrading && status.upstoxConnected)}
             />
 
+            {page === "equity" && (
             <section className="panel unified-algo-panel" aria-label="Algo and Paper Trade">
               <div className="algo-live-header">
                 <div className="algo-live-title">
@@ -2469,6 +2473,7 @@ function App() {
                 })}
               </div>
             </section>
+            )}
 
             {page === "equity" && (
             <section className="panel positions-panel">
