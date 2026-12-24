@@ -1886,7 +1886,7 @@ async function serveApi(request, response, url) {
     const accessRequest = await initiateUpstoxAccessRequest(session, request, { force: true });
     const message = accessRequest.notifierMismatch
       ? `Approval prompt sent, but Upstox My Apps has Notifier URL set to ${accessRequest.registeredNotifierUrl}. Update it to ${accessRequest.expectedNotifierUrl} or use Sign in with Upstox OAuth.`
-      : "Approval prompt sent to your Upstox mobile app and WhatsApp. Approve it with your Upstox PIN to connect automatically.";
+      : "Approval notification sent. Complete Sign in with Upstox OAuth in this Chayas session to securely connect your account.";
     return sendJson(response, 200, {
       requested: true,
       ...accessRequest,
