@@ -2127,29 +2127,6 @@ function App() {
           )}
         </nav>
         <div className="sidebar-spacer" />
-        <button
-          type="button"
-          className="account-mini account-mini-button"
-          onClick={() => setShowProfile(true)}
-          aria-label="View user profile and role details"
-        >
-          <div className="avatar">
-            {(status.user?.photoURL || firebaseAuth?.currentUser?.photoURL) ? (
-              <img
-                src={status.user?.photoURL ?? firebaseAuth?.currentUser?.photoURL ?? ""}
-                alt={status.user?.displayName ?? status.user?.email ?? "Profile"}
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              String(status.user?.displayName || status.profile?.user_name || status.user?.email || "A").slice(0, 1).toUpperCase()
-            )}
-          </div>
-          <div className="account-mini-text">
-            <b>{status.user?.displayName ?? status.profile?.user_name ?? status.user?.email ?? "Account"}</b>
-            <small>{isAdminUser ? "Admin" : "User"} · Profile ↗</small>
-          </div>
-          <span className="status-dot online" />
-        </button>
         <button className="sidebar-logout" onClick={() => void logout()}>Sign out</button>
         <div className="sidebar-foot">{liveUpstoxTrading && status.upstoxConnected ? "Upstox live algo enabled" : "₹5.00L Paper · Auto 1:3+"}</div>
       </aside>
