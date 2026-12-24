@@ -49,7 +49,6 @@ let instrumentsCacheTime = 0;
 const profileCache = new Map();
 const marketClients = new Set();
 const loginAttempts = new Map();
-const runtimeFallbackSecret = randomBytes(32).toString("base64url");
 const orderUpdates = [];
 const maxOrderUpdates = 200;
 const upstoxAutoTokens = globalThis.__chayasUpstoxAutoTokens ?? (globalThis.__chayasUpstoxAutoTokens = new Map());
@@ -402,9 +401,10 @@ function safeEqual(left, right) {
 }
 
 function signingSecret() {
-  const value = process.env.APP_SESSION_SECRET && process.env.APP_SESSION_SECRET.length >= 32
-    ? process.env.APP_SESSION_SECRET
-    : runtimeFallbackSecret;
+  const value = typeof process.env.APP_SESSION_SECRET === "string"
+    ? process.env.APP_SESSION_SECRET.trim()
+    : "";
+  if (value.length < 32) return null;
   return createHash("sha256").update(value).digest();
 }
 
@@ -512,6 +512,7 @@ function appNotReadyReason() {
   const required = ["projectId", "apiKey", "authDomain", "appId"];
   const missing = required.filter((key) => !cfg[key]);
   if (missing.length > 0) return `Missing Firebase configuration: ${missing.join(", ")}.`;
+  if (!signingSecret()) return "APP_SESSION_SECRET must be configured with at least 32 characters.";
   return null;
 }
 
