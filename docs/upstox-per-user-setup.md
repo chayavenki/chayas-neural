@@ -10,7 +10,8 @@ Chayas uses one registered Upstox OAuth application, but each Chayas member must
    - `chayas-upstox-client-id`
    - `chayas-upstox-client-secret`
 4. Bind those secrets to Cloud Run as `UPSTOX_CLIENT_ID` and `UPSTOX_CLIENT_SECRET` (or configure equivalent secure runtime secret references).
-5. Each user signs into Chayas, opens Connect Upstox, and authorizes their own account on Upstox. Chayas never asks users to enter their Upstox password, PIN, or TOTP.
+5. Each user signs into Chayas, opens Connect Upstox, and completes the Upstox OAuth sign-in in that same browser session. Chayas never asks users to enter their Upstox password, PIN, or TOTP.
+6. The notifier webhook cannot securely identify which Chayas UID initiated a broker authorization. It must never bind an access token to pending users; it is informational only. OAuth callback is the supported per-user token-binding path.
 6. Users should expect to reconnect when Upstox access tokens expire. Upstox documents the standard access-token expiry at 3:30 AM IST the following day.
 
 ## Market-data isolation
