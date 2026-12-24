@@ -14,6 +14,7 @@ import {
   fmtPrice,
   formatTime,
   type Candle,
+  type EngineLoopTelemetry,
   type Instrument,
   type MarketGroup,
   type OptionLeg,
@@ -53,11 +54,20 @@ import {
   type PreparedIndexStrategy,
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
-import { NeuralNetworkCore } from "./components/NeuralNetworkCore";
+import { NeuralNetworkCore, type NeuralNetworkCoreProps } from "./components/NeuralNetworkCore";
 import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
+
+const createEmptyEngineLoop = (): EngineLoopTelemetry => ({
+  phase: "WAITING",
+  cycleCount: 0,
+  lastCycleAt: null,
+  universeCount: 0,
+  candidateCount: 0,
+  lastError: "",
+});
 type Profile = {
   user_name?: string;
   user_id?: string;
@@ -284,6 +294,11 @@ function App() {
   const [marketSession, setMarketSession] = useState<IndianMarketSession>(() => getIndianMarketSession());
   const [candlesLoadedCount, setCandlesLoadedCount] = useState(0);
   const [totalLabeledTicks, setTotalLabeledTicks] = useState(0);
+  const [engineLoops, setEngineLoops] = useState<Record<MarketGroup, EngineLoopTelemetry>>({
+    equity: createEmptyEngineLoop(),
+    stocks: createEmptyEngineLoop(),
+    commodity: createEmptyEngineLoop(),
+  });
   const [realizedLoss, setRealizedLoss] = useState(0);
   const [realizedPnl, setRealizedPnl] = useState(0);
   const socketRef = useRef<WebSocket | null>(null);
@@ -515,6 +530,7 @@ function App() {
     setNeuralEvents([]);
     setCandlesLoadedCount(0);
     setTotalLabeledTicks(0);
+    setEngineLoops({ equity: createEmptyEngineLoop(), stocks: createEmptyEngineLoop(), commodity: createEmptyEngineLoop() });
     setRealizedLoss(0);
     setRealizedPnl(0);
     setLiveUpstoxTrading(false);
@@ -1323,6 +1339,10 @@ function App() {
     let disposed = false;
 
     const evaluateAllIndices = async () => {
+      setEngineLoops((current) => ({
+        ...current,
+        equity: { ...current.equity, phase: "ANALYZING", universeCount: groupInstruments.equity.length, lastError: "" },
+      }));
       const sessionNow = getIndianMarketSession();
       const nextDecisions: Record<string, InterModelDecision> = {};
       for (const indexItem of groupInstruments.equity) {
@@ -1475,7 +1495,21 @@ function App() {
           openingIndexRef.current.delete(indexItem.instrumentKey);
         }
       }
-      if (!disposed) setIndexDecisions(nextDecisions);
+      if (!disposed) {
+        setIndexDecisions(nextDecisions);
+        setEngineLoops((current) => ({
+          ...current,
+          equity: {
+            ...current.equity,
+            phase: "IDLE",
+            cycleCount: current.equity.cycleCount + 1,
+            lastCycleAt: Date.now(),
+            universeCount: groupInstruments.equity.length,
+            candidateCount: Object.values(nextDecisions).filter((decision) => decision.action !== "HOLD").length,
+            lastError: "",
+          },
+        }));
+      }
     };
 
     void evaluateAllIndices();
@@ -1521,12 +1555,25 @@ function App() {
     const scanCashAndCommodity = async () => {
       if (paperMarketScanInFlightRef.current) return;
       paperMarketScanInFlightRef.current = true;
+      let cycleError = "";
+      let rankedCandidateCount = 0;
       const universe = (currentGroup === "stocks" || currentGroup === "commodity")
         ? activeInstruments.filter((item) => item.optionType === "CE" || item.optionType === "PE").slice(0, 300)
         : [];
+      setEngineLoops((current) => ({
+        ...current,
+        [currentGroup]: { ...current[currentGroup], phase: "SCANNING", universeCount: universe.length, lastError: "" },
+      }));
       const openBefore = paperMarketPositionsRef.current;
       const keys = [...new Set([...universe.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
-      if (keys.length === 0) { paperMarketScanInFlightRef.current = false; return; }
+      if (keys.length === 0) {
+        setEngineLoops((current) => ({
+          ...current,
+          [currentGroup]: { ...current[currentGroup], phase: "WAITING", universeCount: universe.length, candidateCount: 0 },
+        }));
+        paperMarketScanInFlightRef.current = false;
+        return;
+      }
       try {
         const quotesMap: Record<string, Quote> = {};
         // Upstox quote endpoint accepts at most 100 instruments per request.
@@ -1537,6 +1584,11 @@ function App() {
           if (disposed) return;
         }
         const candidates = rankOpenInterestContracts(universe, quotesMap, currentGroup as "stocks" | "commodity", 10);
+        rankedCandidateCount = candidates.length;
+        setEngineLoops((current) => ({
+          ...current,
+          [currentGroup]: { ...current[currentGroup], phase: "ANALYZING", universeCount: universe.length, candidateCount: rankedCandidateCount },
+        }));
         const nextOpen: PaperMarketPosition[] = [];
         const newlyClosed: ClosedPaperMarketTrade[] = [];
 
@@ -1636,9 +1688,22 @@ function App() {
 
         if (!disposed) setPaperMarketPositions(nextOpen);
       } catch (error) {
-        if (!disposed) setPageError(error instanceof Error ? error.message : "Could not scan stock and commodity paper trades.");
+        cycleError = error instanceof Error ? error.message : "Could not scan stock and commodity paper trades.";
+        if (!disposed) setPageError(cycleError);
       } finally {
         paperMarketScanInFlightRef.current = false;
+        if (!disposed) setEngineLoops((current) => ({
+          ...current,
+          [currentGroup]: {
+            ...current[currentGroup],
+            phase: cycleError ? "ERROR" : "IDLE",
+            cycleCount: current[currentGroup].cycleCount + 1,
+            lastCycleAt: Date.now(),
+            universeCount: universe.length,
+            candidateCount: rankedCandidateCount,
+            lastError: cycleError,
+          },
+        }));
       }
     };
 
@@ -2237,6 +2302,26 @@ function App() {
             onConnect={() => setShowConnect(true)}
             onNavigate={choosePage}
             onRefreshStatus={() => void refreshStatus(true, false)}
+            neuralCoreProps={{
+              marketSession,
+              strategies: preparedStrategies,
+              decisions: indexDecisions,
+              totalIndexCount: groupInstruments.equity.length,
+              candlesLoadedCount,
+              totalLabeledTicks,
+              openPositionsCount: positions.length,
+              paperBalance,
+              liveExecutionActive: Boolean(liveUpstoxTrading && status.upstoxConnected),
+              marketGroup: "equity",
+              engineLoops,
+              feedStatus,
+              authenticated: Boolean(status.authenticated),
+              upstoxConnected: Boolean(status.upstoxConnected),
+              quoteFresh,
+              instrumentCount: groupInstruments.equity.length,
+              modelCount: modelSetRef.current.size,
+              marketOpenPositionsCount: paperMarketPositions.filter((item) => item.group === "stocks" || item.group === "commodity").length,
+            }}
           />
         ) : (
           <div className="content">
@@ -2361,6 +2446,15 @@ function App() {
               openPositionsCount={positions.length}
               paperBalance={paperBalance}
               liveExecutionActive={Boolean(liveUpstoxTrading && status.upstoxConnected)}
+              marketGroup={currentGroup}
+              engineLoops={engineLoops}
+              feedStatus={feedStatus}
+              authenticated={Boolean(status.authenticated)}
+              upstoxConnected={Boolean(status.upstoxConnected)}
+              quoteFresh={Boolean(quote && Date.now() - quote.receivedAt < 60_000)}
+              instrumentCount={activeInstruments.length}
+              modelCount={modelSetRef.current.size}
+              marketOpenPositionsCount={paperMarketPositions.filter((item) => item.group === currentGroup).length}
             />
 
             {page === "equity" && (
@@ -2843,8 +2937,10 @@ function HomePage({
   onConnect,
   onNavigate,
   onRefreshStatus,
+  neuralCoreProps,
 }: {
   status: AppStatus;
+  neuralCoreProps: NeuralNetworkCoreProps;
   positions: AutoOptionPosition[];
   paperBalance: number;
   totalPaperGain: number;
@@ -2866,6 +2962,7 @@ function HomePage({
   const approvalPending = !status.upstoxConnected && accessReq?.status === "pending";
   return <div className="content home-content">
     <div className="page-heading"><div><div className="eyebrow">YOUR TRADING WORKSPACE</div><h1>{profile?.user_name ? `Welcome, ${profile.user_name}` : status.user?.displayName ? `Welcome, ${status.user.displayName}` : "Account overview"}</h1><p>{status.user?.email ?? "Signed in with Google."}{status.user?.role === "admin" ? " · Administrator session" : ""} ₹5,00,000 Paper Options engine &amp; Neural Core ready; connect Upstox to enable live broker algo execution.</p></div><button className="primary-button" onClick={onConnect}>{status.upstoxConnected ? "Upstox Account" : approvalPending ? "Approval status" : "Connect Upstox"} <span>→</span></button></div>
+    <NeuralNetworkCore {...neuralCoreProps} />
     {status.user?.role === "admin" && (
       <section className="panel admin-shortcut">
         <div>
