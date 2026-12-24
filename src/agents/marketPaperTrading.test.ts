@@ -19,3 +19,17 @@ testCase("timestamp expiry is compared directly", () => {
   assert.equal(isPaperContractExpired(new Date(expiry).toISOString(), expiry - 1), false);
   assert.equal(isPaperContractExpired(new Date(expiry).toISOString(), expiry + 1), true);
 });
+
+testCase("MCX Natural Gas expiry uses the exchange close, not midnight", () => {
+  const beforeWinterClose = Date.parse("2026-12-25T23:50:00+05:30");
+  const afterWinterClose = Date.parse("2026-12-25T23:56:00+05:30");
+  assert.equal(isPaperContractExpired("2026-12-25", beforeWinterClose, "commodity"), false);
+  assert.equal(isPaperContractExpired("2026-12-25", afterWinterClose, "commodity"), true);
+});
+
+testCase("equity option expiry closes after the NSE session", () => {
+  const beforeClose = Date.parse("2026-12-25T15:25:00+05:30");
+  const afterClose = Date.parse("2026-12-25T15:31:00+05:30");
+  assert.equal(isPaperContractExpired("2026-12-25", beforeClose, "stocks"), false);
+  assert.equal(isPaperContractExpired("2026-12-25", afterClose, "stocks"), true);
+});
