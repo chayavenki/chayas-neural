@@ -39,6 +39,7 @@ import {
   buildIndexOptionTradePlan,
   evaluateOptionPositionLifecycle,
   getIndianMarketSession,
+  getIndianCommodityMarketSession,
   INITIAL_PAPER_BALANCE,
   InterModelBus,
   INTERNAL_DAILY_LOSS_LIMIT,
@@ -319,6 +320,7 @@ function App() {
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
   const [, setNeuralEvents] = useState<NeuralTelemetryEvent[]>([]);
   const [marketSession, setMarketSession] = useState<IndianMarketSession>(() => getIndianMarketSession());
+  const [commodityMarketSession, setCommodityMarketSession] = useState<IndianMarketSession>(() => getIndianCommodityMarketSession());
   const [candlesLoadedCount, setCandlesLoadedCount] = useState(0);
   const [totalLabeledTicks, setTotalLabeledTicks] = useState(0);
   const [engineLoops, setEngineLoops] = useState<Record<MarketGroup, EngineLoopTelemetry>>({
@@ -366,6 +368,7 @@ function App() {
   candlesRef.current = candles;
   const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
   const activeInstruments = groupInstruments[currentGroup];
+  const displayMarketSession = currentGroup === "commodity" ? commodityMarketSession : marketSession;
   const activeInstrument = useMemo(
     () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
     [activeInstruments, selectedKey],
@@ -831,7 +834,10 @@ function App() {
 
   // Live Indian market hours ticker (re-evaluates every 15s for 09:15–15:30 IST transition)
   useEffect(() => {
-    const syncSession = () => setMarketSession(getIndianMarketSession());
+    const syncSession = () => {
+      setMarketSession(getIndianMarketSession());
+      setCommodityMarketSession(getIndianCommodityMarketSession());
+    };
     syncSession();
     const timer = window.setInterval(syncSession, 15_000);
     return () => window.clearInterval(timer);
@@ -2416,7 +2422,7 @@ function App() {
           </nav>
           <div className="top-actions">
             <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`} title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}><span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span><span>{theme === "light" ? "Dark" : "Light"} mode</span></button>
-            <span className={`feed-pill ${marketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {marketSession.isLive ? liveBadge : marketSession.statusLabel}</span>
+            <span className={`feed-pill ${displayMarketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {displayMarketSession.isLive ? liveBadge : displayMarketSession.statusLabel}</span>
             <span className="market-time">{marketSession.istTimeLabel}</span>
             <button type="button" className="profile-topbar-btn" onClick={() => setShowProfile(true)} aria-label="Open user profile">
               <span className="profile-topbar-avatar" aria-hidden="true">
@@ -2709,7 +2715,7 @@ function App() {
             )}
 
             <NeuralNetworkCore
-              marketSession={marketSession}
+              marketSession={displayMarketSession}
               strategies={preparedStrategies}
               decisions={indexDecisions}
               totalIndexCount={groupInstruments.equity.length}

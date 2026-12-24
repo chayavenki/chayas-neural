@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import testCase from "node:test";
 import { evaluateIctStructure, PaperTradeStructureLearner } from "./ictStructureEngine.ts";
+import { getIndianCommodityMarketSession } from "./modelOrchestrator.ts";
 
 function bullishSweepCandles() {
   const candles = Array.from({ length: 34 }, (_, index) => {
@@ -51,4 +52,18 @@ testCase("paper learner updates only from valid closed-trade outcomes", () => {
   assert.equal(learner.snapshot().wins, 1);
   learner.observe([1, 2], -500);
   assert.equal(learner.snapshot().samples, 1);
+});
+
+
+testCase("MCX scheduled session uses extended evening hours in winter", () => {
+  const session = getIndianCommodityMarketSession(Date.parse("2026-11-02T18:10:00.000Z")); // 23:40 IST
+  assert.equal(session.isLive, true);
+  assert.equal(session.nextOpenLabel, "Closes at 23:55 IST");
+});
+
+testCase("MCX scheduled session uses summer close and excludes weekends", () => {
+  const summerEvening = getIndianCommodityMarketSession(Date.parse("2026-07-06T18:10:00.000Z")); // 23:40 IST
+  const sunday = getIndianCommodityMarketSession(Date.parse("2026-07-05T05:00:00.000Z")); // Sunday 10:30 IST
+  assert.equal(summerEvening.isLive, false);
+  assert.equal(sunday.isLive, false);
 });
