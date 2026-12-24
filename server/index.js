@@ -1225,7 +1225,7 @@ async function serveApi(request, response, url) {
       }
       return sendJson(response, 200, { state, sessionDate: currentDay });
     }
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 900_000);
     if (!body || body.sessionDate !== currentDay) {
       return sendJson(response, 409, { error: "Paper-trading state belongs to a different IST trading day. Refresh and retry." });
     }
