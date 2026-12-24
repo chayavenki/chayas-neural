@@ -53,7 +53,6 @@ const orderUpdates = [];
 const maxOrderUpdates = 200;
 const upstoxAutoTokens = globalThis.__chayasUpstoxAutoTokens ?? (globalThis.__chayasUpstoxAutoTokens = new Map());
 const pendingUpstoxRequests = globalThis.__chayasPendingUpstoxRequests ?? (globalThis.__chayasPendingUpstoxRequests = new Map());
-const pendingOAuthStates = globalThis.__chayasPendingOAuthStates ?? (globalThis.__chayasPendingOAuthStates = new Map());
 let lastUpstoxNotifierMeta = globalThis.__chayasLastUpstoxNotifierMeta ?? null;
 const upstoxAutoRequestCooldownMs = 15 * 60 * 1000;
 const upstoxManualRequestCooldownMs = 5 * 1000;
@@ -1016,24 +1015,12 @@ async function upstoxJson(path, token, options = {}) {
   return result;
 }
 
-function prunePendingOAuthStates(now = Date.now()) {
-  for (const [key, entry] of pendingOAuthStates.entries()) {
-    if (!entry || entry.expiresAt <= now) pendingOAuthStates.delete(key);
-  }
-  while (pendingOAuthStates.size > 200) {
-    const oldest = pendingOAuthStates.keys().next().value;
-    if (!oldest) break;
-    pendingOAuthStates.delete(oldest);
-  }
-}
-
 function createPendingOAuthAttempt(session, redirectUri) {
+  const secret = signingSecret();
+  if (!secret) throw new Error("Application session signing is not configured.");
   const now = Date.now();
-  prunePendingOAuthStates(now);
-  const state = randomBytes(32).toString("base64url");
   const nonce = randomBytes(32).toString("base64url");
-  const nonceHash = createHash("sha256").update(nonce).digest("hex");
-  pendingOAuthStates.set(state, {
+  const payload = Buffer.from(JSON.stringify({
     session: {
       uid: session.uid,
       email: session.email ?? null,
@@ -1041,23 +1028,34 @@ function createPendingOAuthAttempt(session, redirectUri) {
       role: session.role,
       phoneNumber: session.phoneNumber ?? null,
     },
-    nonceHash,
+    nonceHash: createHash("sha256").update(nonce).digest("hex"),
     redirectUri,
     createdAt: now,
     expiresAt: now + oauthStateTtlMs,
-  });
-  return { state, nonce };
+  })).toString("base64url");
+  const signature = createHmac("sha256", secret).update(`upstox-oauth:${payload}`).digest("base64url");
+  return { state: `${payload}.${signature}`, nonce };
 }
 
 function consumePendingOAuthAttempt(state, nonceCookieValue) {
-  if (typeof state !== "string" || !state) return null;
-  const entry = pendingOAuthStates.get(state);
-  pendingOAuthStates.delete(state);
-  if (!entry || entry.expiresAt <= Date.now()) return null;
-  if (typeof nonceCookieValue !== "string" || !nonceCookieValue) return null;
-  const providedHash = createHash("sha256").update(nonceCookieValue).digest("hex");
-  if (!safeEqual(providedHash, entry.nonceHash)) return null;
-  return entry;
+  const secret = signingSecret();
+  if (!secret || typeof state !== "string" || !state || typeof nonceCookieValue !== "string" || !nonceCookieValue) return null;
+  const [payload, signature, extra] = state.split(".");
+  if (!payload || !signature || extra) return null;
+  const expected = createHmac("sha256", secret).update(`upstox-oauth:${payload}`).digest("base64url");
+  if (!safeEqual(signature, expected)) return null;
+  try {
+    const entry = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (!entry || !entry.session || typeof entry.session.uid !== "string" || !entry.session.uid
+      || !["admin", "user"].includes(entry.session.role)
+      || !Number.isSafeInteger(entry.expiresAt) || entry.expiresAt <= Date.now()
+      || typeof entry.nonceHash !== "string" || !entry.nonceHash) return null;
+    const providedHash = createHash("sha256").update(nonceCookieValue).digest("hex");
+    if (!safeEqual(providedHash, entry.nonceHash)) return null;
+    return entry;
+  } catch {
+    return null;
+  }
 }
 
 function escapeHtmlText(value) {
