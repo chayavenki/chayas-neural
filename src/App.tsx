@@ -262,6 +262,7 @@ function App() {
   const [positions, setPositions] = useState<AutoOptionPosition[]>([]);
   const [closedTrades, setClosedTrades] = useState<ClosedOptionTrade[]>([]);
   const [paperMarketPositions, setPaperMarketPositions] = useState<PaperMarketPosition[]>([]);
+  const [paperMarketHydratedUid, setPaperMarketHydratedUid] = useState("");
   const [closedPaperMarketTrades, setClosedPaperMarketTrades] = useState<ClosedPaperMarketTrade[]>([]);
   const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);
   const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
@@ -823,11 +824,11 @@ function App() {
   // Persist independent cash-equity and MCX paper positions/history
   useEffect(() => {
     const uid = status?.authenticated ? status.user?.uid : "";
-    if (!uid || paperMarketHydratedUidRef.current !== uid) return;
+    if (!uid || paperMarketHydratedUid !== uid) return;
     try {
       window.localStorage.setItem(`chayas_market_paper_v1_${uid}`, JSON.stringify({ positions: paperMarketPositions, closedTrades: closedPaperMarketTrades.slice(0, 100) }));
     } catch { /* Ignore local storage quota errors */ }
-  }, [closedPaperMarketTrades, paperMarketPositions, status?.authenticated, status?.user?.uid]);
+  }, [closedPaperMarketTrades, paperMarketHydratedUid, paperMarketPositions, status?.authenticated, status?.user?.uid]);
 
   // Persist paper wallet realized P&L and closed trade history
   useEffect(() => {
@@ -1578,7 +1579,7 @@ function App() {
     };
 
     void scanCashAndCommodity();
-    const timer = window.setInterval(() => { void scanCashAndCommodity(); }, 20_000);
+    const timer = window.setInterval(() => { void scanCashAndCommodity(); }, 3_000);
     return () => {
       disposed = true;
       window.clearInterval(timer);
