@@ -866,6 +866,7 @@ function normalizeInstrument(item, group) {
     name: item.name || item.short_name || symbol,
     group,
     exchange: typeof item.exchange === "string" ? item.exchange : "",
+    segment: typeof item.segment === "string" ? item.segment : "",
     lotSize: Number(item.lot_size) || 1,
     expiry: Number.isFinite(Number(item.expiry)) ? new Date(Number(item.expiry)).toISOString().slice(0, 10) : undefined,
     optionType: ["CE", "PE"].includes(String(item.instrument_type).toUpperCase()) ? String(item.instrument_type).toUpperCase() : undefined,
@@ -909,13 +910,21 @@ async function getInstrumentCatalog(group, query = "") {
       .filter((row) => {
         const underlying = equityByKey.get(row.underlying_key);
         if (!underlying) return false;
+        const underlyingSymbol = String(underlying.trading_symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const underlyingName = String(underlying.name ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const isIndexUnderlying = indexAliases.some((alias) => {
+          const aliasSymbol = alias.symbol.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          const aliasName = alias.name.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          return underlyingSymbol === aliasSymbol || underlyingName === aliasName;
+        });
+        if (isIndexUnderlying) return false;
         if (!normalizedQuery) return true;
         return `${underlying.trading_symbol} ${underlying.name} ${row.trading_symbol} ${row.name}`
           .toLowerCase().includes(normalizedQuery);
       })
       .sort((left, right) => Number(left.expiry) - Number(right.expiry))
       .slice(0, 300)
-      .map((row) => normalizeInstrument(row, "stocks"));
+      .map((row) => ({ ...normalizeInstrument(row, "stocks"), underlyingSymbol: equityByKey.get(row.underlying_key)?.trading_symbol ?? "" }));
   }
   if (group === "all") {
     return [
