@@ -1015,9 +1015,10 @@ function App() {
       socketRef.current = socket;
       socket.onopen = async () => {
         retryDelay = 1000;
-        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
         try {
-          await Promise.all(keys.map((key) => loadTickModel(key)));
+          await Promise.all(modelKeys.map((key) => loadTickModel(key)));
           if (disposed || socket.readyState !== WebSocket.OPEN) return;
           socket.send(JSON.stringify({ type: "subscribe", keys }));
         } catch (error) {
@@ -1108,9 +1109,7 @@ function App() {
                 return tickBucket === lastBucket ? [...current.slice(0, -1), updated] : [...current, updated];
               });
             }
-            if (groupInstruments.equity.some((item) => item.instrumentKey === instrumentKey)) {
-              setIndexQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
-            }
+            setIndexQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
           }
         } catch {
           setFeedStatus("error");
@@ -1134,7 +1133,7 @@ function App() {
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [activeInstrument, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
+  }, [activeInstrument, activeInstruments, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
 
   useEffect(() => {
     if (!showChain || !activeInstrument || !status?.upstoxConnected) return;
