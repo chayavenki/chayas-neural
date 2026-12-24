@@ -1925,27 +1925,21 @@ async function serveApi(request, response, url) {
     const expiresAt = parseUpstoxExpiryMs(
       payload?.expires_at ?? payload?.expiry ?? body?.expires_at ?? body?.expiry,
     );
-    const boundIdentities = [];
-    for (const [uid, pending] of pendingUpstoxRequests.entries()) {
-      // The notifier token belongs only to the Chayas UID that initiated this
-      // particular approval request; never infer ownership from email or phone.
-      if (pending.status === "pending" && pending.uid === uid) {
-        pending.status = "approved";
-        pending.error = null;
-        boundIdentities.push({ uid });
-        profileCache.delete(uid);
-      }
-    }
-    for (const identity of boundIdentities) {
-      storeUpstoxAutoToken(identity, accessToken, expiresAt, profile);
-    }
+    // The notifier payload identifies the Upstox app, not the Chayas UID that
+    // initiated authorization. Never bind its token to pending users: doing so
+    // can leak one user's broker credentials into another user's session.
     lastUpstoxNotifierMeta = {
       receivedAt: Date.now(),
       expiresAt,
       userId: sanitizeShortString(profile.user_id, 64),
     };
     globalThis.__chayasLastUpstoxNotifierMeta = lastUpstoxNotifierMeta;
-    return sendJson(response, 200, { received: true, status: "approved", expiresAt });
+    return sendJson(response, 202, {
+      received: true,
+      connected: false,
+      message: "Notifier received. Complete Upstox OAuth sign-in from your own Chayas session to securely bind your account.",
+      expiresAt,
+    });
   }
   if (url.pathname === "/api/webhooks/upstox/postback" && request.method === "POST") {
     const expectedToken = process.env.UPSTOX_POSTBACK_TOKEN?.trim();
