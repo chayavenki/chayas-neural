@@ -28,8 +28,8 @@ function nthSunday(year: number, month: number, nth: number) {
 
 function isUsDaylightSaving(now: Date) {
   const year = now.getUTCFullYear();
-  const marchStart = Date.UTC(year, 2, nthSunday(year, 2, 2), 8);
-  const novemberEnd = Date.UTC(year, 10, nthSunday(year, 10, 1), 7);
+  const marchStart = Date.UTC(year, 2, nthSunday(year, 2, 2), 7);
+  const novemberEnd = Date.UTC(year, 10, nthSunday(year, 10, 1), 6);
   return now.getTime() >= marchStart && now.getTime() < novemberEnd;
 }
 
