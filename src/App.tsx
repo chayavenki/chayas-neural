@@ -1403,6 +1403,8 @@ function App() {
         exitOrderId,
         openedAt: position.openedAt,
         closedAt: Date.now(),
+        modelContext: position.modelContext,
+        modelReview: position.modelReview ?? "UNREVIEWED",
       };
       cooldownUntilRef.current.set(position.underlyingKey, Date.now() + 30_000);
       setPositions((current) => current.filter((item) => item.id !== position.id));
@@ -2382,6 +2384,12 @@ function App() {
           <HomePage
             status={status}
             positions={positions}
+            closedTrades={closedTrades}
+            closedPaperMarketTrades={closedPaperMarketTrades}
+            onReviewTrade={(source, id, review) => {
+              if (source === "index") setClosedTrades((current) => current.map((trade) => trade.id === id ? { ...trade, modelReview: review } : trade));
+              else setClosedPaperMarketTrades((current) => current.map((trade) => trade.id === id ? { ...trade, modelReview: review } : trade));
+            }}
             paperBalance={paperBalance}
             totalPaperGain={totalPaperGain}
             marketSession={marketSession}
@@ -3017,6 +3025,9 @@ function AdminPage({
 function HomePage({
   status,
   positions,
+  closedTrades,
+  closedPaperMarketTrades,
+  onReviewTrade,
   paperBalance,
   totalPaperGain,
   marketSession,
@@ -3034,6 +3045,9 @@ function HomePage({
   status: AppStatus;
   neuralCoreProps: NeuralNetworkCoreProps;
   positions: AutoOptionPosition[];
+  closedTrades: ClosedOptionTrade[];
+  closedPaperMarketTrades: ClosedPaperMarketTrade[];
+  onReviewTrade: (source: "index" | "market", id: string, review: "VALIDATED" | "MODEL_MISTAKE") => void;
   paperBalance: number;
   totalPaperGain: number;
   marketSession: IndianMarketSession;
@@ -3049,6 +3063,11 @@ function HomePage({
 }) {
   const profile = status.profile;
   const equityFunds = status.funds?.equity;
+  const history = [
+    ...closedTrades.map((trade) => ({ id: trade.id, source: "index" as const, group: "Index", symbol: trade.tradingSymbol, side: trade.optionType, quantity: trade.quantity, entry: trade.entry, exitPrice: trade.exitPrice, pnl: trade.pnl, reason: trade.exitReason, openedAt: trade.openedAt, closedAt: trade.closedAt, modelContext: trade.modelContext, review: trade.modelReview ?? "UNREVIEWED" })),
+    ...closedPaperMarketTrades.map((trade) => ({ id: trade.id, source: "market" as const, group: trade.group === "stocks" ? "Stock Options" : "Commodity Options", symbol: trade.symbol, side: trade.side + " " + trade.optionType, quantity: trade.quantity, entry: trade.entry, exitPrice: trade.exitPrice, pnl: trade.pnl, reason: trade.exitReason, openedAt: trade.openedAt, closedAt: trade.closedAt, modelContext: trade.modelContext, review: trade.modelReview ?? "UNREVIEWED" })),
+  ].sort((left, right) => right.closedAt - left.closedAt).slice(0, 200);
+
   const commodityFunds = status.funds?.commodity;
   const accessReq = status.upstoxAccessRequest;
   const approvalPending = !status.upstoxConnected && accessReq?.status === "pending";
@@ -3082,6 +3101,19 @@ function HomePage({
       </div>
     </section>
     <section className="panel home-market"><div className="panel-head"><div><h3>Indian market watch</h3><span className="panel-subtitle">Live index quotes feeding the internal 5-index neural strategy loop</span></div><button className="text-button" onClick={() => onNavigate("equity")}>Open Equity &amp; Neural Workspace →</button></div><div className="home-market-grid">{instruments.map((item) => {const quote = quotes?.[item.instrumentKey]; return <div className="home-market-card" key={item.instrumentKey}><span>{item.symbol}</span><b>{quote ? `₹${fmtPrice(quote.lastPrice)}` : "—"}</b><small>{quote ? formatTime(quote.lastTradeTime ?? quote.receivedAt) + " IST" : "Loading quote…"}</small></div>;})}</div>{instruments.length === 0 && <div className="empty-positions">Loading Indian index watch…</div>}</section>
+    <section className="panel history-panel" aria-label="Historical paper trades">
+      <div className="panel-head"><div><h3>Main Historical Trades</h3><span className="panel-subtitle">Index, stock options and commodity options · model evidence and outcome review</span></div><span className="position-count">{history.length} RECORDED</span></div>
+      <p className="history-review-note">Review closed trades to flag model mistakes. Saved labels and entry-time model evidence are retained for historical strategy validation; they do not silently retrain the live model.</p>
+      {history.length === 0 ? <div className="empty-positions">Closed trades will appear here across all trading tabs. Open paper positions stay separate until stop, target or IST midnight close.</div> : <div className="history-trade-list">
+        {history.map((trade) => <article className="history-trade-row" key={trade.source + ":" + trade.id}>
+          <div className="history-trade-main"><b>{trade.symbol}</b><span>{trade.group} · {trade.side} · {trade.quantity} qty</span><small>{new Date(trade.closedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST · {trade.reason}</small></div>
+          <div className="history-trade-prices"><span>Entry ₹{fmtPrice(trade.entry)}</span><span>Exit ₹{fmtPrice(trade.exitPrice)}</span></div>
+          <b className={trade.pnl >= 0 ? "positive" : "negative"}>{trade.pnl >= 0 ? "+" : ""}₹{fmtPrice(trade.pnl)}</b>
+          <div className="history-trade-review"><span className={trade.review === "MODEL_MISTAKE" ? "negative" : trade.review === "VALIDATED" ? "positive" : "muted"}>{trade.review === "MODEL_MISTAKE" ? "MODEL MISTAKE" : trade.review === "VALIDATED" ? "VALIDATED" : "UNREVIEWED"}</span><button type="button" className="text-button" onClick={() => onReviewTrade(trade.source, trade.id, "VALIDATED")}>Model correct</button><button type="button" className="text-button" onClick={() => onReviewTrade(trade.source, trade.id, "MODEL_MISTAKE")}>Model mistake</button></div>
+          {trade.modelContext && <details className="history-model-evidence"><summary>Entry-time model evidence</summary>{trade.source === "index" ? <p>{trade.modelContext.reason} · {trade.modelContext.agreementLabel} · {trade.modelContext.combinationsMatched}/{trade.modelContext.combinationsEvaluated} combinations · confidence {(trade.modelContext.confidence * 100).toFixed(1)}%</p> : <p>{trade.modelContext.signal} · neural {trade.modelContext.neuralUpProbability === null ? "—" : (trade.modelContext.neuralUpProbability * 100).toFixed(1) + "%"} · logistic {trade.modelContext.logisticUpProbability === null ? "—" : (trade.modelContext.logisticUpProbability * 100).toFixed(1) + "%"} · labels {trade.modelContext.labeledSamples} · OI {trade.modelContext.openInterest ?? "—"} · previous OI {trade.modelContext.previousOpenInterest ?? "—"} · volume {trade.modelContext.volume ?? "—"} · daily trend {trade.modelContext.dailyTrendConfirmed ? "confirmed" : "not confirmed"}</p>}</details>}
+        </article>)}
+      </div>}
+    </section>
     <section className="panel onboarding-panel"><div className="onboarding-icon">ⓘ</div><div><h3>Historical Strategy Preparation &amp; Live-Hours Auto Trading</h3><p>Outside market hours, internal models analyze historical candles across NIFTY, SENSEX, BANKNIFTY, MIDCPNIFTY, and FINNIFTY and safely store multi-combination strategies. Once NSE/BSE markets open (Mon–Fri, 09:15–15:30 IST), models evaluate all live combinations and automatically take 1:3+ index option trades on your ₹5,00,000 paper balance (or real Upstox account when enabled).</p></div></section>
   </div>;
 }
