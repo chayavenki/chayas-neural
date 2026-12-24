@@ -170,7 +170,7 @@ export function getIndianMarketSession(now = Date.now()): IndianMarketSession {
   const isWeekend = weekday === "Sat" || weekday === "Sun";
   const openMinute = 9 * 60 + 15; // 09:15 IST
   const preOpenMinute = 9 * 60; // 09:00 IST
-  const closeMinute = 15 * 60 + 30; // 15:30 IST
+  const closeMinute = 15 * 60 + 45; // NSE derivatives normal close 15:45 IST
 
   if (!isWeekend && totalMinutes >= openMinute && totalMinutes < closeMinute) {
     return {
@@ -180,7 +180,7 @@ export function getIndianMarketSession(now = Date.now()): IndianMarketSession {
       istTimeLabel,
       istDateKey,
       statusLabel: "MARKET LIVE · AUTO TRADING",
-      nextOpenLabel: "Closes at 15:30 IST",
+      nextOpenLabel: "Closes at 15:45 IST",
     };
   }
 
