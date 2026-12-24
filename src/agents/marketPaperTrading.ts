@@ -172,12 +172,28 @@ export function rankOpenInterestContracts(
     return [{ instrument, score, oiChange: oi - previousOi }];
   });
 
+  // Never let an older-but-still-listed expiry win merely because its OI is higher.
+  // Restrict each underlying/product to its nearest valid expiry first, then rank liquidity.
+  const nearestExpiryByUnderlying = new Map<string, number>();
+  for (const candidate of eligible) {
+    const key = group === "stocks" ? candidate.instrument.underlyingSymbol!.toUpperCase()
+      : ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"].find((name) =>
+          `${candidate.instrument.symbol} ${candidate.instrument.name}`.toUpperCase().includes(name),
+        )!;
+    const expiry = Date.parse(`${candidate.instrument.expiry}T23:59:59+05:30`);
+    const previousExpiry = nearestExpiryByUnderlying.get(key);
+    if (Number.isFinite(expiry) && (previousExpiry === undefined || expiry < previousExpiry)) {
+      nearestExpiryByUnderlying.set(key, expiry);
+    }
+  }
   const bestByUnderlying = new Map<string, (typeof eligible)[number]>();
   for (const candidate of eligible) {
     const key = group === "stocks" ? candidate.instrument.underlyingSymbol!.toUpperCase()
       : ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"].find((name) =>
           `${candidate.instrument.symbol} ${candidate.instrument.name}`.toUpperCase().includes(name),
         )!;
+    const expiry = Date.parse(`${candidate.instrument.expiry}T23:59:59+05:30`);
+    if (expiry !== nearestExpiryByUnderlying.get(key)) continue;
     const previous = bestByUnderlying.get(key);
     if (!previous || candidate.score > previous.score) bestByUnderlying.set(key, candidate);
   }
