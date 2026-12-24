@@ -925,8 +925,24 @@ function App() {
       window.localStorage.setItem(`chayas_paper_wallet_v1_${uid}`, JSON.stringify({ realizedPnl, realizedLoss, closedTrades: closedTrades.slice(0, 500), positions: payload.positions }));
     } catch { /* Browser cache is optional; Firestore is authoritative. */ }
     const timer = window.setTimeout(() => {
-      void api("/api/paper-trading/state", { method: "PUT", body: JSON.stringify(payload) }).catch((error) => {
-        setPageError(error instanceof Error ? `Paper wallet sync failed: ${error.message}` : "Paper wallet sync failed.");
+      void api("/api/paper-trading/state", { method: "PUT", body: JSON.stringify(payload) }).catch(async (error) => {
+        if (error instanceof ApiError && error.status === 409) {
+          try {
+            const latest = await api<{ state: { positions?: AutoOptionPosition[]; closedTrades?: ClosedOptionTrade[]; marketPositions?: PaperMarketPosition[]; marketClosedTrades?: ClosedPaperMarketTrade[]; realizedPnl?: number; realizedLoss?: number } | null; sessionDate: string }>("/api/paper-trading/state");
+            if (latest.state) {
+              const indexOpen = (latest.state.positions ?? []).filter((position) => position?.mode === "PAPER");
+              const marketOpen = (latest.state.marketPositions ?? []).filter((position) => position && ["CE", "PE"].includes(position.optionType));
+              setPositions(indexOpen); positionsRef.current = indexOpen;
+              setClosedTrades((latest.state.closedTrades ?? []).slice(0, 500));
+              setPaperMarketPositions(marketOpen); paperMarketPositionsRef.current = marketOpen;
+              setClosedPaperMarketTrades((latest.state.marketClosedTrades ?? []).slice(0, 500));
+              setRealizedPnl(latest.state.realizedPnl ?? 0); setRealizedLoss(latest.state.realizedLoss ?? 0);
+              paperSessionDateRef.current = latest.sessionDate;
+            }
+          } catch { setPageError("The previous IST paper session could not be rolled over yet. Refresh the workspace to recover the saved wallet."); }
+          return;
+        }
+        setPageError(error instanceof Error ? "Paper wallet sync failed: " + error.message : "Paper wallet sync failed.");
       });
     }, 1200);
     return () => window.clearTimeout(timer);
