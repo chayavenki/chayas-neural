@@ -2443,6 +2443,7 @@ function App() {
               </div>
             </section>
 
+            {page === "equity" && (
             <section className="panel positions-panel">
               <div className="panel-head">
                 <div>
@@ -2494,6 +2495,7 @@ function App() {
                 </div>
               )}
             </section>
+            )}
 
             {closedTrades.length > 0 && (
               <section className="panel positions-panel">
