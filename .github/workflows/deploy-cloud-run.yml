@@ -1,0 +1,104 @@
+name: Deploy to Cloud Run
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: chayas-cloud-run-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check deployment credentials
+        id: config
+        shell: bash
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          APP_SESSION_SECRET: ${{ secrets.APP_SESSION_SECRET }}
+        run: |
+          if [[ -n "$GCP_WIF_PROVIDER" && -n "$GCP_SERVICE_ACCOUNT" && ${#APP_SESSION_SECRET} -ge 32 ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Cloud Run deploy skipped. Configure GCP_WIF_PROVIDER, GCP_SERVICE_ACCOUNT, and APP_SESSION_SECRET in GitHub Actions secrets."
+          fi
+
+      - name: Authenticate to Google Cloud
+        if: steps.config.outputs.configured == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        if: steps.config.outputs.configured == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Create or rotate application session secret
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'chayas-518219' }}
+          APP_SESSION_SECRET: ${{ secrets.APP_SESSION_SECRET }}
+        run: |
+          if gcloud secrets describe chayas-app-session-secret --project "$PROJECT_ID" >/dev/null 2>&1; then
+            printf '%s' "$APP_SESSION_SECRET" | gcloud secrets versions add chayas-app-session-secret --data-file=- --project "$PROJECT_ID"
+          else
+            printf '%s' "$APP_SESSION_SECRET" | gcloud secrets create chayas-app-session-secret --replication-policy=automatic --data-file=- --project "$PROJECT_ID"
+          fi
+
+      - name: Deploy service
+        if: steps.config.outputs.configured == 'true'
+        id: deploy
+        shell: bash
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'chayas-518219' }}
+          REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
+          SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'chayas-neural' }}
+          RUNTIME_SERVICE_ACCOUNT: ${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
+        run: |
+          args=(
+            "$SERVICE"
+            --source .
+            --project "$PROJECT_ID"
+            --region "$REGION"
+            --allow-unauthenticated
+            --port 8080
+            --max-instances 1
+            --timeout 3600
+            --set-env-vars "NODE_ENV=production,FIREBASE_PROJECT_ID=chayas-518219"
+            --set-secrets "APP_SESSION_SECRET=chayas-app-session-secret:latest"
+            --quiet
+          )
+          if [[ -n "$RUNTIME_SERVICE_ACCOUNT" ]]; then
+            args+=(--service-account="$RUNTIME_SERVICE_ACCOUNT")
+          fi
+          gcloud run deploy "${args[@]}"
+          service_url="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"
+          gcloud run services update "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --update-env-vars "APP_BASE_URL=$service_url" --quiet
+          echo "service_url=$service_url" >> "$GITHUB_OUTPUT"
+
+      - name: Deployment summary
+        if: always()
+        env:
+          CONFIGURED: ${{ steps.config.outputs.configured }}
+          SERVICE_URL: ${{ steps.deploy.outputs.service_url }}
+        run: |
+          if [[ "$CONFIGURED" != "true" ]]; then
+            echo "Cloud Run deployment was not attempted because GitHub deployment secrets are not configured."
+          elif [[ -n "$SERVICE_URL" ]]; then
+            echo "Deployed Cloud Run service: $SERVICE_URL"
+          fi
