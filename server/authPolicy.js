@@ -2,7 +2,7 @@ import { parsePhoneNumberFromString } from "libphonenumber-js";
 
 export const ADMIN_EMAIL = "venki.chaya@gmail.com";
 export const ADMIN_PHONE = "+919966691023";
-export const SESSION_LIFETIME_MS = 60 * 60 * 1000;
+export const SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 export function normalizePhoneNumber(value, defaultCountry = "IN") {
   if (typeof value !== "string") return null;
@@ -46,11 +46,10 @@ export function nextIndiaMidnight(now = Date.now()) {
   return nextDayUtc - 330 * 60 * 1000;
 }
 
-export function sessionExpiry(now, authTimeSeconds, tokenExpirySeconds) {
+export function sessionExpiry(now, authTimeSeconds) {
   return Math.min(
     now + SESSION_LIFETIME_MS,
     authTimeSeconds * 1000 + SESSION_LIFETIME_MS,
-    tokenExpirySeconds * 1000,
     nextIndiaMidnight(now),
   );
 }
