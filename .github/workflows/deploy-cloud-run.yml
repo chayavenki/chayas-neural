@@ -81,6 +81,8 @@ jobs:
             --max-instances 1
             --timeout 3600
             --update-env-vars "NODE_ENV=production,FIREBASE_PROJECT_ID=chayas-518219"
+            --remove-env-vars "UPSTOX_ANALYTICS_TOKEN"
+            --remove-secrets "UPSTOX_ANALYTICS_TOKEN"
             --update-secrets "APP_SESSION_SECRET=chayas-app-session-secret:latest,UPSTOX_ANALYTICS_TOKEN=UPSTOX_ANALYTICS_TOKEN:1"
             --quiet
           )
