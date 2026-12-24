@@ -2422,7 +2422,7 @@ function App() {
           </nav>
           <div className="top-actions">
             <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`} title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}><span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span><span>{theme === "light" ? "Dark" : "Light"} mode</span></button>
-            <span className={`feed-pill ${marketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {marketSession.isLive ? liveBadge : marketSession.statusLabel}</span>
+            <span className={`feed-pill ${displayMarketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {displayMarketSession.isLive ? liveBadge : displayMarketSession.statusLabel}</span>
             <span className="market-time">{marketSession.istTimeLabel}</span>
             <button type="button" className="profile-topbar-btn" onClick={() => setShowProfile(true)} aria-label="Open user profile">
               <span className="profile-topbar-avatar" aria-hidden="true">
