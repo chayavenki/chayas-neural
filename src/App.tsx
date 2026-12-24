@@ -54,7 +54,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore } from "./components/NeuralNetworkCore";
-import { createPaperMarketPosition, getPaperMarketSignal, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { createPaperMarketPosition, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 import { getSegmentMarketSession } from "./agents/marketSessions";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
@@ -1549,7 +1549,7 @@ function App() {
           }
           const evaluated = updatePaperMarketPosition(position, liveQuote.lastPrice);
           if (evaluated.closed) {
-            if (position.mode === "LIVE_UPSTOX" && liveUpstoxTrading && status?.upstoxConnected) {
+            if (position.mode === "LIVE_UPSTOX" && status?.upstoxConnected && getSegmentMarketSession(position.group, new Date()).isLive) {
               try {
                 const exitOrder = await api<{ orderId: string }>("/api/upstox/order", {
                   method: "POST",
