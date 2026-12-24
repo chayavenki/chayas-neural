@@ -188,13 +188,13 @@ export function normalizeUpstoxCandles(rows, ascending = false) {
   return [...byTime.values()].sort((left, right) => (ascending ? left.time - right.time : right.time - left.time));
 }
 
-async function fetchUpstoxPublicCandleQuote(instrumentKey) {
+async function fetchUpstoxPublicCandleQuote(instrumentKey, token = "") {
   try {
     const toDate = indiaDateString(0);
     const fromDate = indiaDateString(14);
     const [intradayRows, dailyRows] = await Promise.all([
-      fetchUpstoxIntradayCandlesRaw(instrumentKey, "minutes", "1"),
-      fetchUpstoxCandlesRaw(instrumentKey, "days", "1", toDate, fromDate).catch(() => []),
+      fetchUpstoxIntradayCandlesRaw(instrumentKey, "minutes", "1", token),
+      fetchUpstoxCandlesRaw(instrumentKey, "days", "1", toDate, fromDate, token).catch(() => []),
     ]);
     const intraday = normalizeUpstoxCandles(intradayRows);
     const daily = normalizeUpstoxCandles(dailyRows);
@@ -257,7 +257,7 @@ async function fetchUpstoxPublicCandleQuote(instrumentKey) {
   return null;
 }
 
-async function fetchSinglePublicQuote(instrument) {
+async function fetchSinglePublicQuote(instrument, token = "") {
   const key = instrument.instrument_key || instrument.instrumentKey;
   const cached = quoteCache.get(key);
   if (cached && Date.now() - cached.fetchedAt < QUOTE_CACHE_TTL_MS) {
@@ -266,7 +266,7 @@ async function fetchSinglePublicQuote(instrument) {
   const yahooSymbol = resolveYahooSymbol(instrument);
   const providers = {
     yahoo: yahooSymbol ? () => fetchYahooQuote(key, yahooSymbol) : async () => null,
-    upstoxPublic: () => fetchUpstoxPublicCandleQuote(key),
+    upstoxPublic: () => fetchUpstoxPublicCandleQuote(key, token),
   };
   const preferredOrder = String(process.env.MARKET_DATA_PROVIDER_ORDER || "yahoo,upstoxPublic")
     .split(",")
@@ -279,12 +279,12 @@ async function fetchSinglePublicQuote(instrument) {
   return quote;
 }
 
-export async function fetchPublicQuotesForInstruments(instruments) {
+export async function fetchPublicQuotesForInstruments(instruments, token = "") {
   const quotes = {};
   const concurrency = 6;
   for (let index = 0; index < instruments.length; index += concurrency) {
     const batch = instruments.slice(index, index + concurrency);
-    const results = await Promise.all(batch.map((item) => fetchSinglePublicQuote(item)));
+    const results = await Promise.all(batch.map((item) => fetchSinglePublicQuote(item, token)));
     for (const quote of results) {
       if (quote) quotes[quote.instrumentKey] = quote;
     }

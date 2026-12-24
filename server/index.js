@@ -2219,26 +2219,34 @@ async function serveApi(request, response, url) {
     const authorizedInstruments = await getAuthorizedInstruments(requested);
     if (authorizedInstruments.length !== requested.length) return sendJson(response, 400, { error: "One or more instrument keys are not in the current Upstox instrument master." });
     const token = resolveSessionUpstoxToken(request, response);
+    const quotes = {};
     if (token) {
       try {
         const query = new URLSearchParams({ instrument_key: requested.join(",") });
         const result = await upstoxJson(`/v3/market-quote/quotes?${query}`, token);
-        const quotes = {};
+        const requestedByKey = new Map(requested.map((key) => [key.replace(/:/g, "|"), key]));
         for (const [key, quote] of Object.entries(result?.data ?? {})) {
           if (!quote || typeof quote !== "object") continue;
-          const instrumentKey = quote.instrument_token ?? key.replace(":", "|");
+          const responseKey = String(quote.instrument_token || key).replace(/:/g, "|");
+          const instrumentKey = requestedByKey.get(responseKey);
+          if (!instrumentKey) continue;
           const parsed = parseQuote(instrumentKey, quote);
           if (parsed) quotes[instrumentKey] = parsed;
         }
-        if (Object.keys(quotes).length > 0) {
-          return sendJson(response, 200, { quotes, feedSource: "upstox", receivedAt: Date.now() });
-        }
       } catch (error) {
-        console.warn("Authenticated Upstox quotes failed, falling back to public India market feed:", error.message);
+        console.warn("Authenticated Upstox quotes failed, falling back to authenticated candles:", error.message);
       }
     }
-    const quotes = await fetchPublicQuotesForInstruments(authorizedInstruments);
-    return sendJson(response, 200, { quotes, feedSource: "public", receivedAt: Date.now() });
+    const missingInstruments = authorizedInstruments.filter((item) => !quotes[item.instrument_key]);
+    if (missingInstruments.length > 0) {
+      const fallbackQuotes = await fetchPublicQuotesForInstruments(missingInstruments, token ?? "");
+      Object.assign(quotes, fallbackQuotes);
+    }
+    return sendJson(response, 200, {
+      quotes,
+      feedSource: token && Object.keys(quotes).length ? "upstox" : "public",
+      receivedAt: Date.now(),
+    });
   }
   if (url.pathname === "/api/candles" && request.method === "GET") {
     if (!hasAppAccess(request, response)) return;
