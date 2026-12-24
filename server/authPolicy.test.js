@@ -46,16 +46,15 @@ test("IST date and midnight boundaries are calculated across UTC dates", () => {
   assert.equal(indiaDateKey(Date.UTC(2026, 11, 19, 18, 30)), "2026-12-20");
 });
 
-test("session expiry is bounded by one hour, Firebase authentication age, and IST midnight", () => {
+test("session expiry is bounded by one day, Firebase authentication age, and IST midnight", () => {
   const beforeMidnightIst = Date.UTC(2026, 11, 19, 18, 0);
-  const expiresAt = sessionExpiry(beforeMidnightIst, beforeMidnightIst / 1000, beforeMidnightIst / 1000 + 3600);
+  const expiresAt = sessionExpiry(beforeMidnightIst, beforeMidnightIst / 1000);
   assert.equal(expiresAt, Date.UTC(2026, 11, 19, 18, 30));
   assert.equal(
     sessionExpiry(
       Date.UTC(2026, 11, 19, 17, 0),
       Date.UTC(2026, 11, 19, 16, 40) / 1000,
-      Date.UTC(2026, 11, 19, 18, 0) / 1000,
     ),
-    Date.UTC(2026, 11, 19, 17, 40),
+    Date.UTC(2026, 11, 19, 18, 30),
   );
 });
