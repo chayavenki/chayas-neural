@@ -193,7 +193,7 @@ export function NeuralNetworkCore({
                 <span className={state === "ERROR" ? "loop-state-label is-error" : state === "ACTIVE" || state === "RUNNING" ? "loop-state-label is-active" : "loop-state-label"}>{state}</span>
               </div>
               <strong>#{loop.cycleCount.toLocaleString("en-IN")}</strong>
-              <small>{intervals[group]} cadence · {loop.universeCount} instruments · {loop.candidateCount} candidates</small>
+              <small>{intervals[group]} cadence · {loop.universeCount} instruments · {loop.candidateCount} {group === "equity" ? "active signals" : "OI candidates"}</small>
               <small>Last cycle: {lastRun}{!inScope && group !== "equity" ? " · starts on tab" : ""}</small>
               {loop.lastError && <small className="loop-error-text">{loop.lastError}</small>}
             </article>
