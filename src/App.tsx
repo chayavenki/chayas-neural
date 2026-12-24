@@ -388,6 +388,13 @@ function App() {
       };
     });
   }, [currentGroup, paperMarketPositions, closedPaperMarketTrades]);
+  const activeIndexTileInstruments = useMemo(
+    () => groupInstruments.equity.filter((item) =>
+      positions.some((trade) => trade.underlyingKey === item.instrumentKey)
+      || closedTrades.some((trade) => trade.underlyingKey === item.instrumentKey || trade.underlyingSymbol === item.symbol),
+    ),
+    [groupInstruments.equity, positions, closedTrades],
+  );
   const displayMarketSession = currentGroup === "commodity" ? commodityMarketSession : marketSession;
   const activeInstrument = useMemo(
     () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
@@ -2818,7 +2825,7 @@ function App() {
               marketOpenPositionsCount={paperMarketPositions.filter((item) => item.group === currentGroup).length}
             />
 
-            {page === "equity" && (
+            {(page === "equity" || page === "stocks" || page === "commodity") && (
             <section className="panel unified-algo-panel" aria-label="Algo and Paper Trade">
               <div className="algo-live-header">
                 <div className="algo-live-title">
@@ -2857,7 +2864,9 @@ function App() {
 
               {currentGroup === "equity" ? (
               <div className="index-gains-grid live-curved-grid" aria-label="Live per-index profit and loss tiles">
-                {groupInstruments.equity.map((item) => {
+                {activeIndexTileInstruments.length === 0 ? (
+                  <div className="empty-positions">Index tiles appear here after an index paper trade is opened or closed.</div>
+                ) : activeIndexTileInstruments.map((item) => {
                   const idxClosed = closedTrades.filter(
                     (t) => t.underlyingKey === item.instrumentKey || t.underlyingSymbol === item.symbol,
                   );
