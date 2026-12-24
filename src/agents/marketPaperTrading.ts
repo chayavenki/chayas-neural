@@ -16,6 +16,9 @@ export interface PaperMarketPosition {
   target: number;
   risk: number;
   openedAt: number;
+  optionType: "CE" | "PE";
+  strikePrice: number;
+  expiry?: string;
 }
 
 export interface ClosedPaperMarketTrade extends PaperMarketPosition {
@@ -87,6 +90,9 @@ export function createPaperMarketPosition(
     target,
     risk: Number((stopDistance * quantity).toFixed(2)),
     openedAt: Date.now(),
+    optionType: instrument.optionType ?? "CE",
+    strikePrice: instrument.strikePrice ?? 0,
+    expiry: instrument.expiry,
   };
 }
 
