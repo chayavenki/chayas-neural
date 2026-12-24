@@ -1227,7 +1227,7 @@ async function serveApi(request, response, url) {
       };
       const isNewTradingDay = typeof saved.sessionDate === "string" && saved.sessionDate !== currentDay;
       const expiredMarketCloses = state.marketPositions
-        .filter((position) => position?.expiry && instrumentExpiryMs(position.expiry) <= Date.now())
+        .filter((position) => !position?.expiry || !Number.isFinite(instrumentExpiryMs(position.expiry)) || instrumentExpiryMs(position.expiry) <= Date.now())
         .map((position) => {
           // Use the last recorded mark; do not invent an exchange settlement price.
           const exitPrice = Number.isFinite(position.currentPrice) && position.currentPrice > 0 ? position.currentPrice : position.entry;
@@ -1280,6 +1280,7 @@ async function serveApi(request, response, url) {
           marketClosedTrades: [...expiredMarketCloses, ...dailyMarketCloses, ...state.marketClosedTrades].slice(0, 500),
           realizedPnl: Number((state.realizedPnl + dailyIndexCloses.reduce((sum, trade) => sum + trade.pnl, 0)).toFixed(2)),
           realizedLoss: isNewTradingDay ? 0 : state.realizedLoss,
+          clientSavedAt: Date.now(),
         };
         await ref.set({ ...state, sessionDate: currentDay, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       }
