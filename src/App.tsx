@@ -1443,7 +1443,7 @@ function App() {
   // Independent paper-only engine for NSE/BSE cash equities and MCX futures.
   // It never calls the Upstox order endpoint and is separate from index option execution.
   useEffect(() => {
-    if (!status?.authenticated || (currentGroup !== "stocks" && currentGroup !== "commodity") || activeInstruments.length === 0) return;
+    if (!status?.authenticated || ((currentGroup !== "stocks" && currentGroup !== "commodity" || activeInstruments.length === 0) && paperMarketPositionsRef.current.length === 0)) return;
     let disposed = false;
 
     const isPaperSessionOpen = () => {
@@ -1459,7 +1459,7 @@ function App() {
     };
 
     const scanCashAndCommodity = async () => {
-      const candidates = activeInstruments.slice(0, 20);
+      const candidates = currentGroup === "stocks" || currentGroup === "commodity" ? activeInstruments.slice(0, 20) : [];
       const openBefore = paperMarketPositionsRef.current;
       const keys = [...new Set([...candidates.map((item) => item.instrumentKey), ...openBefore.map((item) => item.instrumentKey)])];
       if (keys.length === 0) return;
