@@ -81,7 +81,7 @@ jobs:
             --max-instances 1
             --timeout 3600
             --update-env-vars "NODE_ENV=production,FIREBASE_PROJECT_ID=chayas-518219"
-            --update-secrets "APP_SESSION_SECRET=chayas-app-session-secret:latest"
+            --update-secrets "APP_SESSION_SECRET=chayas-app-session-secret:latest,UPSTOX_ANALYTICS_TOKEN=UPSTOX_ANALYTICS_TOKEN:1"
             --quiet
           )
           if [[ -n "$RUNTIME_SERVICE_ACCOUNT" ]]; then
