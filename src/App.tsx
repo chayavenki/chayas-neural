@@ -575,7 +575,7 @@ function App() {
       }
       if (current.authenticated && !current.upstoxConnected && current.upstoxAccessRequest?.status === "pending" && !autoPromptedUpstoxRef.current) {
         autoPromptedUpstoxRef.current = true;
-        setMessage("Upstox PIN approval requested. Approve the notification in your Upstox app or WhatsApp to connect.");
+        setMessage("Upstox approval notification requested. Finish Sign in with Upstox OAuth in this Chayas session to connect your own account.");
       }
       return current;
     } catch (error) {
@@ -3319,7 +3319,7 @@ function ConnectModal({
         <div><i>3</i><span><b>Paper by default · live execution gated</b><small>Every new session starts in paper mode. Live entries unlock only after broker and exchange approval, eligible-user checks, and matching registered static-IP routing are configured for this deployment. Each user must then explicitly arm live trading for their own account and current session.</small></span></div>
       </div>
       {approvalPending && !accessReq?.notifierMismatch && <div className="auth-success">Approval prompt sent to your Upstox app and WhatsApp{accessReq?.authorizationExpiry ? ` (valid until ${formatTime(accessReq.authorizationExpiry)} IST)` : ""}. Approve with your Upstox PIN and this window will connect automatically.</div>}
-      {accessReq?.notifierMismatch && <div className="connection-warning">PIN approval cannot auto-connect yet because Upstox My Apps has Notifier URL set to <b>{accessReq.registeredNotifierUrl}</b>, while this app receives approvals at <b>{accessReq.expectedNotifierUrl ?? status.upstoxNotifierUrl}</b>. Update the Notifier URL in Upstox My Apps or use <b>Sign in with Upstox OAuth</b> below to connect immediately.</div>}
+      {accessReq?.notifierMismatch && <div className="connection-warning">Notifier approval does not identify a Chayas user session, so it cannot connect an account. Upstox My Apps has Notifier URL set to <b>{accessReq.registeredNotifierUrl}</b>, while this app receives approvals at <b>{accessReq.expectedNotifierUrl ?? status.upstoxNotifierUrl}</b>. Update the Notifier URL if needed, then use <b>Sign in with Upstox OAuth</b> below to connect this session.</div>}
       {oauthError && <div className="connection-warning">{oauthError}</div>}
       {accessReq?.error && <div className="connection-warning">{accessReq.error}</div>}
       {status.upstoxRedirectUri && <div className="account-modal-section">
