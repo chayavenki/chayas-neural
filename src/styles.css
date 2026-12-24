@@ -1269,3 +1269,49 @@ html[data-theme="light"] .onboarding-panel p{color:#536981}
   .instrument-strip{gap:6px;margin-bottom:9px}
   .instrument-card{flex-basis:128px;min-width:128px;max-width:148px;min-height:46px;padding:6px 8px}
 }
+
+/* Neural & Strategy Health + operational Endless Loop */
+.neural-system-stack{display:grid;gap:14px;margin:14px 0}
+.neural-health-panel,.endless-loop-panel{padding:16px}
+.neural-system-header{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:14px}
+.neural-system-header h2{margin:4px 0 0;color:#e4eaf2;font:800 14px Manrope,sans-serif;letter-spacing:.6px}
+.neural-system-header p{margin:5px 0 0;color:#8290a2;font-size:9px;line-height:1.5}
+.neural-system-badges{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.health-pill,.loop-state-label{display:inline-flex;align-items:center;padding:5px 7px;border:1px solid #334155;border-radius:5px;color:#a9b8ca;font:700 8px "DM Mono",monospace;letter-spacing:.4px;white-space:nowrap}
+.health-pill.is-good{border-color:rgba(16,185,129,.35);color:#6ee7b7;background:rgba(16,185,129,.08)}
+.health-pill.is-warn{border-color:rgba(245,158,11,.35);color:#fbbf24;background:rgba(245,158,11,.07)}
+.neural-health-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.neural-health-card{min-width:0;padding:12px;border:1px solid rgba(148,163,184,.14);border-radius:8px;background:rgba(15,23,42,.48);display:flex;flex-direction:column;gap:6px}
+.neural-health-card>span,.neural-health-foot span{color:#8190a4;font:700 7px "DM Mono",monospace;letter-spacing:.65px}
+.neural-health-card>b{color:#edf4fb;font:700 13px "DM Mono",monospace;overflow-wrap:anywhere}
+.neural-health-card>small{color:#8c9aae;font-size:8px;line-height:1.5}
+.is-good-text{color:#6ee7b7!important}.is-warn-text{color:#fbbf24!important}
+.neural-health-foot{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(148,163,184,.14)}
+.neural-health-foot>div{display:flex;flex-direction:column;gap:4px}
+.neural-health-foot b{color:#dce7f3;font:700 9px "DM Mono",monospace}
+.loop-master-state{display:flex;align-items:center;gap:7px;color:#9fb1c7;font:700 8px "DM Mono",monospace}
+.loop-state-dot{width:7px;height:7px;border-radius:50%;background:#64748b}
+.loop-state-dot.is-active{background:#34d399;box-shadow:0 0 10px rgba(52,211,153,.55);animation:ncFloatPulse 1.8s ease-in-out infinite}
+.loop-state-dot.is-error{background:#fb7185}
+.loop-path-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.loop-path-step{position:relative;min-width:0;padding:12px;border:1px solid rgba(56,189,248,.18);border-radius:8px;background:linear-gradient(145deg,rgba(13,31,48,.78),rgba(15,23,42,.5));display:flex;flex-direction:column;gap:5px}
+.loop-path-step>span{color:#38bdf8;font:700 8px "DM Mono",monospace}
+.loop-path-step>b{color:#e3edf8;font-size:10px}
+.loop-path-step>small{color:#8c9aae;font-size:8px;line-height:1.45}
+.loop-cycles-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.loop-cycle-card{min-width:0;padding:11px;border:1px solid rgba(148,163,184,.14);border-radius:8px;background:rgba(15,23,42,.42);display:flex;flex-direction:column;gap:6px}
+.loop-cycle-card.is-selected{border-color:rgba(56,189,248,.45);background:rgba(8,47,73,.18)}
+.loop-cycle-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.loop-cycle-head>b{color:#e4eaf2;font-size:9px}
+.loop-state-label.is-active{color:#6ee7b7;border-color:rgba(16,185,129,.35)}
+.loop-state-label.is-error{color:#fda4af;border-color:rgba(244,63,94,.35)}
+.loop-cycle-card>strong{color:#f1f5f9;font:700 18px "DM Mono",monospace}
+.loop-cycle-card>small{color:#8c9aae;font-size:8px;line-height:1.4;overflow-wrap:anywhere}
+.loop-error-text{color:#fda4af!important}
+.loop-footer-note{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:11px;color:#8290a2;font-size:8px;line-height:1.5}
+.loop-footer-note b{color:#cbd8e7}
+@media(max-width:760px){.neural-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.loop-path-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.loop-cycles-grid{grid-template-columns:1fr}.neural-health-foot{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.neural-health-panel,.endless-loop-panel{padding:11px}.neural-system-header{flex-direction:column}.neural-system-badges{justify-content:flex-start}.neural-health-card{padding:9px}.neural-health-card>b{font-size:11px}}
+html[data-theme="light"] .neural-system-header h2,html[data-theme="light"] .neural-health-card>b,html[data-theme="light"] .loop-path-step>b,html[data-theme="light"] .loop-cycle-head>b,html[data-theme="light"] .loop-cycle-card>strong{color:#142238}
+html[data-theme="light"] .neural-health-card,html[data-theme="light"] .loop-cycle-card{background:#fff;border-color:#dce4ee}
+html[data-theme="light"] .loop-path-step{background:#f6faff;border-color:#dce8f3}
