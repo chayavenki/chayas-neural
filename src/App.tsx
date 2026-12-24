@@ -267,6 +267,7 @@ function App() {
   const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
   const paperMarketOpeningRef = useRef(new Set<string>());
   const paperMarketScanInFlightRef = useRef(false);
+  const paperMarketHydratedUidRef = useRef("");
   paperMarketPositionsRef.current = paperMarketPositions;
   const [indexDecisions, setIndexDecisions] = useState<Record<string, InterModelDecision>>({});
   const [preparedStrategies, setPreparedStrategies] = useState<Record<string, PreparedIndexStrategy>>({});
@@ -479,6 +480,7 @@ function App() {
     paperMarketCandleCacheRef.current.clear();
     paperMarketOpeningRef.current.clear();
     paperMarketScanInFlightRef.current = false;
+    paperMarketHydratedUidRef.current = "";
     setPaperMarketPositions([]);
     setClosedPaperMarketTrades([]);
     quoteRef.current = null;
@@ -768,7 +770,15 @@ function App() {
   // Restore persisted ₹5,00,000 paper wallet and safely saved historical strategies per user
   useEffect(() => {
     const uid = status?.authenticated ? status.user?.uid : "";
-    if (!uid) return;
+    if (!uid) {
+      paperMarketHydratedUidRef.current = "";
+      return;
+    }
+    if (paperMarketHydratedUidRef.current === uid) return;
+    paperMarketHydratedUidRef.current = "";
+    paperMarketPositionsRef.current = [];
+    setPaperMarketPositions([]);
+    setClosedPaperMarketTrades([]);
     try {
       const savedStratRaw = window.localStorage.getItem(`chayas_strategies_v1_${uid}`);
       if (savedStratRaw) {
@@ -803,13 +813,17 @@ function App() {
       }
     } catch {
       // Ignore malformed localStorage cache
+    } finally {
+      // Do not let the scanner or persistence effect run until this user's
+      // saved positions have been restored (or confirmed absent).
+      paperMarketHydratedUidRef.current = uid;
     }
   }, [status?.authenticated, status?.user?.uid]);
 
   // Persist independent cash-equity and MCX paper positions/history
   useEffect(() => {
     const uid = status?.authenticated ? status.user?.uid : "";
-    if (!uid) return;
+    if (!uid || paperMarketHydratedUidRef.current !== uid) return;
     try {
       window.localStorage.setItem(`chayas_market_paper_v1_${uid}`, JSON.stringify({ positions: paperMarketPositions, closedTrades: closedPaperMarketTrades.slice(0, 100) }));
     } catch { /* Ignore local storage quota errors */ }
@@ -1454,7 +1468,8 @@ function App() {
   // Independent paper-only engine for NSE/BSE cash equities and MCX futures.
   // It never calls the Upstox order endpoint and is separate from index option execution.
   useEffect(() => {
-    if (!status?.authenticated || ((currentGroup !== "stocks" && currentGroup !== "commodity" || activeInstruments.length === 0) && paperMarketPositionsRef.current.length === 0)) return;
+    const uid = status?.authenticated ? status.user?.uid ?? "" : "";
+    if (!uid || paperMarketHydratedUidRef.current !== uid || ((currentGroup !== "stocks" && currentGroup !== "commodity" || activeInstruments.length === 0) && paperMarketPositionsRef.current.length === 0)) return;
     let disposed = false;
 
     const isPaperSessionOpen = () => {
@@ -1485,8 +1500,14 @@ function App() {
 
         for (const position of openBefore) {
           const liveQuote = quotesMap[position.instrumentKey];
-          const priceNow = liveQuote?.lastPrice ?? position.currentPrice;
-          const evaluated = updatePaperMarketPosition(position, priceNow);
+          // Missing/stale quotes are not exit prices. Keep the position open until
+          // a fresh broker quote can confirm a stop or target crossing.
+          if (!liveQuote || !Number.isFinite(liveQuote.lastPrice) || liveQuote.lastPrice <= 0
+            || !Number.isFinite(liveQuote.receivedAt) || Date.now() - liveQuote.receivedAt > 120_000) {
+            nextOpen.push(position);
+            continue;
+          }
+          const evaluated = updatePaperMarketPosition(position, liveQuote.lastPrice);
           if (evaluated.closed) newlyClosed.push(evaluated.closed);
           else nextOpen.push(evaluated.position);
         }
@@ -1562,7 +1583,7 @@ function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, pushNeuralEvent, realizedPnl, status?.authenticated]);
+  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketSession.isLive, pushNeuralEvent, realizedPnl, status?.authenticated, status?.user?.uid]);
 
   useEffect(() => {
     if (!status?.authenticated || positions.length === 0) return;
