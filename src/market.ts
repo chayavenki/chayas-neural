@@ -1,4 +1,13 @@
 export type MarketGroup = "equity" | "stocks" | "commodity";
+export type EngineLoopPhase = "WAITING" | "SCANNING" | "ANALYZING" | "IDLE" | "ERROR";
+export interface EngineLoopTelemetry {
+  phase: EngineLoopPhase;
+  cycleCount: number;
+  lastCycleAt: number | null;
+  universeCount: number;
+  candidateCount: number;
+  lastError: string;
+}
 export type Timeframe = "5m" | "15m" | "30m" | "1h" | "4h" | "1D" | "1M";
 
 export interface Instrument {
