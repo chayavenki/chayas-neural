@@ -2017,7 +2017,7 @@ function App() {
                     autoComplete="one-time-code"
                     placeholder="Enter 6-digit code"
                     value={adminCode}
-                    onChange={(event) => setAdminCode(event.target.value.replace(/\\D/g, "").slice(0, 6))}
+                    onChange={(event) => setAdminCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
                     required
                     minLength={6}
                     maxLength={6}
@@ -2031,7 +2031,7 @@ function App() {
                       autoComplete="new-password"
                       placeholder="Re-enter 6-digit code"
                       value={adminCodeConfirm}
-                      onChange={(event) => setAdminCodeConfirm(event.target.value.replace(/\\D/g, "").slice(0, 6))}
+                      onChange={(event) => setAdminCodeConfirm(event.target.value.replace(/\D/g, "").slice(0, 6))}
                       required
                       minLength={6}
                       maxLength={6}
