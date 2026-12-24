@@ -867,6 +867,7 @@ function normalizeInstrument(item, group) {
     group,
     exchange: typeof item.exchange === "string" ? item.exchange : "",
     segment: typeof item.segment === "string" ? item.segment : "",
+    underlyingSymbol: typeof item.underlying_symbol === "string" ? item.underlying_symbol : typeof item.underlying_symbol_name === "string" ? item.underlying_symbol_name : "",
     lotSize: Number(item.lot_size) || 1,
     expiry: Number.isFinite(Number(item.expiry)) ? new Date(Number(item.expiry)).toISOString().slice(0, 10) : undefined,
     optionType: ["CE", "PE"].includes(String(item.instrument_type).toUpperCase()) ? String(item.instrument_type).toUpperCase() : undefined,
@@ -892,7 +893,12 @@ async function getInstrumentCatalog(group, query = "") {
     return rows
       .filter((row) => row.segment === "MCX_FO"
         && ["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
-        && Number(row.expiry) > now)
+        && Number(row.expiry) > now
+        && ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"].some((symbol) => {
+          const underlying = String(row.underlying_symbol ?? row.underlying_symbol_name ?? row.trading_symbol ?? row.name ?? "")
+            .toUpperCase().replace(/[^A-Z0-9]/g, "");
+          return underlying.startsWith(symbol);
+        }))
       .sort((left, right) => Number(left.expiry) - Number(right.expiry))
       .slice(0, 300)
       .map((row) => normalizeInstrument(row, "commodity"));
