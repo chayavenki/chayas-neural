@@ -370,6 +370,12 @@ function App() {
   candlesRef.current = candles;
   const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
   const activeInstruments = groupInstruments[currentGroup];
+  const algoTileInstruments: Instrument[] = currentGroup === "equity"
+    ? groupInstruments.equity
+    : Array.from(new Map([
+        ...paperMarketPositions.filter((position) => position.group === currentGroup).map((position) => [position.instrumentKey, { instrumentKey: position.instrumentKey, symbol: position.symbol }] as const),
+        ...closedPaperMarketTrades.filter((trade) => trade.group === currentGroup).map((trade) => [trade.instrumentKey, { instrumentKey: trade.instrumentKey, symbol: trade.symbol }] as const),
+      ]).values()) as Instrument[];
   const displayMarketSession = currentGroup === "commodity" ? commodityMarketSession : marketSession;
   const activeInstrument = useMemo(
     () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
@@ -2800,17 +2806,16 @@ function App() {
               marketOpenPositionsCount={paperMarketPositions.filter((item) => item.group === currentGroup).length}
             />
 
-            {page === "equity" && (
             <section className="panel unified-algo-panel" aria-label="Algo and Paper Trade">
               <div className="algo-live-header">
                 <div className="algo-live-title">
                   <h3>Algo &amp; Paper Trade</h3>
                   <span className="panel-subtitle">
                     {liveUpstoxTrading && status.upstoxConnected
-                      ? "Live Upstox Algo active · 5-index option P&L"
-                      : marketSession.isLive
-                        ? "Live NSE/BSE session · autonomous 1:3+ options"
-                        : `Standby (${marketSession.nextOpenLabel}) · 5-index paper P&L`}
+                      ? `Live Upstox Algo active · ${currentGroup === "equity" ? "index" : currentGroup === "stocks" ? "stock" : "commodity"} option P&L`
+                      : displayMarketSession.isLive
+                        ? `Live ${currentGroup === "commodity" ? "MCX" : "NSE/BSE"} session · autonomous 1:3+ options`
+                        : `Standby (${displayMarketSession.nextOpenLabel}) · ${currentGroup === "equity" ? "index" : currentGroup === "stocks" ? "stock" : "commodity"} paper P&L`}
                   </span>
                 </div>
 
@@ -2837,23 +2842,25 @@ function App() {
                 </div>
               </div>
 
-              <div className="index-gains-grid live-curved-grid" aria-label="Live per-index profit and loss tiles">
-                {groupInstruments.equity.map((item) => {
-                  const idxClosed = closedTrades.filter(
-                    (t) => t.underlyingKey === item.instrumentKey || t.underlyingSymbol === item.symbol,
-                  );
-                  const idxOpen = positions.filter((p) => p.underlyingKey === item.instrumentKey);
-                  const idxRealized = idxClosed.reduce((s, t) => s + t.pnl, 0);
-                  const idxOpenPnl = idxOpen.reduce((s, p) => s + (p.currentPrice - p.entry) * p.quantity, 0);
+              <div className="index-gains-grid live-curved-grid" aria-label="Live per-market paper profit and loss tiles">
+                {algoTileInstruments.map((item) => {
+                  const idxClosed = currentGroup === "equity"
+                    ? closedTrades.filter((trade) => trade.underlyingKey === item.instrumentKey || trade.underlyingSymbol === item.symbol)
+                    : closedPaperMarketTrades.filter((trade) => trade.group === currentGroup && trade.instrumentKey === item.instrumentKey);
+                  const idxOpen = currentGroup === "equity"
+                    ? positions.filter((position) => position.underlyingKey === item.instrumentKey)
+                    : paperMarketPositions.filter((position) => position.group === currentGroup && position.instrumentKey === item.instrumentKey);
+                  const idxRealized = idxClosed.reduce((sum, trade) => sum + trade.pnl, 0);
+                  const idxOpenPnl = idxOpen.reduce((sum, position) => sum + (position.currentPrice - position.entry) * position.quantity * (currentGroup !== "equity" && "side" in position && position.side === "SHORT" ? -1 : 1), 0);
                   const idxNetPnl = Number((idxRealized + idxOpenPnl).toFixed(2));
                   const idxPct = (idxNetPnl / INITIAL_PAPER_BALANCE) * 100;
-                  const idxQuote = quote?.instrumentKey === item.instrumentKey
-                    ? quote
-                    : indexQuotes?.[item.instrumentKey] ?? null;
+                  const idxQuote = currentGroup === "equity"
+                    ? (quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null)
+                    : quote?.instrumentKey === item.instrumentKey ? quote : null;
                   const idxSpotChangePct = idxQuote && idxQuote.previousClose && idxQuote.previousClose > 0 && idxQuote.netChange !== null
                     ? (idxQuote.netChange / idxQuote.previousClose) * 100
                     : null;
-                  const idxCandles = indexCandlesRef.current.get(item.instrumentKey) ?? [];
+                  const idxCandles = currentGroup === "equity" ? indexCandlesRef.current.get(item.instrumentKey) ?? [] : candlesRef.current;
                   const sparkSeries = idxCandles.slice(-18).map((c) => c.close);
                   const sparkPoints = (() => {
                     if (sparkSeries.length < 2) return "0,20 120,20";
@@ -2893,7 +2900,7 @@ function App() {
                         </div>
                         <span className={`lct-live-state ${idxOpen.length > 0 || marketSession.isLive ? "is-active" : ""}`}>
                           {marketSession.isLive && feedStatus === "connected" && <i aria-hidden="true" />}
-                          {idxOpen.length > 0 ? `${idxOpen.length} Open` : marketSession.isLive ? "Live" : "Standby"}
+                          {idxOpen.length > 0 ? `${idxOpen.length} Open` : displayMarketSession.isLive ? "Live" : "Standby"}
                         </span>
                       </div>
 
@@ -2929,7 +2936,6 @@ function App() {
                 })}
               </div>
             </section>
-            )}
 
             {page === "equity" && (
             <section className="panel positions-panel">
