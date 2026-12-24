@@ -3,7 +3,7 @@ import type { MarketGroup } from "../market";
 export interface SegmentMarketSession {
   isLive: boolean;
   phase: "LIVE" | "PRE_OPEN" | "CLOSED";
-  exchange: "NSE" | "BSE" | "MCX";
+  exchange: "NSE/BSE" | "MCX";
   istTimeLabel: string;
   opensAt: string;
   closesAt: string;
@@ -44,7 +44,7 @@ export function getSegmentMarketSession(group: MarketGroup, now = new Date()): S
   const open = commodity ? 9 * 60 : 9 * 60 + 15;
   // NSE derivatives normally trade until 15:45; MCX non-agri hours vary with US DST.
   const close = commodity ? (isUsDaylightSaving(now) ? 23 * 60 + 30 : 23 * 60 + 55) : 15 * 60 + 45;
-  const exchange = commodity ? "MCX" : "NSE";
+  const exchange = commodity ? "MCX" : "NSE/BSE";
   const opensAt = commodity ? "09:00 IST" : "09:15 IST";
   const closesAt = commodity ? (close === 23 * 60 + 30 ? "23:30 IST" : "23:55 IST") : "15:45 IST";
   const isLive = !weekend && total >= open && total < close;
