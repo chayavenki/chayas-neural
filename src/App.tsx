@@ -295,7 +295,9 @@ function App() {
   const [paperMarketPositions, setPaperMarketPositions] = useState<PaperMarketPosition[]>([]);
   const [paperMarketHydratedUid, setPaperMarketHydratedUid] = useState("");
   const [closedPaperMarketTrades, setClosedPaperMarketTrades] = useState<ClosedPaperMarketTrade[]>([]);
-  const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);\n  const paperStructureLearnerRef = useRef(new PaperTradeStructureLearner());\n  const paperStructureTrainedIdsRef = useRef(new Set<string>());
+  const paperMarketPositionsRef = useRef<PaperMarketPosition[]>([]);
+  const paperStructureLearnerRef = useRef(new PaperTradeStructureLearner());
+  const paperStructureTrainedIdsRef = useRef(new Set<string>());
   const paperMarketCandleCacheRef = useRef(new Map<string, { candles: Candle[]; loadedAt: number }>());
   const paperMarketOpeningRef = useRef(new Set<string>());
   const paperMarketScanInFlightRef = useRef(false);
@@ -1622,7 +1624,8 @@ function App() {
           if (!plan) continue;
           if (positionsRef.current.some((pos) => pos.underlyingKey === indexItem.instrumentKey)) continue;
 
-          // This structure-learning rollout is strictly paper-only; live order placement remains disabled.\n          const useLiveUpstox = false;
+          // This structure-learning rollout is strictly paper-only; live order placement remains disabled.
+          const useLiveUpstox = false;
           let brokerOrderId: string | undefined;
           if (useLiveUpstox) {
             const orderRes = await api<{ orderId: string }>("/api/upstox/order", {
