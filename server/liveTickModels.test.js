@@ -7,7 +7,7 @@ test("server tick models mature labels and publish neural/logistic probabilities
   let snapshot;
   const start = 1_800_000_000_000;
   for (let index = 0; index < 140; index += 1) {
-    snapshot = model.observe(25_000 + index * 0.1, start + index * 1_000);
+    snapshot = model.observe(25_000 + index * 1, start + index * 1_000);
   }
   assert.ok(snapshot.labeledSamples >= 100);
   assert.ok(snapshot.neuralUpProbability >= 0 && snapshot.neuralUpProbability <= 1);
@@ -19,7 +19,7 @@ test("server tick model state can be exported and restored for the same instrume
   const model = new LiveTickModels("NSE_INDEX|Nifty 50");
   const start = 1_800_000_000_000;
   for (let index = 0; index < 140; index += 1) {
-    model.observe(25_000 + index * 0.1, start + index * 1_000);
+    model.observe(25_000 + index * 1, start + index * 1_000);
   }
   const state = model.exportState();
   const restored = new LiveTickModels("NSE_INDEX|Nifty 50");
@@ -28,7 +28,7 @@ test("server tick model state can be exported and restored for the same instrume
   assert.equal(restored.exportState().sampleHistory.length, state.sampleHistory.length);
   let next;
   for (let index = 140; index <= 156; index += 1) {
-    next = restored.observe(25_000 + index * 0.1, start + index * 1_000);
+    next = restored.observe(25_000 + index * 1, start + index * 1_000);
   }
   assert.ok(next.neuralUpProbability >= 0 && next.neuralUpProbability <= 1);
 });

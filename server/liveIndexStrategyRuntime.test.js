@@ -164,7 +164,7 @@ test("live index runtime blocks a second candidate while a bot BUY intent is unr
     uid: "user-1", workerId: "worker-1", fencingToken: 2,
     token: "authenticated-upstox-token-long-enough", assertLease: async () => {},
   });
-  assert.equal(result.status, "POSITION_ALREADY_OPEN");
+  assert.equal(result.status, "ORDER_PENDING");
   assert.equal(result.selected.length, 0);
   assert.match(result.rejected[0].reason, /entry order is still unresolved/);
 });
