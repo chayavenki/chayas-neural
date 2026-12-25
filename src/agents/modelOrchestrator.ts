@@ -147,137 +147,119 @@ export interface InterModelMessage {
   timestamp: number;
 }
 
-export function getIndianMarketSession(now = Date.now()): IndianMarketSession {
-  const date = new Date(now);
+const NSE_BSE_HOLIDAYS: Record<string, string> = {
+  "2026-01-26": "Republic Day", "2026-03-03": "Holi", "2026-03-26": "Shri Ram Navami",
+  "2026-03-31": "Shri Mahavir Jayanti", "2026-04-03": "Good Friday",
+  "2026-04-14": "Dr. Baba Saheb Ambedkar Jayanti", "2026-05-01": "Maharashtra Day",
+  "2026-05-28": "Bakri Id", "2026-06-26": "Muharram", "2026-09-14": "Ganesh Chaturthi",
+  "2026-10-02": "Mahatma Gandhi Jayanti", "2026-10-20": "Dussehra",
+  "2026-11-10": "Diwali-Balipratipada", "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
+  "2026-12-25": "Christmas",
+  "2027-01-26": "Republic Day", "2027-03-10": "Id-Ul-Fitr (Ramzan Id)",
+  "2027-03-22": "Holi", "2027-03-26": "Good Friday",
+  "2027-04-14": "Dr. Babasaheb Ambedkar Jayanti", "2027-04-15": "Shri Ram Navami",
+  "2027-04-19": "Shri Mahavir Jayanti", "2027-05-17": "Bakri Id",
+  "2027-06-16": "Muharram", "2027-10-29": "Diwali Laxmi Pujan (Muhurat session timing TBA)",
+};
+
+const MCX_HOLIDAYS: Record<string, { name: string; morningOpen: boolean; eveningOpen: boolean }> = {
+  "2026-01-01": { name: "New Year Day", morningOpen: true, eveningOpen: false },
+  "2026-01-26": { name: "Republic Day", morningOpen: false, eveningOpen: false },
+  "2026-03-03": { name: "Holi", morningOpen: false, eveningOpen: true },
+  "2026-03-26": { name: "Shri Ram Navmi", morningOpen: false, eveningOpen: true },
+  "2026-03-31": { name: "Shri Mahavir Jayanti", morningOpen: false, eveningOpen: true },
+  "2026-04-03": { name: "Good Friday", morningOpen: false, eveningOpen: false },
+  "2026-04-14": { name: "Dr. Ambedkar Jayanti", morningOpen: false, eveningOpen: true },
+  "2026-05-01": { name: "Maharashtra Day", morningOpen: false, eveningOpen: true },
+  "2026-05-28": { name: "Bakri Id", morningOpen: false, eveningOpen: true },
+  "2026-06-26": { name: "Moharram", morningOpen: false, eveningOpen: true },
+  "2026-09-14": { name: "Ganesh Chaturthi", morningOpen: false, eveningOpen: true },
+  "2026-10-02": { name: "Mahatma Gandhi Jayanti", morningOpen: false, eveningOpen: false },
+  "2026-10-20": { name: "Dassera", morningOpen: false, eveningOpen: true },
+  "2026-11-10": { name: "Diwali-Balipratipada", morningOpen: false, eveningOpen: true },
+  "2026-11-24": { name: "Guru Nanak Jayanti", morningOpen: false, eveningOpen: true },
+  "2026-12-25": { name: "Christmas", morningOpen: false, eveningOpen: false },
+  "2027-01-01": { name: "New Year Day", morningOpen: true, eveningOpen: false },
+  "2027-01-26": { name: "Republic Day", morningOpen: false, eveningOpen: false },
+  "2027-03-10": { name: "Id-Ul-Fitr", morningOpen: false, eveningOpen: true },
+  "2027-03-22": { name: "Holi", morningOpen: false, eveningOpen: true },
+  "2027-03-26": { name: "Good Friday", morningOpen: false, eveningOpen: false },
+  "2027-04-14": { name: "Dr. Ambedkar Jayanti", morningOpen: false, eveningOpen: true },
+  "2027-04-15": { name: "Shri Ram Navami", morningOpen: false, eveningOpen: true },
+  "2027-04-19": { name: "Shri Mahavir Jayanti", morningOpen: false, eveningOpen: true },
+  "2027-05-17": { name: "Bakri Id", morningOpen: false, eveningOpen: true },
+  "2027-06-16": { name: "Muharram", morningOpen: false, eveningOpen: true },
+  "2027-10-29": { name: "Diwali Laxmi Pujan", morningOpen: false, eveningOpen: false },
+};
+
+function getIndianDateParts(now: number) {
   const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Kolkata",
-    weekday: "short",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(date);
-
-  const map: Record<string, string> = {};
-  for (const part of parts) {
-    if (part.type !== "literal") map[part.type] = part.value;
-  }
-
-  const weekday = map.weekday ?? "Mon";
-  const rawHour = Number(map.hour ?? "0");
-  const hour = rawHour === 24 ? 0 : rawHour;
-  const minute = Number(map.minute ?? "0");
-  const totalMinutes = hour * 60 + minute;
-  const istTimeLabel = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} IST`;
-  const istDateKey = `${map.year ?? "2026"}-${map.month ?? "01"}-${map.day ?? "01"}`;
-
-  const isWeekend = weekday === "Sat" || weekday === "Sun";
-  const openMinute = 9 * 60 + 15; // 09:15 IST
-  const preOpenMinute = 9 * 60; // 09:00 IST
-  const closeMinute = 15 * 60 + 30; // 15:30 IST
-
-  if (!isWeekend && totalMinutes >= openMinute && totalMinutes < closeMinute) {
-    return {
-      isLive: true,
-      phase: "LIVE",
-      weekday,
-      istTimeLabel,
-      istDateKey,
-      statusLabel: "MARKET LIVE · AUTO TRADING",
-      nextOpenLabel: "Closes at 15:30 IST",
-    };
-  }
-
-  if (!isWeekend && totalMinutes >= preOpenMinute && totalMinutes < openMinute) {
-    return {
-      isLive: false,
-      phase: "PRE_OPEN",
-      weekday,
-      istTimeLabel,
-      istDateKey,
-      statusLabel: "PRE-OPEN · STRATEGY READY",
-      nextOpenLabel: "Opens at 09:15 IST today",
-    };
-  }
-
-  const nextDayLabel = weekday === "Fri" && totalMinutes >= closeMinute
-    ? "Monday 09:15 IST"
-    : isWeekend
-      ? "Monday 09:15 IST"
-      : totalMinutes < openMinute
-        ? "Today 09:15 IST"
-        : "Next trading day 09:15 IST";
-
-  return {
-    isLive: false,
-    phase: "CLOSED",
-    weekday,
-    istTimeLabel,
-    istDateKey,
-    statusLabel: "MARKET CLOSED · HISTORICAL PREP",
-    nextOpenLabel: `Auto-trades resume ${nextDayLabel}`,
-  };
-}
-
-
-/**
- * MCX commodity derivatives session (India time).
- * The evening close follows the exchange's seasonal schedule:
- * 23:30 IST in Apr-Oct and 23:55 IST in Nov-Mar.
- * This is a scheduled-hours indicator; exchange holidays/special sessions
- * must be supplied by an authoritative exchange calendar to be definitive.
- */
-export function getIndianCommodityMarketSession(now = Date.now()): IndianMarketSession {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Kolkata",
-    weekday: "short",
-    month: "2-digit",
-    day: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
+    timeZone: "Asia/Kolkata", weekday: "short", year: "numeric", month: "2-digit",
+    day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
   }).formatToParts(new Date(now));
   const map: Record<string, string> = {};
   for (const part of parts) if (part.type !== "literal") map[part.type] = part.value;
-
-  const weekday = map.weekday ?? "Mon";
   const hourValue = Number(map.hour ?? "0");
   const hour = hourValue === 24 ? 0 : hourValue;
   const minute = Number(map.minute ?? "0");
-  const totalMinutes = hour * 60 + minute;
-  const month = Number(map.month ?? "1");
-  const istTimeLabel = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} IST`;
-  const istDateKey = `${map.year ?? "2026"}-${map.month ?? "01"}-${map.day ?? "01"}`;
-  const isWeekday = weekday !== "Sat" && weekday !== "Sun";
-  const closeMinute = month >= 11 || month <= 3 ? 23 * 60 + 55 : 23 * 60 + 30;
-  const closeLabel = month >= 11 || month <= 3 ? "23:55" : "23:30";
-
-  if (isWeekday && totalMinutes >= 9 * 60 && totalMinutes < closeMinute) {
-    return {
-      isLive: true, phase: "LIVE", weekday, istTimeLabel, istDateKey,
-      statusLabel: "MCX SESSION LIVE · SCHEDULED HOURS",
-      nextOpenLabel: `Closes at ${closeLabel} IST`,
-    };
-  }
-  if (isWeekday && totalMinutes >= 8 * 60 + 45 && totalMinutes < 9 * 60) {
-    return {
-      isLive: false, phase: "PRE_OPEN", weekday, istTimeLabel, istDateKey,
-      statusLabel: "MCX PRE-OPEN · STRATEGY READY",
-      nextOpenLabel: "Opens at 09:00 IST today",
-    };
-  }
-
-  const nextOpenLabel = weekday === "Fri" && totalMinutes >= closeMinute || weekday === "Sat" || weekday === "Sun"
-    ? "Monday 09:00 IST"
-    : totalMinutes < 9 * 60 ? "Today 09:00 IST" : "Next trading day 09:00 IST";
   return {
-    isLive: false, phase: "CLOSED", weekday, istTimeLabel, istDateKey,
-    statusLabel: "MCX SESSION CLOSED · HISTORICAL PREP",
-    nextOpenLabel: `Scheduled session resumes ${nextOpenLabel}`,
+    weekday: map.weekday ?? "Mon",
+    dateKey: `${map.year ?? "2026"}-${map.month ?? "01"}-${map.day ?? "01"}`,
+    month: Number(map.month ?? "1"),
+    hour, minute, totalMinutes: hour * 60 + minute,
+    timeLabel: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} IST`,
   };
+}
+
+function nextWeekdayLabel(weekday: string, totalMinutes: number, opening: string) {
+  return weekday === "Fri" && totalMinutes >= 15 * 60 + 30 || weekday === "Sat" || weekday === "Sun"
+    ? `Monday ${opening} IST`
+    : totalMinutes < 9 * 60 ? `Today ${opening} IST` : `Next trading day ${opening} IST`;
+}
+
+/** NSE and BSE equity/derivatives regular session, with exchange holiday calendar. */
+export function getIndianMarketSession(now = Date.now()): IndianMarketSession {
+  const p = getIndianDateParts(now);
+  const holiday = NSE_BSE_HOLIDAYS[p.dateKey];
+  const weekend = p.weekday === "Sat" || p.weekday === "Sun";
+  const open = !weekend && !holiday && p.totalMinutes >= 9 * 60 + 15 && p.totalMinutes < 15 * 60 + 30;
+  const preOpen = !weekend && !holiday && p.totalMinutes >= 9 * 60 && p.totalMinutes < 9 * 60 + 15;
+  const nextOpen = nextWeekdayLabel(p.weekday, p.totalMinutes, "09:15");
+  if (open) return { isLive: true, phase: "LIVE", weekday: p.weekday, istTimeLabel: p.timeLabel, istDateKey: p.dateKey, statusLabel: "NSE / BSE MARKET LIVE", nextOpenLabel: "Closes at 15:30 IST" };
+  if (preOpen) return { isLive: false, phase: "PRE_OPEN", weekday: p.weekday, istTimeLabel: p.timeLabel, istDateKey: p.dateKey, statusLabel: "NSE / BSE PRE-OPEN", nextOpenLabel: "Opens at 09:15 IST today" };
+  const reason = holiday ? `HOLIDAY · ${holiday}` : weekend ? "WEEKEND" : "OUTSIDE TRADING HOURS";
+  return { isLive: false, phase: "CLOSED", weekday: p.weekday, istTimeLabel: p.timeLabel, istDateKey: p.dateKey, statusLabel: `NSE / BSE CLOSED · ${reason}`, nextOpenLabel: `Trading resumes ${nextOpen}` };
+}
+
+/**
+ * MCX has separate morning/evening sessions and exchange-specific partial holidays.
+ * The 2026/2027 dates below follow MCX circulars; a closed morning does not
+ * incorrectly suppress an evening session that the exchange has declared open.
+ */
+export function getIndianCommodityMarketSession(now = Date.now()): IndianMarketSession {
+  const p = getIndianDateParts(now);
+  const holiday = MCX_HOLIDAYS[p.dateKey];
+  const weekend = p.weekday === "Sat" || p.weekday === "Sun";
+  const closeMinute = p.month >= 11 || p.month <= 3 ? 23 * 60 + 55 : 23 * 60 + 30;
+  const closeLabel = p.month >= 11 || p.month <= 3 ? "23:55" : "23:30";
+  const morningWindow = p.totalMinutes >= 9 * 60 && p.totalMinutes < 17 * 60;
+  const eveningWindow = p.totalMinutes >= 17 * 60 && p.totalMinutes < closeMinute;
+  const morningOpen = !weekend && (!holiday || holiday.morningOpen);
+  const eveningOpen = !weekend && (!holiday || holiday.eveningOpen);
+  if (morningWindow && morningOpen) return { isLive: true, phase: "LIVE", weekday: p.weekday, istTimeLabel: p.timeLabel, istDateKey: p.dateKey, statusLabel: "MCX MORNING SESSION LIVE", nextOpenLabel: "Morning session closes at 17:00 IST" };
+  if (eveningWindow && eveningOpen) return { isLive: true, phase: "LIVE", weekday: p.weekday, istTimeLabel: p.timeLabel, istDateKey: p.dateKey, statusLabel: "MCX EVENING SESSION LIVE", nextOpenLabel: `Closes at ${closeLabel} IST` };
+  if (!weekend && p.totalMinutes >= 8 * 60 + 45 && p.totalMinutes < 9 * 60 && (!holiday || holiday.morningOpen)) return { isLive: false, phase: "PRE_OPEN", weekday: p.weekday, istTimeLabel: p.timeLabel, istDateKey: p.dateKey, statusLabel: "MCX PRE-OPEN", nextOpenLabel: "Opens at 09:00 IST today" };
+  const reason = holiday ? `HOLIDAY · ${holiday.name}` : weekend ? "WEEKEND" : "OUTSIDE SESSION HOURS";
+  const nextOpen = nextWeekdayLabel(p.weekday, p.totalMinutes, "09:00");
+  const partialMorning = holiday && !holiday.morningOpen && holiday.eveningOpen && p.totalMinutes < 17 * 60;
+  const partialEvening = holiday && holiday.morningOpen && !holiday.eveningOpen && p.totalMinutes >= 17 * 60;
+  const status = partialMorning
+    ? `MCX MORNING SESSION CLOSED · ${holiday.name}`
+    : partialEvening
+      ? `MCX EVENING SESSION CLOSED · ${holiday.name}`
+      : `MCX CLOSED · ${reason}`;
+  const next = partialMorning ? "Evening session opens at 17:00 IST" : partialEvening ? `Next session ${nextOpen}` : `Next session ${nextOpen}`;
+  return { isLive: false, phase: "CLOSED", weekday: p.weekday, istTimeLabel: p.timeLabel, istDateKey: p.dateKey, statusLabel: status, nextOpenLabel: next };
 }
 
 export class InterModelBus {
