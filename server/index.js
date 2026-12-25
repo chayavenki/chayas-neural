@@ -12,6 +12,7 @@ import { createMarketStreamManager } from "./marketStreams.js";
 import { createPortfolioStreamManager } from "./portfolioStreams.js";
 import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
+import { evaluateStrategyGates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
 import {
   fetchPublicQuotesForInstruments,
@@ -1279,6 +1280,79 @@ function parseQuote(instrumentKey, data) {
 }
 
 async function serveApi(request, response, url) {
+  if (url.pathname === "/api/strategy/evaluate" && request.method === "POST") {
+    const session = getAppSession(request);
+    if (!session) return sendJson(response, 401, { error: "Sign in before evaluating a strategy." });
+    const body = await readJsonBody(request, 48 * 1024);
+    const group = body?.group;
+    const side = body?.side;
+    const instrumentKey = typeof body?.instrumentKey === "string" ? body.instrumentKey.trim() : "";
+    const candleKey = typeof body?.candleKey === "string" ? body.candleKey.trim() : "";
+    if (!["equity", "stocks", "commodity"].includes(group) || !["LONG", "SHORT"].includes(side)
+      || !instrumentKey || !candleKey) {
+      return sendJson(response, 400, { error: "A valid market group, direction, option instrument and candle instrument are required." });
+    }
+    const authorized = await getAuthorizedKeys([instrumentKey, candleKey]);
+    if (authorized.length !== new Set([instrumentKey, candleKey]).size) {
+      return sendJson(response, 400, { error: "The strategy instruments are not present in the current Upstox instrument master." });
+    }
+    const token = resolveSessionUpstoxToken(request, response, session);
+    if (!token) return sendJson(response, 401, { error: "Connect Upstox to verify live option quote data." });
+    let quote = null;
+    try {
+      const query = new URLSearchParams({ instrument_key: instrumentKey });
+      const result = await upstoxJson(`/v3/market-quote/quotes?${query}`, token);
+      const requestedByKey = new Map([[instrumentKey.replace(/:/g, "|"), instrumentKey]]);
+      for (const [responseKey, value] of Object.entries(result?.data ?? {})) {
+        const matched = matchRequestedInstrumentKey(requestedByKey, responseKey, value);
+        if (matched) {
+          quote = parseQuote(matched, value);
+          break;
+        }
+      }
+    } catch (error) {
+      return sendJson(response, 502, { error: error.message || "Could not verify the option quote with Upstox." });
+    }
+    const toDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date());
+    const intradayCache = candleCache.get(`${candleKey}:5m:${toDate}`);
+    const dailyCache = candleCache.get(`${candleKey}:1D:${toDate}`);
+    const intradayFresh = Boolean(intradayCache?.expiresAt > Date.now() && Array.isArray(intradayCache.payload?.candles));
+    const dailyFresh = Boolean(dailyCache?.expiresAt > Date.now() && Array.isArray(dailyCache.payload?.candles));
+    const paperDoc = await firestore().collection("paperTrading").doc(session.uid).get().catch(() => null);
+    const saved = paperDoc?.exists ? paperDoc.data() ?? {} : {};
+    const indexPositions = Array.isArray(saved.positions) ? saved.positions.filter((p) => p?.mode === "PAPER") : [];
+    const marketPositions = Array.isArray(saved.marketPositions) ? saved.marketPositions : [];
+    const deployedIndex = indexPositions.reduce((sum, p) => sum + (Number(p.entry) || 0) * (Number(p.quantity) || 0), 0);
+    const deployedMarket = marketPositions.reduce((sum, p) => sum + (Number(p.entry) || 0) * (Number(p.quantity) || 0) * (p.group === "commodity" ? 0.2 : 1), 0);
+    const realizedPnl = (Number(saved.realizedPnl) || 0) + (Number(saved.marketRealizedPnl) || 0);
+    const availableCapital = Math.max(0, 500_000 + realizedPnl - deployedIndex - deployedMarket);
+    const openRisk = [...indexPositions, ...marketPositions].reduce((sum, p) => sum + Math.max(0, Number(p.risk) || 0), 0);
+    const realizedLoss = Math.max(0, Number(saved.realizedLoss) || 0, -(Number(saved.marketRealizedPnl) || 0));
+    const result = evaluateStrategyGates({
+      group,
+      side,
+      quote,
+      candles: intradayFresh ? intradayCache.payload.candles : [],
+      dailyCandles: dailyFresh ? dailyCache.payload.candles : [],
+      model: body.model,
+      risk: {
+        availableCapital,
+        proposedRisk: body.proposedRisk,
+        dailyLossUsed: realizedLoss + openRisk,
+      },
+    });
+    return sendJson(response, 200, {
+      ...result,
+      dataAvailability: {
+        optionQuote: Boolean(quote),
+        intradayCandles: intradayFresh,
+        dailyCandles: dailyFresh,
+      },
+    });
+  }
+
   if (url.pathname === "/api/ml/predict" && request.method === "POST") {
     const session = getAppSession(request);
     if (!session) return sendJson(response, 401, { error: "Sign in to access experimental model forecasts." });
