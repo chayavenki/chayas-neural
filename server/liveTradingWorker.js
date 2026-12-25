@@ -15,6 +15,24 @@ export function indiaSessionDateKey(now = Date.now()) {
 
 const PNL_CHARGE_SEGMENTS = ["EQ", "FO", "COM", "CD"];
 
+export function formatUpstoxSessionDate(sessionDate) {
+  if (typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+    throw new TypeError("A valid YYYY-MM-DD India session date is required.");
+  }
+  const [year, month, day] = sessionDate.split("-");
+  return `${day}-${month}-${year}`;
+}
+
+export function indiaFinancialYearKey(sessionDate) {
+  if (typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+    throw new TypeError("A valid YYYY-MM-DD India session date is required.");
+  }
+  const [yearText, monthText] = sessionDate.split("-");
+  const year = Number(yearText);
+  const startYear = Number(monthText) >= 4 ? year : year - 1;
+  return `${String(startYear).slice(-2)}${String(startYear + 1).slice(-2)}`;
+}
+
 export function buildBrokerSessionPnlLedger({
   brokerPositions, brokerOrders, brokerTrades, chargesBySegment, sessionDate, generatedAt = Date.now(),
 }) {
