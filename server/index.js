@@ -3384,9 +3384,10 @@ server.listen(port, "0.0.0.0", () => {
         db,
         processAuthorizedSession,
         logger: console,
-        intervalMs: 2_000,
+        intervalMs: 5_000,
         leaseMs: 30_000,
         heartbeatMs: 5_000,
+        maxConcurrentSessions: 2,
       });
       liveReconciliationWorker.start();
       console.log(strategyCycleEnabled
