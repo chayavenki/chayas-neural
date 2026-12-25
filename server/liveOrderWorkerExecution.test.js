@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { executeGuardedLiveIndexCandidate } from "./liveOrderWorkerExecution.js";
+import { executeGuardedLiveIndexCandidate, executeGuardedLiveIndexExit } from "./liveOrderWorkerExecution.js";
 
 function memoryFirestore(initial = {}) {
   const docs = new Map(Object.entries(initial));
@@ -8,7 +8,13 @@ function memoryFirestore(initial = {}) {
     docs,
     collection(name) {
       return {
-        doc(id) { return { path: `${name}/${id}` }; },
+        doc(id) {
+          const path = `${name}/${id}`;
+          return {
+            path,
+            collection(child) { return { doc(childId) { return { path: `${path}/${child}/${childId}` }; } }; },
+          };
+        },
       };
     },
     async runTransaction(callback) {
@@ -157,5 +163,82 @@ test("worker execution refuses a stale lease before creating an order intent", a
   const broker = { async placeMarketOrder() { brokerCalls += 1; return { orderId: "must-not-happen" }; } };
   await assert.rejects(() => executeGuardedLiveIndexCandidate(baseArgs(db, broker)), /lease\/fencing token is stale/);
   assert.equal(brokerCalls, 0);
+  assert.equal([...db.docs.keys()].some((path) => path.startsWith("liveOrderIntents/")), false);
+});
+
+
+
+test("guarded worker exit atomically reserves the position and submits SELL despite unavailable daily P&L", async () => {
+  const position = {
+    uid: "user-1", positionId: "position-1", status: "OPEN", quantity: 25,
+    averageEntryPrice: 100, stopPrice: 90, targetPrice: 130,
+    contract: {
+      instrumentKey: "NSE_FO|OPT1", underlyingKey: "NSE_INDEX|Nifty 50",
+      optionType: "CE", segment: "NSE_FO", lotSize: 25,
+    },
+    strategyPlan: { riskPerUnit: 10, targetR: 3 },
+  };
+  const db = memoryFirestore({
+    "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 3, expiresAt: now + 30_000 },
+    "liveTradingPositions/user-1__position-1": position,
+  });
+  let brokerCalls = 0;
+  const broker = {
+    async placeMarketOrder(_token, payload) {
+      brokerCalls += 1;
+      assert.equal(db.docs.get("liveTradingPositions/user-1__position-1").status, "EXIT_PENDING");
+      assert.ok([...db.docs.keys()].some((path) => path.startsWith("liveOrderIntents/")));
+      assert.equal(payload.transaction_type, "SELL");
+      assert.equal(payload.quantity, 25);
+      return { orderId: "exit-order-1", raw: { data: { order_id: "exit-order-1" } } };
+    },
+  };
+  const result = await executeGuardedLiveIndexExit({
+    db, broker, uid: "user-1", workerId: "worker-1", fencingToken: 3,
+    token: "authenticated-upstox-token-long-enough",
+    authorization: { uid: "user-1", liveExitEnabled: true, sessionExpiresAt: now + 60_000 },
+    cycleId: "exit-cycle-1", sessionDate: "2026-12-28",
+    position: { ...position, exitReason: "STOP_LOSS" },
+    quote: { instrumentKey: "NSE_FO|OPT1", lastPrice: 80, lastTradeTime: now - 1000 },
+    funds: null,
+    brokerPositions: [{ instrument_token: "NSE_FO|OPT1", net_quantity: 25 }],
+    dailyPnl: null, dailyPnlVerified: false,
+    executeEnabled: true, env, now: () => now,
+    assertLease: async () => {},
+    readinessEvaluator: () => ({ ready: true, reasons: [] }),
+  });
+  assert.equal(result.status, "SUBMITTED");
+  assert.equal(result.orderSent, true);
+  assert.equal(brokerCalls, 1);
+  const intent = [...db.docs.entries()].find(([path]) => path.startsWith("liveOrderIntents/"))[1];
+  assert.equal(intent.positionEffect, "EXIT");
+  assert.equal(intent.positionId, "position-1");
+  assert.equal(intent.status, "SUBMITTED");
+  assert.equal(db.docs.get("liveTradingPositions/user-1__position-1").pendingExitQuantity, 25);
+});
+
+test("guarded worker exit refuses a stale or mismatched option quote before reserving the position", async () => {
+  const position = {
+    uid: "user-1", positionId: "position-1", status: "OPEN", quantity: 25,
+    contract: { instrumentKey: "NSE_FO|OPT1", optionType: "CE", segment: "NSE_FO", lotSize: 25 },
+  };
+  const db = memoryFirestore({
+    "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 3, expiresAt: now + 30_000 },
+    "liveTradingPositions/user-1__position-1": position,
+  });
+  const result = await executeGuardedLiveIndexExit({
+    db, broker: { async placeMarketOrder() { throw new Error("must not submit"); } },
+    uid: "user-1", workerId: "worker-1", fencingToken: 3,
+    token: "authenticated-upstox-token-long-enough",
+    authorization: { uid: "user-1", liveExitEnabled: true, sessionExpiresAt: now + 60_000 },
+    cycleId: "exit-cycle-2", sessionDate: "2026-12-28",
+    position, quote: { instrumentKey: "NSE_FO|OPT2", lastPrice: 80, lastTradeTime: now - 1000 },
+    brokerPositions: [{ instrument_token: "NSE_FO|OPT1", net_quantity: 25 }],
+    executeEnabled: true, env, now: () => now, assertLease: async () => {},
+    readinessEvaluator: () => ({ ready: true, reasons: [] }),
+    policyEvaluator: () => ({ ok: true }),
+  });
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(db.docs.get("liveTradingPositions/user-1__position-1").status, "OPEN");
   assert.equal([...db.docs.keys()].some((path) => path.startsWith("liveOrderIntents/")), false);
 });
