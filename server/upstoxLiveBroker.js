@@ -49,6 +49,73 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
     return requestJson(fetchImpl, `${API_BASE}/v2/user/ip`, token);
   }
 
+  async function getMarketQuotes(token, instrumentKeys) {
+    requireToken(token);
+    if (!Array.isArray(instrumentKeys) || instrumentKeys.length < 1 || instrumentKeys.length > 500
+      || instrumentKeys.some((key) => typeof key !== "string" || !key.trim())) {
+      throw new TypeError("Between 1 and 500 valid instrument keys are required for a quote snapshot.");
+    }
+    const keys = [...new Set(instrumentKeys.map((key) => key.trim()))];
+    const query = new URLSearchParams({ instrument_key: keys.join(",") });
+    const result = await requestJson(fetchImpl, `${API_BASE}/v3/market-quote/quotes?${query}`, token);
+    const requested = new Map(keys.map((key) => [key.replace(/:/g, "|"), key]));
+    const quotes = {};
+    for (const [responseKey, rawValue] of Object.entries(normalizeObject(result.data))) {
+      const raw = normalizeObject(rawValue);
+      const normalizedKey = responseKey.replace(/:/g, "|");
+      const instrumentKey = requested.get(normalizedKey)
+        ?? keys.find((key) => key === raw.instrument_token);
+      if (!instrumentKey) continue;
+      const lastPrice = Number(raw.last_price);
+      if (!Number.isFinite(lastPrice) || lastPrice <= 0) continue;
+      const rawTime = raw.last_trade_time ?? raw.last_trade_time_ms;
+      const numericTime = Number(rawTime);
+      const lastTradeTime = Number.isFinite(numericTime) && numericTime > 0
+        ? (numericTime < 1e12 ? numericTime * 1000 : numericTime)
+        : Date.parse(String(rawTime ?? ""));
+      quotes[instrumentKey] = {
+        instrumentKey, lastPrice,
+        previousClose: Number.isFinite(Number(raw.prev_close_price)) ? Number(raw.prev_close_price) : null,
+        netChange: Number.isFinite(Number(raw.net_change)) ? Number(raw.net_change) : null,
+        volume: Number.isFinite(Number(raw.volume)) ? Number(raw.volume) : null,
+        openInterest: Number.isFinite(Number(raw.oi)) ? Number(raw.oi) : null,
+        previousOpenInterest: Number.isFinite(Number(raw.previous_oi ?? raw.prev_oi)) ? Number(raw.previous_oi ?? raw.prev_oi) : null,
+        high: Number.isFinite(Number(raw.ohlc?.high)) ? Number(raw.ohlc.high) : null,
+        low: Number.isFinite(Number(raw.ohlc?.low)) ? Number(raw.ohlc.low) : null,
+        lastTradeTime: Number.isFinite(lastTradeTime) ? lastTradeTime : null,
+        receivedAt: Date.now(), raw,
+      };
+    }
+    return quotes;
+  }
+
+  async function getHistoricalCandles(token, instrumentKey, { unit = "days", interval = "1", fromDate, toDate }) {
+    requireToken(token);
+    if (typeof instrumentKey !== "string" || !instrumentKey.trim()
+      || !["minutes", "hours", "days", "weeks", "months"].includes(unit)
+      || !/^\d+$/.test(String(interval))
+      || !/^\d{4}-\d{2}-\d{2}$/.test(String(fromDate ?? ""))
+      || !/^\d{4}-\d{2}-\d{2}$/.test(String(toDate ?? ""))) {
+      throw new TypeError("Valid instrument, candle interval, and ISO date range are required.");
+    }
+    const path = `/v3/historical-candle/${encodeURIComponent(instrumentKey.trim())}/${unit}/${interval}/${toDate}/${fromDate}`;
+    const result = await requestJson(fetchImpl, `${API_BASE}${path}`, token);
+    if (!Array.isArray(result.data?.candles)) throw new Error("Upstox historical candle response is malformed.");
+    return result.data.candles;
+  }
+
+  async function getIntradayCandles(token, instrumentKey, { unit = "minutes", interval = "5" } = {}) {
+    requireToken(token);
+    if (typeof instrumentKey !== "string" || !instrumentKey.trim()
+      || !["minutes", "hours"].includes(unit) || !/^\d+$/.test(String(interval))) {
+      throw new TypeError("Valid instrument and intraday candle interval are required.");
+    }
+    const path = `/v3/historical-candle/intraday/${encodeURIComponent(instrumentKey.trim())}/${unit}/${interval}`;
+    const result = await requestJson(fetchImpl, `${API_BASE}${path}`, token);
+    if (!Array.isArray(result.data?.candles)) throw new Error("Upstox intraday candle response is malformed.");
+    return result.data.candles;
+  }
+
   async function getOptionQuote(token, instrumentKey) {
     requireToken(token);
     if (typeof instrumentKey !== "string" || !instrumentKey.trim()) throw new Error("instrumentKey is required.");
@@ -199,6 +266,9 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
   return Object.freeze({
     getStaticIp,
     getProfile,
+    getMarketQuotes,
+    getHistoricalCandles,
+    getIntradayCandles,
     getOptionQuote,
     getFunds,
     getTradeCharges,
