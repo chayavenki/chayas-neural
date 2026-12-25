@@ -1360,21 +1360,23 @@ async function serveApi(request, response, url) {
     }
     const token = resolveSessionUpstoxToken(request, response, session);
     if (!token) return sendJson(response, 401, { error: "Connect Upstox to verify live option quote data." });
-    let quote = null;
+    const verifiedQuotes = {};
     try {
-      const query = new URLSearchParams({ instrument_key: instrumentKey });
+      const query = new URLSearchParams({ instrument_key: requiredKeys.join(",") });
       const upstream = await upstoxJson(`/v3/market-quote/quotes?${query}`, token);
-      const requestedByKey = new Map([[instrumentKey.replace(/:/g, "|"), instrumentKey]]);
+      const requestedByKey = new Map(requiredKeys.map((key) => [key.replace(/:/g, "|"), key]));
       for (const [responseKey, value] of Object.entries(upstream?.data ?? {})) {
         const matched = matchRequestedInstrumentKey(requestedByKey, responseKey, value);
-        if (matched) {
-          quote = parseQuote(matched, value);
-          break;
-        }
+        if (!matched) continue;
+        const parsed = parseQuote(matched, value);
+        if (parsed) verifiedQuotes[matched] = parsed;
       }
     } catch (error) {
-      return sendJson(response, 502, { error: error.message || "Could not verify the option quote with Upstox." });
+      return sendJson(response, 502, { error: error.message || "Could not verify live option/underlying quotes with Upstox." });
     }
+    const quote = verifiedQuotes[instrumentKey] ?? null;
+    const underlyingQuote = verifiedQuotes[candleKey] ?? null;
+    const underlyingPrice = candleKey === instrumentKey ? quote?.lastPrice : underlyingQuote?.lastPrice;
     const toDate = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
     }).format(new Date());
@@ -1435,7 +1437,7 @@ async function serveApi(request, response, url) {
       group,
       side,
       quote,
-      underlyingPrice: candleKey === instrumentKey ? quote?.lastPrice : body.underlyingPrice,
+      underlyingPrice,
       candles: intradayFresh ? intradayCache.payload.candles : [],
       dailyCandles: dailyFresh ? dailyCache.payload.candles : [],
       model: body.model,
@@ -1456,6 +1458,7 @@ async function serveApi(request, response, url) {
       ...result,
       dataAvailability: {
         optionQuote: Boolean(quote),
+        underlyingQuote: candleKey === instrumentKey || Boolean(underlyingQuote),
         intradayCandles: intradayFresh,
         dailyCandles: dailyFresh,
       },
