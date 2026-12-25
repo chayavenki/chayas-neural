@@ -1,0 +1,159 @@
+import { createHash } from "node:crypto";
+import { fetchFiveIndexMarketData } from "./liveIndexMarketData.js";
+import { updatePersistedFiveIndexModels } from "./liveIndexModelState.js";
+import {
+  buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl,
+  formatUpstoxSessionDate, indiaFinancialYearKey,
+} from "./liveTradingWorker.js";
+import {
+  evaluateFiveIndexSignal, evaluateFiveIndexStrategyCycle, prepareHistoricalIndexStrategy,
+} from "./liveIndexStrategyEngine.js";
+import { selectNearestExpiryIndexOption } from "./liveIndexOptionContracts.js";
+import { FIVE_INDEXES } from "./liveIndexMarketData.js";
+
+function strategyCycleDocumentId(uid, sessionDate, bucket) {
+  return createHash("sha256").update(`${uid}:${sessionDate}:${bucket}`).digest("hex");
+}
+
+async function persistStrategyCycle({
+  db, uid, workerId, fencingToken, sessionDate, bucket, cycle, ledger, pnl, now,
+}) {
+  const leaseRef = db.collection("liveTradingWorkerLeases").doc(uid);
+  const cycleRef = db.collection("liveStrategyCycles").doc(strategyCycleDocumentId(uid, sessionDate, bucket));
+  const pnlRef = db.collection("liveTradingPnl").doc(`${uid}_${sessionDate}`);
+  return db.runTransaction(async (tx) => {
+    const [leaseSnapshot, cycleSnapshot] = await Promise.all([tx.get(leaseRef), tx.get(cycleRef)]);
+    const lease = leaseSnapshot.exists ? leaseSnapshot.data() : {};
+    if (lease.owner !== workerId || lease.fencingToken !== fencingToken || Number(lease.expiresAt) <= now) {
+      throw new Error("Worker lease/fencing token is stale; strategy cycle was not persisted.");
+    }
+    const selected = cycle.selected.map((item) => ({
+      symbol: item.symbol, underlyingKey: item.underlyingKey,
+      decision: item.decision, contract: item.contract, tradePlan: item.tradePlan,
+      qualification: item.qualification,
+    }));
+    const record = {
+      uid, sessionDate, bucket, status: cycle.status, selected,
+      rejected: cycle.rejected, evaluatedAt: now, brokerPnlVerified: pnl.verified,
+      dailyPnl: pnl.pnl, availableCapital: ledger.availableCapital ?? null,
+    };
+    tx.set(pnlRef, { ...ledger, uid, netPnl: pnl.pnl, verified: pnl.verified, updatedAt: now });
+    if (!cycleSnapshot.exists) tx.create(cycleRef, record);
+    return cycleSnapshot.exists ? cycleSnapshot.data() : record;
+  });
+}
+
+/**
+ * Build and persist an auditable five-index signal cycle for an authorized
+ * account. This runtime never places, modifies, or cancels broker orders.
+ */
+export function createLiveIndexStrategyRuntime({
+  db, broker, fetchInstrumentMaster, now = () => Date.now(),
+  maxLots = 1, maxOrderValue = 10_000, maxOpenPositions = 1, maxDailyLoss = 2_000,
+  candleCacheTtlMs = 60_000,
+}) {
+  if (!db || !broker || typeof fetchInstrumentMaster !== "function") {
+    throw new TypeError("Firestore, Upstox broker, and instrument-master loader are required.");
+  }
+  const candleCaches = new Map();
+  return async function runCycle({ uid, workerId, fencingToken, token, assertLease }) {
+    const cycleNow = now();
+    await assertLease();
+    let marketData;
+    try {
+      let cache = candleCaches.get(uid);
+      if (!cache) { cache = new Map(); candleCaches.set(uid, cache); }
+      marketData = await fetchFiveIndexMarketData({
+        broker, token, now: cycleNow, candleCache: cache, candleCacheTtlMs,
+      });
+      await assertLease();
+      const models = await updatePersistedFiveIndexModels({
+        db, uid, workerId, fencingToken, snapshots: marketData.snapshots, now: now(),
+      });
+      await assertLease();
+
+      const [brokerPositions, brokerOrders, brokerTrades, funds] = await Promise.all([
+        broker.getPositions(token), broker.getOrderBook(token),
+        broker.getTradeBook(token), broker.getFunds(token),
+      ]);
+      await assertLease();
+      const upstoxDate = formatUpstoxSessionDate(marketData.sessionDate);
+      const chargesBySegment = await broker.getSessionCharges(token, {
+        trades: brokerTrades, fromDate: upstoxDate, toDate: upstoxDate,
+        financialYear: indiaFinancialYearKey(marketData.sessionDate),
+      });
+      const ledger = buildBrokerSessionPnlLedger({
+        brokerPositions, brokerOrders, brokerTrades, chargesBySegment,
+        sessionDate: marketData.sessionDate, generatedAt: now(),
+      });
+      const pnl = calculateVerifiedSessionPnl({
+        ledger, brokerPositions, brokerOrders, brokerTrades, sessionDate: marketData.sessionDate,
+      });
+      if (!pnl.verified) {
+        return { status: "BLOCKED", reason: pnl.reason || "Broker P&L is not reconciled.", models };
+      }
+      const availableCapital = Number(funds?.equity?.available_margin);
+      if (!Number.isFinite(availableCapital) || availableCapital <= 0) {
+        return { status: "BLOCKED", reason: "Upstox available margin is missing or invalid.", models };
+      }
+      const openPositionSnapshot = await db.collection("liveTradingPositions")
+        .where("uid", "==", uid).limit(100).get();
+      const openPositions = openPositionSnapshot.docs.filter((doc) =>
+        ["OPEN", "EXIT_PENDING", "PENDING_ENTRY"].includes(doc.data()?.status));
+      const instrumentMaster = await fetchInstrumentMaster();
+      await assertLease();
+
+      const optionContracts = [];
+      for (const index of FIVE_INDEXES) {
+        const snapshot = marketData.snapshots[index.symbol];
+        const preparedStrategy = snapshot
+          ? prepareHistoricalIndexStrategy({
+            underlyingKey: index.instrumentKey, symbol: index.symbol,
+            candles5m: snapshot.candles5m, candles1d: snapshot.candles1d, now: cycleNow,
+          })
+          : null;
+        const decision = evaluateFiveIndexSignal({
+          snapshot, model: models[index.instrumentKey], preparedStrategy, now: cycleNow,
+        });
+        if (decision.action === "HOLD") continue;
+        const contract = selectNearestExpiryIndexOption(instrumentMaster, {
+          underlyingKey: index.instrumentKey, optionType: decision.optionType,
+          spot: snapshot.quote.lastPrice, now: cycleNow,
+        });
+        if (contract) optionContracts.push(contract);
+      }
+      const optionQuotes = optionContracts.length
+        ? await broker.getMarketQuotes(token, [...new Set(optionContracts.map((item) => item.instrumentKey))])
+        : {};
+      await assertLease();
+
+      const cycle = openPositions.length >= maxOpenPositions
+        ? { status: "POSITION_ALREADY_OPEN", selected: [], candidates: [], rejected: [{ reason: "A bot-owned live position is already open." }] }
+        : evaluateFiveIndexStrategyCycle({
+          snapshots: marketData.snapshots,
+          models,
+          instrumentMaster,
+          optionQuotes,
+          risk: { pnlVerified: true, dailyPnl: pnl.pnl, availableCapital },
+          now: cycleNow, maxOpenPositions, maxLots, maxOrderValue, maxDailyLoss,
+        });
+      ledger.availableCapital = availableCapital;
+      const bucket = Math.floor(cycleNow / 5_000);
+      const persisted = await persistStrategyCycle({
+        db, uid, workerId, fencingToken,
+        sessionDate: marketData.sessionDate, bucket, cycle, ledger, pnl, now: now(),
+      });
+      return {
+        status: persisted.status,
+        cycleId: strategyCycleDocumentId(uid, marketData.sessionDate, bucket),
+        selected: persisted.selected ?? [],
+        rejected: persisted.rejected ?? [],
+        dailyPnl: pnl.pnl,
+        availableCapital,
+        models,
+      };
+    } catch (error) {
+      return { status: "BLOCKED", reason: error.message || "Strategy cycle failed closed." };
+    }
+  };
+}
