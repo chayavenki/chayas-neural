@@ -115,6 +115,57 @@ export function reduceLivePosition(position, event) {
   return { position: next, duplicate: false };
 }
 
+
+/**
+ * Atomically reserve a bot-owned exit and create its durable SELL intent.
+ * This prevents two worker cycles from requesting exits for the same position.
+ */
+export async function persistLiveExitIntentAndRequest({
+  db, uid, positionId, workerId, fencingToken, intent, intentRef, event, now = () => Date.now(),
+}) {
+  if (!db || !/^[A-Za-z0-9_-]{1,128}$/.test(String(uid ?? ""))
+    || !/^[A-Za-z0-9_-]{1,128}$/.test(String(positionId ?? ""))
+    || !workerId || !Number.isSafeInteger(fencingToken) || !intentRef
+    || intent?.uid !== uid || intent?.positionId !== positionId
+    || intent?.positionEffect !== "EXIT" || intent?.transactionType !== "SELL"
+    || typeof intent?.requestId !== "string" || !intent.requestId
+    || !Number.isSafeInteger(intent.quantity) || intent.quantity <= 0
+    || event?.type !== "EXIT_REQUESTED" || event.requestId !== intent.requestId
+    || event.quantity !== intent.quantity
+    || typeof event.eventId !== "string" || !/^[A-Za-z0-9._:-]{8,120}$/.test(event.eventId)) {
+    throw new TypeError("A complete bot-owned exit intent and matching exit-request event are required.");
+  }
+  const scopedPositionId = `${uid}__${positionId}`;
+  const leaseRef = db.collection("liveTradingWorkerLeases").doc(uid);
+  const positionRef = db.collection("liveTradingPositions").doc(scopedPositionId);
+  const eventRef = positionRef.collection("events").doc(event.eventId);
+  return db.runTransaction(async (tx) => {
+    const [leaseSnap, positionSnap, eventSnap, intentSnap] = await Promise.all([
+      tx.get(leaseRef), tx.get(positionRef), tx.get(eventRef), tx.get(intentRef),
+    ]);
+    const lease = leaseSnap.exists ? leaseSnap.data() : {};
+    if (lease.owner !== workerId || lease.fencingToken !== fencingToken || Number(lease.expiresAt) <= now()) {
+      throw new Error("Worker lease/fencing token is stale; exit intent was not created.");
+    }
+    if (intentSnap.exists) {
+      const saved = intentSnap.data() ?? {};
+      if (saved.fingerprint !== intent.fingerprint) throw new Error("Stable exit request ID is bound to a different order.");
+      if (!eventSnap.exists) throw new Error("Exit intent exists without its atomic position reservation event.");
+      return { duplicate: true, position: positionSnap.exists ? positionSnap.data() : null, intent: saved };
+    }
+    if (!positionSnap.exists) throw new Error("Bot-owned position does not exist; exit order was not created.");
+    if (eventSnap.exists) throw new Error("Exit reservation event exists without its durable order intent.");
+    const reduced = reduceLivePosition(positionSnap.data(), event);
+    tx.create(intentRef, intent);
+    tx.set(positionRef, {
+      ...reduced.position, uid, positionId, scopedPositionId,
+      updatedAt: now(), lastWorkerId: workerId, lastFencingToken: fencingToken,
+    });
+    tx.create(eventRef, { ...event, uid, positionId, scopedPositionId, appliedAt: now(), workerId, fencingToken });
+    return { duplicate: false, position: reduced.position, intent };
+  });
+}
+
 export async function persistLivePositionEvent({
   db, uid, positionId, workerId, fencingToken, event, now = () => Date.now(),
 }) {
