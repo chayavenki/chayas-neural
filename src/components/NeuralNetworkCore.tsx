@@ -229,6 +229,17 @@ export function NeuralNetworkCore({
               />
             ))}
           </div>
+          <div className="nc-health-foot">
+            <div className="nc-strategy-signals"><span>STRATEGY / SIGNALS</span><b>{marketGroup === "equity" ? `${readyStrategies.length} READY` : `${selectedLoop.candidateCount} RANKED`}</b><small>{marketGroup === "equity" ? `${activeSignals} active · ${combosPassed}/${combosTested} combos passed` : "Candidate ranking only; confirmation gates remain required."}</small>
+              <ul className="nc-strategy-list" aria-label={`Shared confirmation gates for ${groupLabel}`}>
+                <li><b>OI + VOLUME RANKING</b><small>{selectedLoop.candidateCount} candidates from {selectedLoop.universeCount} scanned; provider OI/volume gate status is not exposed in this panel.</small></li>
+                <li><b>ICT STRUCTURE</b><small>Intraday structure and breakout confirmation required; live pass/fail telemetry is not exposed here.</small></li>
+                <li><b>DAILY TREND</b><small>Completed 1D trend must agree with direction; daily-alignment status is not exposed here.</small></li>
+                <li><b>NEURAL + LOGISTIC</b><small>{marketGroup === "commodity" ? commodityLabeledSamples : totalLabeledTicks} matured labels reported; live model agreement is not verified by this panel.</small></li>
+                <li><b>PAPER RISK GATES</b><small>Quote freshness: {quoteFresh ? "fresh" : "not confirmed"}; capital and risk-gate outcomes are not exposed here. No gate is implied passed.</small></li>
+              </ul>
+            </div>
+          </div>
         </section>
 
         <section className="nc-col nc-core-col" aria-label="The Endless Loop Quantum Core">
