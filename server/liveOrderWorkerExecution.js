@@ -5,6 +5,38 @@ import {
   buildUpstoxV3MarketOrder, classifyUpstoxSubmission, liveOrderFingerprint, liveOrderIntentId,
 } from "./liveOrderExecution.js";
 
+
+export function upstoxStaticIpMatchesEgress({ response, registeredIp, egressIp }) {
+  const registered = String(registeredIp ?? "").trim();
+  const egress = String(egressIp ?? "").trim();
+  if (!registered || !egress || registered !== egress) return false;
+  if (response?.status && response.status !== "success") return false;
+  const data = response?.data ?? response;
+  const returned = [data?.primary_ip, data?.secondary_ip]
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim());
+  return returned.some((value) => {
+    if (value === egress) return true;
+    const wildcard = value.indexOf("*");
+    if (wildcard <= 0) return false;
+    return egress.startsWith(value.slice(0, wildcard));
+  });
+}
+
+async function verifyBrokerStaticIp({ broker, token, env }) {
+  if (typeof broker.getStaticIp !== "function") return false;
+  try {
+    const response = await broker.getStaticIp(token);
+    return upstoxStaticIpMatchesEgress({
+      response,
+      registeredIp: env.UPSTOX_REGISTERED_STATIC_IP,
+      egressIp: env.UPSTOX_EGRESS_STATIC_IP,
+    });
+  } catch {
+    return false;
+  }
+}
+
 function buildStableRequestIds({ uid, cycleId, symbol }) {
   const seed = `${uid}:${cycleId}:${symbol}`;
   const digest = createHash("sha256").update(seed).digest("hex");
@@ -106,6 +138,10 @@ export async function executeGuardedLiveIndexCandidate({
     transactionType, orderType, product, quantity, now: currentTime, env,
   });
   if (!policyDecision.ok) return { status: "BLOCKED", orderSent: false, reason: policyDecision.reason };
+  await assertLease();
+  if (!await verifyBrokerStaticIp({ broker, token, env })) {
+    return { status: "BLOCKED", orderSent: false, reason: "Upstox registered static IP does not match the configured runtime egress IP." };
+  }
   if (!Number.isSafeInteger(quantity) || quantity <= 0
     || !Number.isSafeInteger(instrument.lot_size) || quantity % instrument.lot_size !== 0) {
     return { status: "BLOCKED", orderSent: false, reason: "Candidate quantity is not a valid broker lot multiple." };
@@ -250,6 +286,10 @@ export async function executeGuardedLiveIndexExit({
     quantity: position.quantity, now: currentTime, env,
   });
   if (!policyDecision.ok) return { status: "BLOCKED", orderSent: false, reason: policyDecision.reason };
+  await assertLease();
+  if (!await verifyBrokerStaticIp({ broker, token, env })) {
+    return { status: "BLOCKED", orderSent: false, reason: "Upstox registered static IP does not match the configured runtime egress IP." };
+  }
 
   const ids = buildStableRequestIds({
     uid, cycleId, symbol: `${position.contract.underlyingKey ?? "INDEX"}_EXIT_${position.positionId}`,
