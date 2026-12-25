@@ -1629,6 +1629,7 @@ function App() {
           method: "POST",
           body: JSON.stringify({
             liveConfirmed: true,
+            requestId: crypto.randomUUID(),
             instrumentKey: position.instrumentKey,
             transactionType: "SELL",
             orderType: "MARKET",
@@ -1814,6 +1815,7 @@ function App() {
               method: "POST",
               body: JSON.stringify({
                 liveConfirmed: true,
+                requestId: crypto.randomUUID(),
                 instrumentKey: resolved.contract.instrumentKey,
                 transactionType: "BUY",
                 orderType: "MARKET",

@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createUpstoxLiveBroker } from "./upstoxLiveBroker.js";
+
+function mockFetch(handler) {
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url: String(url), options });
+    const result = await handler(String(url), options);
+    return {
+      ok: result.status >= 200 && result.status < 300,
+      status: result.status,
+      json: async () => result.payload,
+    };
+  };
+  return { fetchImpl, calls };
+}
+
+const TOKEN = "upstox-access-token-that-is-long-enough";
+
+test("broker quote adapter normalizes epoch-second trade timestamps", async () => {
+  const { fetchImpl, calls } = mockFetch(async () => ({
+    status: 200,
+    payload: { status: "success", data: { "NSE_FO|OPT": { last_price: 125.5, last_trade_time: 1_800_000_000 } } },
+  }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  const quote = await broker.getOptionQuote(TOKEN, "NSE_FO|OPT");
+  assert.equal(quote.instrumentKey, "NSE_FO|OPT");
+  assert.equal(quote.lastPrice, 125.5);
+  assert.equal(quote.lastTradeTime, 1_800_000_000_000);
+  assert.match(calls[0].url, /market-quote\/quotes/);
+  assert.equal(calls[0].options.headers.Authorization, `Bearer ${TOKEN}`);
+});
+
+test("broker adapter exposes funds, positions, order book, and order detail reads", async () => {
+  const { fetchImpl, calls } = mockFetch(async (url) => {
+    if (url.includes("get-funds-and-margin")) return { status: 200, payload: { data: { equity: { available_margin: 50000 } } } };
+    if (url.includes("short-term-positions")) return { status: 200, payload: { data: [{ net_quantity: 25 }] } };
+    if (url.includes("retrieve-all")) return { status: 200, payload: { data: [{ order_id: "ord-1" }] } };
+    if (url.includes("get-trades-for-day")) return { status: 200, payload: { data: [{ trade_id: "trade-1", order_id: "ord-1", quantity: "25", average_price: "100", transaction_type: "BUY" }] } };
+    return { status: 200, payload: { data: { status: "complete", average_price: 100 } } };
+  });
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  assert.equal((await broker.getFunds(TOKEN)).equity.available_margin, 50000);
+  assert.equal((await broker.getPositions(TOKEN))[0].net_quantity, 25);
+  assert.equal((await broker.getOrderBook(TOKEN))[0].order_id, "ord-1");
+  const trades = await broker.getTradeBook(TOKEN);
+  assert.equal(trades[0].trade_id, "trade-1");
+  assert.equal(trades[0].quantity, 25);
+  assert.equal(trades[0].average_price, 100);
+  assert.equal((await broker.getOrderDetails(TOKEN, "ord-1")).data.average_price, 100);
+  assert.equal(calls.length, 5);
+});
+
+test("broker adapter places only through the Upstox V3 HFT endpoint", async () => {
+  const { fetchImpl, calls } = mockFetch(async () => ({
+    status: 200,
+    payload: { status: "success", data: { order_id: "broker-order-1" } },
+  }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  const placed = await broker.placeMarketOrder(TOKEN, { quantity: 25, order_type: "MARKET" });
+  assert.equal(placed.orderId, "broker-order-1");
+  assert.equal(calls[0].url, "https://api-hft.upstox.com/v3/order/place");
+  assert.equal(calls[0].options.method, "POST");
+});
+
+test("broker adapter preserves broker errors and rejects missing credentials", async () => {
+  const { fetchImpl } = mockFetch(async () => ({
+    status: 401,
+    payload: { errors: [{ message: "Token expired" }] },
+  }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  await assert.rejects(() => broker.getPositions(TOKEN), (error) => error.status === 401 && /Token expired/.test(error.message));
+  await assert.rejects(() => broker.getPositions("short"), /valid Upstox access token/);
+});
+
+test("ambiguous successful-looking response without order ID is marked for reconciliation", async () => {
+  const { fetchImpl } = mockFetch(async () => ({ status: 200, payload: { status: "success", data: {} } }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  await assert.rejects(() => broker.placeMarketOrder(TOKEN, {}), (error) => error.ambiguous === true);
+});
+
+test("trade book rejects incomplete fills rather than accepting unverifiable accounting data", async () => {
+  const { fetchImpl } = mockFetch(async () => ({
+    status: 200,
+    payload: { status: "success", data: [{ trade_id: "trade-1", order_id: "ord-1", quantity: 0, average_price: 100, transaction_type: "BUY" }] },
+  }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  await assert.rejects(() => broker.getTradeBook(TOKEN), /incomplete trade/);
+});
