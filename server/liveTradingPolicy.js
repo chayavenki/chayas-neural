@@ -46,7 +46,7 @@ export function evaluateLiveOrder({ settings, readiness, instrument, quote, fund
   if (!marketSessionOpen(now)) return reject("NSE/BSE live orders are allowed only during the regular weekday market session.");
   if (!["BUY", "SELL"].includes(transactionType)) return reject("Only BUY and SELL orders are supported.");
   if (orderType !== "MARKET" || product !== "I") return reject("Only intraday market orders are supported.");
-  if (!instrument || !["NSE_FO", "BSE_FO"].includes(instrument.segment)) return reject("Only NSE/BSE index option contracts are permitted.");
+  if (!instrument || !["NSE_FO", "BSE_FO"].includes(instrument.segment) || !["CE", "PE"].includes(String(instrument.instrument_type ?? "").toUpperCase())) return reject("Only NSE/BSE index option contracts are permitted.");
   const lotSize = Math.max(1, Number(instrument.lot_size) || 1);
   const maxLots = Math.floor(positiveNumber(env.LIVE_TRADING_MAX_LOTS, DEFAULTS.maxLots));
   if (!Number.isInteger(quantity) || quantity <= 0 || quantity % lotSize !== 0 || quantity > lotSize * maxLots) return reject(`Quantity must be a multiple of ${lotSize} and no more than ${maxLots} lot(s).`);
