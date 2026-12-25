@@ -216,3 +216,22 @@ test("broker candle adapter rejects invalid date ranges and malformed responses"
   }), /Valid instrument/);
   await assert.rejects(() => broker.getIntradayCandles(TOKEN, "NSE_INDEX|Nifty 50"), /malformed/);
 });
+
+
+test("broker adapter retrieves the authenticated Upstox market holiday calendar", async () => {
+  const { fetchImpl, calls } = mockFetch(async (url) => {
+    assert.match(url, /\/v2\/market\/holidays$/);
+    return {
+      status: 200,
+      payload: { status: "success", data: [{
+        date: "2026-12-25", holiday_type: "TRADING_HOLIDAY",
+        closed_exchanges: ["NFO", "BFO"], open_exchanges: [],
+      }] },
+    };
+  });
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  const holidays = await broker.getMarketHolidays(TOKEN);
+  assert.equal(holidays[0].date, "2026-12-25");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.headers.Authorization, `Bearer ${TOKEN}`);
+});
