@@ -105,6 +105,28 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
     return { segment, total, breakdown, raw: result };
   }
 
+  async function getSessionCharges(token, { trades, fromDate, toDate, financialYear }) {
+    requireToken(token);
+    if (!Array.isArray(trades)) throw new TypeError("Broker trades are required to scope session charges.");
+    const segmentByPrefix = new Map([
+      ["NSE_FO", "FO"], ["BSE_FO", "FO"], ["MCX_FO", "COM"],
+      ["NSE_EQ", "EQ"], ["BSE_EQ", "EQ"], ["NSE_CD", "CD"], ["BSE_CD", "CD"], ["NCD_FO", "CD"],
+    ]);
+    const segments = new Set();
+    for (const trade of trades) {
+      const prefix = String(trade?.instrument_token ?? "").split("|")[0];
+      const segment = segmentByPrefix.get(prefix);
+      if (!segment) throw new Error("A broker trade has an unsupported instrument segment; session charges cannot be fully reconciled.");
+      segments.add(segment);
+    }
+    const entries = await Promise.all([...segments].map(async (segment) => [segment,
+      await getTradeCharges(token, { fromDate, toDate, segment, financialYear }),
+    ]));
+    return Object.fromEntries(["EQ", "FO", "COM", "CD"].map((segment) => [
+      segment, entries.find(([key]) => key === segment)?.[1] ?? { segment, total: 0, breakdown: null },
+    ]));
+  }
+
   async function getPositions(token) {
     requireToken(token);
     const result = await requestJson(fetchImpl, `${API_BASE}/v2/portfolio/short-term-positions`, token);
@@ -169,6 +191,7 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
     getOptionQuote,
     getFunds,
     getTradeCharges,
+    getSessionCharges,
     getPositions,
     getOrderBook,
     getTradeBook,
