@@ -43,6 +43,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Ported the deterministic online neural/logistic tick learner to a server-side module with the same four price/volatility features, five-second label horizon, warm-up threshold, and persisted weights/history. It can resume per-index model state after process restarts and ignores stale/out-of-order ticks. The worker does not yet instantiate/persist these models or combine their predictions with the five-index strategy.
 
+- Added a server-side five-index strategy evaluator that prepares the same 24 historical EMA/breakout/risk-reward combinations, then requires three-way agreement between the warmed neural/logistic tick models, historical strategy bias, and completed-candle momentum before returning BUY_CE/BUY_PE. It holds on stale quotes, untrained/conflicting models, missing historical setups, or an un-crossed trigger. The live option plan is capped by lots, capital, risk budget, and order value. This pure decision engine is not yet connected to option contract selection, the final ICT/OI execution gates, or the live worker.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.

@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildLiveIndexOptionTradePlan,
+  evaluateFiveIndexSignal,
+  prepareHistoricalIndexStrategy,
+} from "./liveIndexStrategyEngine.js";
+
+function candles(count, start, step, intervalMs) {
+  return Array.from({ length: count }, (_, index) => {
+    const close = start + index * step;
+    return {
+      time: 1_800_000_000_000 - (count - index) * intervalMs,
+      open: close - step * 0.2,
+      high: close + Math.abs(step) * 0.8 + 1,
+      low: close - Math.abs(step) * 0.8 - 1,
+      close,
+      volume: 1000 + index,
+    };
+  });
+}
+
+test("historical index strategy evaluates all 24 combinations and waits on insufficient history", () => {
+  const waiting = prepareHistoricalIndexStrategy({
+    underlyingKey: "NSE_INDEX|Nifty 50", symbol: "NIFTY",
+    candles5m: [], candles1d: [], now: 1_800_000_000_000,
+  });
+  assert.equal(waiting.status, "WAITING_DATA");
+  const prepared = prepareHistoricalIndexStrategy({
+    underlyingKey: "NSE_INDEX|Nifty 50", symbol: "NIFTY",
+    candles5m: candles(80, 25000, 2, 5 * 60_000),
+    candles1d: candles(25, 24000, 10, 24 * 60 * 60_000),
+    now: 1_800_000_000_000,
+  });
+  assert.equal(prepared.combinationsTested, 24);
+  assert.ok(["READY", "NO_QUALIFIED_SETUP"].includes(prepared.status));
+  assert.ok(prepared.confidence >= 0 && prepared.confidence <= 1);
+});
+
+test("five-index signal requires three-way model, strategy and candle agreement", () => {
+  const now = 1_800_000_000_000;
+  const bars = candles(30, 1000, 2, 5 * 60_000);
+  const snapshot = {
+    status: "READY",
+    quote: { lastPrice: 1065, lastTradeTime: now - 1000 },
+    candles5m: bars,
+  };
+  const preparedStrategy = {
+    status: "READY", bias: "bullish", confidence: 0.8,
+    stretchPotential: 0.7, ceTrigger: 1050, peTrigger: 950,
+  };
+  const model = { labeledSamples: 120, neuralUpProbability: 0.8, logisticUpProbability: 0.78 };
+  const signal = evaluateFiveIndexSignal({ snapshot, model, preparedStrategy, now });
+  assert.equal(signal.action, "BUY_CE");
+  assert.equal(signal.optionType, "CE");
+  assert.equal(signal.agreementLabel, "3/3");
+
+  const disagreement = evaluateFiveIndexSignal({
+    snapshot, model: { ...model, logisticUpProbability: 0.3 }, preparedStrategy, now,
+  });
+  assert.equal(disagreement.action, "HOLD");
+});
+
+test("five-index signal holds on stale quotes or untrained tick models", () => {
+  const now = 1_800_000_000_000;
+  const snapshot = {
+    status: "READY", quote: { lastPrice: 100, lastTradeTime: now - 30_000 },
+    candles5m: candles(30, 90, 1, 5 * 60_000),
+  };
+  const preparedStrategy = { status: "READY", bias: "bullish", confidence: 0.8, ceTrigger: 95 };
+  assert.equal(evaluateFiveIndexSignal({
+    snapshot, preparedStrategy, model: { labeledSamples: 200, neuralUpProbability: 0.8, logisticUpProbability: 0.8 }, now,
+  }).action, "HOLD");
+  assert.equal(evaluateFiveIndexSignal({
+    snapshot: { ...snapshot, quote: { ...snapshot.quote, lastTradeTime: now - 1000 } },
+    preparedStrategy, model: { labeledSamples: 20, neuralUpProbability: 0.8, logisticUpProbability: 0.8 }, now,
+  }).action, "HOLD");
+});
+
+test("live index option plan enforces lot, capital, risk and order-value caps", () => {
+  const plan = buildLiveIndexOptionTradePlan({
+    lotSize: 25, entryPrice: 100, availableCapital: 100_000,
+    remainingDailyBudget: 2_000, maxRiskPerTrade: 5_000,
+    maxLots: 1, maxOrderValue: 10_000, stretchPotential: 0.5,
+  });
+  assert.equal(plan.lots, 1);
+  assert.equal(plan.quantity, 25);
+  assert.ok(plan.totalRisk <= 2_000);
+  assert.equal(buildLiveIndexOptionTradePlan({
+    lotSize: 25, entryPrice: 1000, availableCapital: 100_000,
+    remainingDailyBudget: 2_000, maxLots: 1, maxOrderValue: 10_000,
+  }), null);
+});
+
+
+test("five-index signal fails closed on missing timestamps and out-of-range model probabilities", () => {
+  const now = 1_800_000_000_000;
+  const snapshot = {
+    status: "READY", quote: { lastPrice: 100 }, candles5m: candles(30, 90, 1, 5 * 60_000),
+  };
+  const preparedStrategy = { status: "READY", bias: "bullish", confidence: 0.8, ceTrigger: 95 };
+  const model = { labeledSamples: 120, neuralUpProbability: 0.8, logisticUpProbability: 0.8 };
+  assert.equal(evaluateFiveIndexSignal({ snapshot, model, preparedStrategy, now }).action, "HOLD");
+  assert.equal(evaluateFiveIndexSignal({
+    snapshot: { ...snapshot, quote: { lastPrice: 100, lastTradeTime: now - 1000 } },
+    model: { ...model, neuralUpProbability: 1.5 }, preparedStrategy, now,
+  }).action, "HOLD");
+});
