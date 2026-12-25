@@ -15,7 +15,8 @@ const settings = { enabled: true, mode: "AUTO" };
 test("readiness fails closed until server worker and static IP are verified", () => {
   assert.equal(liveTradingReadiness({}, true).ready, false);
   assert.equal(liveTradingReadiness({ ...env, LIVE_TRADING_SERVER_WORKER_READY: "false" }, true).ready, false);
-  assert.equal(liveTradingReadiness(env, true).ready, true);
+  assert.equal(liveTradingReadiness(env, true).ready, false, "an environment flag must not impersonate an implemented worker");
+  assert.ok(liveTradingReadiness(env, true).reasons.some((reason) => reason.includes("worker")));
   assert.equal(liveTradingReadiness({ ...env, UPSTOX_EGRESS_STATIC_IP: "203.0.113.11" }, true).ready, false);
 });
 
