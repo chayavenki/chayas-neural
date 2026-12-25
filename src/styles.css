@@ -1628,3 +1628,74 @@ html[data-theme="light"] .neural-core-hud .nc-lane-pill{background:rgba(248,251,
   .commodity-future-tile { padding: 8px; }
   .commodity-future-tile strong { font-size: 13px; }
 }
+
+
+/* MCX futures panel: compact tiles with consistent inset spacing and stock-options hierarchy. */
+.commodity-futures-panel {
+  box-sizing: border-box;
+  padding: 16px;
+  overflow: hidden;
+}
+.commodity-futures-panel .panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  min-width: 0;
+}
+.commodity-futures-panel .panel-head > div { min-width: 0; }
+.commodity-futures-panel .panel-head h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.35;
+  letter-spacing: .01em;
+}
+.commodity-futures-panel .panel-subtitle {
+  display: block;
+  margin-top: 4px;
+  font-size: 10px;
+  line-height: 1.45;
+}
+.commodity-futures-panel .position-count {
+  flex: 0 0 auto;
+  font-size: 9px;
+  letter-spacing: .045em;
+}
+.commodity-futures-grid {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 13px 0 0;
+  padding: 2px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.commodity-future-tile {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 78px;
+  padding: 9px 10px;
+  gap: 5px;
+  border-radius: 9px;
+}
+.commodity-future-title { gap: 2px; }
+.commodity-future-title b { font-size: 10px; line-height: 1.3; }
+.commodity-future-title span,
+.commodity-future-tile small { font-size: 8px; line-height: 1.35; }
+.commodity-future-tile strong {
+  font-size: 14px;
+  line-height: 1.25;
+  letter-spacing: -.02em;
+}
+@media (max-width: 900px) {
+  .commodity-futures-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .commodity-futures-panel { padding: 12px; }
+  .commodity-futures-panel .panel-head { align-items: flex-start; }
+  .commodity-futures-panel .position-count { font-size: 8px; }
+  .commodity-futures-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 10px; }
+  .commodity-future-tile { min-height: 72px; padding: 8px; }
+  .commodity-future-tile strong { font-size: 13px; }
+}
