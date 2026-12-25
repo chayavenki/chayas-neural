@@ -138,7 +138,14 @@ export function evaluateStrategyGates(input, now = Date.now()) {
   const underlyingPrice = input.underlyingPrice;
   const ict = evaluateIct(intraday, underlyingPrice);
   const ictGate = gate("ICT_STRUCTURE", quoteFresh && ict.pass && ict.bias === side, ict.reason);
-  const daily = validCandles(input.dailyCandles, 20, 3 * 24 * 60 * 60_000, now);
+  const istDayKey = (time) => new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date(time));
+  const todayIst = istDayKey(now);
+  const completedDailyCandles = Array.isArray(input.dailyCandles)
+    ? input.dailyCandles.filter((candle) => finite(candle?.time) && istDayKey(candle.time) < todayIst)
+    : [];
+  const daily = validCandles(completedDailyCandles, 20, 5 * 24 * 60 * 60_000, now);
   const dailyResult = evaluateDailyTrend(daily, side);
   const dailyGate = gate("DAILY_TREND", dailyResult.pass, dailyResult.reason);
   const model = input.model ?? {};
