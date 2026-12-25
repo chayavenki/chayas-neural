@@ -13,6 +13,7 @@ import { createPortfolioStreamManager } from "./portfolioStreams.js";
 import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
 import { liveTradingReadiness } from "./liveTradingPolicy.js";
+import { buildUpstoxV3MarketOrder, liveOrderFingerprint, liveOrderIntentId, normalizeLiveOrderRequestId } from "./liveOrderExecution.js";
 import { evaluateStrategyGates, rankOptionCandidates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
 import {
@@ -2888,6 +2889,8 @@ async function serveApi(request, response, url) {
       return sendJson(response, 403, { error: "Live order execution is locked until this deployment is approved and configured for Upstox retail algo requirements. Paper mode remains active." });
     }
     const body = await readJsonBody(request, 16 * 1024);
+    const requestId = normalizeLiveOrderRequestId(body?.requestId);
+    if (!requestId) return sendJson(response, 400, { error: "A stable requestId is required for durable broker-order idempotency." });
     const transactionType = sanitizeShortString(body?.transactionType, 8).toUpperCase();
     const tag = sanitizeShortString(body?.tag, 20) || "chayas_algo";
     const isManagedExit = transactionType === "SELL" && tag === "chayas_exit";
@@ -2918,11 +2921,8 @@ async function serveApi(request, response, url) {
     if (!["BUY", "SELL"].includes(transactionType)) {
       return sendJson(response, 400, { error: "transactionType must be BUY or SELL." });
     }
-    if (!["MARKET", "LIMIT"].includes(orderType)) {
-      return sendJson(response, 400, { error: "orderType must be MARKET or LIMIT." });
-    }
-    if (!["I", "D"].includes(product)) {
-      return sendJson(response, 400, { error: "product must be I (Intraday) or D (Delivery)." });
+    if (orderType !== "MARKET" || product !== "I") {
+      return sendJson(response, 400, { error: "Guarded live execution permits only intraday MARKET orders." });
     }
     const authorized = await getAuthorizedInstruments([instrumentKey]);
     if (authorized.length !== 1) {
@@ -2933,23 +2933,24 @@ async function serveApi(request, response, url) {
     if (!Number.isInteger(quantity) || quantity <= 0 || quantity % lotSize !== 0 || quantity > lotSize * 50) {
       return sendJson(response, 400, { error: `Quantity must be a positive multiple of lot size ${lotSize} (max 50 lots).` });
     }
-    const payload = {
-      quantity,
-      product,
-      validity: "DAY",
-      price: orderType === "LIMIT" && Number.isFinite(price) && price > 0 ? price : 0,
-      tag,
-      instrument_token: instrumentKey,
-      order_type: orderType,
-      transaction_type: transactionType,
-      disclosed_quantity: 0,
-      trigger_price: 0,
-      is_amo: false,
-    };
-    const endpoints = [
-      "https://api-hft.upstox.com/v2/order/place",
-      "https://api.upstox.com/v2/order/place",
-    ];
+    const normalizedOrder = { instrumentKey, transactionType, orderType, product, quantity, tag };
+    const payload = buildUpstoxV3MarketOrder(normalizedOrder);
+    const fingerprint = liveOrderFingerprint(normalizedOrder);
+    const intentRef = firestore().collection("liveOrderIntents").doc(liveOrderIntentId(session.uid, requestId));
+    try {
+      await intentRef.create({
+        uid: session.uid, requestId, fingerprint, instrumentKey, transactionType, quantity, tag,
+        status: "SUBMITTING", sessionExpiresAt: session.expiresAt,
+        createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      });
+    } catch {
+      const existing = await intentRef.get().catch(() => null);
+      if (!existing?.exists) return sendJson(response, 503, { error: "Could not persist order intent; no broker request was sent." });
+      const saved = existing.data() ?? {};
+      if (saved.fingerprint !== fingerprint) return sendJson(response, 409, { error: "requestId is already bound to a different order." });
+      return sendJson(response, 202, { requestId, orderId: saved.orderId ?? null, status: saved.status === "SUBMITTED" ? "submitted" : saved.status === "REJECTED" ? "rejected" : "unknown", message: "This intent was already attempted and will not be resubmitted. Reconcile with Upstox." });
+    }
+    const endpoints = [ "https://api-hft.upstox.com/v3/order/place" ];
     let result = null;
     let lastErr = null;
     for (const endpoint of endpoints) {
@@ -2978,11 +2979,15 @@ async function serveApi(request, response, url) {
       }
     }
     if (!result) {
-      return sendJson(response, Number(lastErr?.status) || 502, {
-        error: lastErr?.message || "Upstox could not place the live order.",
+      await intentRef.set({ status: "UNKNOWN", statusMessage: "Broker submission outcome is ambiguous; reconcile before any further action.", updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => undefined);
+      return sendJson(response, 202, {
+        requestId,
+        status: "unknown",
+        error: "The broker submission outcome is unknown. No automatic retry or endpoint fallback will occur; reconcile with Upstox.",
       });
     }
     const orderId = String(result.data.order_id);
+    await intentRef.set({ status: "SUBMITTED", orderId, brokerResponse: result, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     const record = {
       orderId,
       exchangeOrderId: "",
@@ -2996,8 +3001,8 @@ async function serveApi(request, response, url) {
       product,
       quantity,
       filledQuantity: 0,
-      averagePrice: price,
-      statusMessage: "Submitted via Chayas Algo Engine",
+      averagePrice: 0,
+      statusMessage: "Submitted via guarded Upstox V3 HFT endpoint; awaiting broker reconciliation.",
       orderTimestamp: new Date().toISOString(),
       receivedAt: Date.now(),
     };
