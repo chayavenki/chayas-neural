@@ -1345,18 +1345,27 @@ async function serveApi(request, response, url) {
       return sendJson(response, 400, { error: "A valid market group, direction, option instrument and candle instrument are required." });
     }
     const requiredKeys = [...new Set([instrumentKey, candleKey])];
-    const authorized = await getAuthorizedKeys(requiredKeys);
-    if (authorized.length !== requiredKeys.length) {
+    const authorizedRows = await getAuthorizedInstruments(requiredKeys);
+    if (authorizedRows.length !== requiredKeys.length) {
       return sendJson(response, 400, { error: "The strategy instruments are not present in the current Upstox instrument master." });
+    }
+    const optionRow = authorizedRows.find((row) => row.instrument_key === instrumentKey);
+    const segment = String(optionRow?.segment ?? "").toUpperCase();
+    const optionType = String(optionRow?.instrument_type ?? "").toUpperCase();
+    const validOptionSegment = group === "commodity"
+      ? segment === "MCX_FO"
+      : ["NSE_FO", "BSE_FO"].includes(segment);
+    if (!validOptionSegment || !["CE", "PE"].includes(optionType)) {
+      return sendJson(response, 400, { error: "The selected contract is not an eligible option for this market group." });
     }
     const token = resolveSessionUpstoxToken(request, response, session);
     if (!token) return sendJson(response, 401, { error: "Connect Upstox to verify live option quote data." });
     let quote = null;
     try {
       const query = new URLSearchParams({ instrument_key: instrumentKey });
-      const result = await upstoxJson(`/v3/market-quote/quotes?${query}`, token);
+      const upstream = await upstoxJson(`/v3/market-quote/quotes?${query}`, token);
       const requestedByKey = new Map([[instrumentKey.replace(/:/g, "|"), instrumentKey]]);
-      for (const [responseKey, value] of Object.entries(result?.data ?? {})) {
+      for (const [responseKey, value] of Object.entries(upstream?.data ?? {})) {
         const matched = matchRequestedInstrumentKey(requestedByKey, responseKey, value);
         if (matched) {
           quote = parseQuote(matched, value);
@@ -1383,20 +1392,65 @@ async function serveApi(request, response, url) {
     const availableCapital = Math.max(0, 500_000 + realizedPnl - deployedIndex - deployedMarket);
     const openRisk = [...indexPositions, ...marketPositions].reduce((sum, p) => sum + Math.max(0, Number(p.risk) || 0), 0);
     const realizedLoss = Math.max(0, Number(saved.realizedLoss) || 0, -(Number(saved.marketRealizedPnl) || 0));
+    const dailyLossUsed = realizedLoss + openRisk;
+    const quantity = body.quantity;
+    const entryPrice = body.entryPrice;
+    const lotSize = Math.max(1, Math.floor(Number(optionRow.lot_size) || 1));
+    const entryMatchesQuote = finitePositive(entryPrice) && finitePositive(quote?.lastPrice)
+      && Math.abs(entryPrice - quote.lastPrice) / quote.lastPrice <= 0.01;
+    let proposedRisk = Number.NaN;
+    let quantityWithinLimits = false;
+    if (entryMatchesQuote && Number.isSafeInteger(quantity) && quantity >= lotSize && quantity % lotSize === 0) {
+      if (group === "equity") {
+        const stretch = Number.isFinite(body.stretchPotential) ? Math.max(0, Math.min(1, body.stretchPotential)) : 0;
+        let riskPerUnit = Math.max(2, entryPrice * (stretch >= 0.65 ? 0.12 : 0.10));
+        const minRiskPerUnit = Math.max(1.5, entryPrice * 0.08);
+        const allowedRisk = Math.min(5_000, Math.max(0, 15_000 - dailyLossUsed));
+        if (riskPerUnit * lotSize > allowedRisk) riskPerUnit = Math.max(minRiskPerUnit, allowedRisk / lotSize);
+        const maxLotsByRisk = Math.floor(allowedRisk / (riskPerUnit * lotSize));
+        const maxLotsByCapital = Math.floor(availableCapital / (entryPrice * lotSize));
+        const maxQuantity = Math.min(maxLotsByRisk, maxLotsByCapital) * lotSize;
+        const stop = Math.max(0.5, entryPrice - riskPerUnit);
+        const actualRiskPerUnit = entryPrice - stop;
+        proposedRisk = actualRiskPerUnit * quantity;
+        quantityWithinLimits = quantity <= maxQuantity && actualRiskPerUnit > 0;
+      } else {
+        const candles = intradayFresh ? intradayCache.payload.candles : [];
+        const recent = Array.isArray(candles) ? candles.slice(-15) : [];
+        const ranges = recent.map((item) => Number(item.high) - Number(item.low)).filter((value) => Number.isFinite(value) && value > 0);
+        const atr = ranges.length ? ranges.reduce((sum, value) => sum + value, 0) / ranges.length : quote.lastPrice * 0.004;
+        const stopDistance = Math.max(atr * 1.5, quote.lastPrice * 0.002);
+        const riskBudget = Math.min(5_000, availableCapital * 0.01, Math.max(0, 15_000 - dailyLossUsed));
+        const capitalBudget = Math.min(availableCapital * 0.2, 50_000);
+        const riskQuantity = Math.floor(riskBudget / stopDistance / lotSize) * lotSize;
+        const capitalPerUnit = quote.lastPrice * (group === "commodity" ? 0.2 : 1);
+        const capitalQuantity = Math.floor(capitalBudget / capitalPerUnit / lotSize) * lotSize;
+        const maxQuantity = Math.min(riskQuantity, capitalQuantity);
+        proposedRisk = stopDistance * quantity;
+        quantityWithinLimits = quantity <= maxQuantity;
+      }
+    }
     const result = evaluateStrategyGates({
       group,
       side,
       quote,
-      underlyingPrice: body.underlyingPrice,
+      underlyingPrice: candleKey === instrumentKey ? quote?.lastPrice : body.underlyingPrice,
       candles: intradayFresh ? intradayCache.payload.candles : [],
       dailyCandles: dailyFresh ? dailyCache.payload.candles : [],
       model: body.model,
       risk: {
         availableCapital,
-        proposedRisk: body.proposedRisk,
-        dailyLossUsed: realizedLoss + openRisk,
+        proposedRisk,
+        dailyLossUsed,
       },
     });
+    const riskGate = result.gates.find((item) => item.name === "PAPER_RISK");
+    if (riskGate && !quantityWithinLimits) {
+      riskGate.pass = false;
+      riskGate.reason = "Requested paper quantity exceeds the server-calculated capital or per-trade risk limit.";
+      if (!result.reasons.includes(riskGate.reason)) result.reasons.push(riskGate.reason);
+      result.qualified = false;
+    }
     return sendJson(response, 200, {
       ...result,
       dataAvailability: {
