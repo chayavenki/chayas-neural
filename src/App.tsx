@@ -417,6 +417,12 @@ function App() {
     : activeUnderlyingOptions.find((item) => item.instrumentKey === selectedUnderlyingKey)
       ?? activeUnderlyingOptions[0]
       ?? null;
+  const visibleUnderlyingOptions = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return query
+      ? activeUnderlyingOptions.filter((item) => item.symbol.toLowerCase().includes(query))
+      : activeUnderlyingOptions;
+  }, [activeUnderlyingOptions, search]);
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -1160,9 +1166,9 @@ function App() {
           }
           if (currentGroup !== "equity") {
             const underlyingKeys = new Set(safeInstruments.map((item) => item.underlyingKey).filter((key): key is string => Boolean(key)));
-            if (!underlyingKeys.has(selectedUnderlyingKey)) {
-              setSelectedUnderlyingKey(safeInstruments.find((item) => item.underlyingKey)?.underlyingKey ?? "");
-            }
+            setSelectedUnderlyingKey((currentKey) => underlyingKeys.has(currentKey)
+              ? currentKey
+              : safeInstruments.find((item) => item.underlyingKey)?.underlyingKey ?? "");
           }
         })
         .catch((error: unknown) => {
@@ -2730,9 +2736,10 @@ function App() {
 
             {(page === "stocks" || page === "commodity") && (
               <section className="panel underlying-selector" aria-label="Option-chain underlying">
-                <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Select the underlying before opening its option chain</span></div><span className="position-count">{activeUnderlyingOptions.length} UNDERLYINGS</span></div>
+                <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Select the underlying before opening its option chain</span></div><span className="position-count">{visibleUnderlyingOptions.length} UNDERLYINGS</span></div>
+                <input className="underlying-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={page === "stocks" ? "Search a stock symbol…" : "Search a commodity…" } aria-label="Search option underlyings" />
                 <div className="underlying-chip-list">
-                  {activeUnderlyingOptions.map((item) => <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></button>)}
+                  {visibleUnderlyingOptions.map((item) => <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></button>)}
                   {catalogLoading && <span className="empty-search">Loading underlyings…</span>}
                   {!catalogLoading && activeUnderlyingOptions.length === 0 && <span className="empty-search">No option underlyings found in the current instrument master.</span>}
                 </div>
