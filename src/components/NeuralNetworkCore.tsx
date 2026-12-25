@@ -230,7 +230,15 @@ export function NeuralNetworkCore({
             ))}
           </div>
           <div className="nc-health-foot">
-            <div><span>STRATEGY / SIGNALS</span><b>{marketGroup === "equity" ? `${readyStrategies.length} READY` : `${selectedLoop.candidateCount} RANKED`}</b><small>{marketGroup === "equity" ? `${activeSignals} active · ${combosPassed}/${combosTested} combos passed` : "Candidate ranking only; confirmation gates remain required."}</small></div>
+            <div className="nc-strategy-signals"><span>STRATEGY / SIGNALS</span><b>{marketGroup === "equity" ? `${readyStrategies.length} READY` : `${selectedLoop.candidateCount} RANKED`}</b><small>{marketGroup === "equity" ? `${activeSignals} active · ${combosPassed}/${combosTested} combos passed` : "Candidate ranking only; confirmation gates remain required."}</small>
+              {marketGroup === "stocks" && <ul className="nc-strategy-list">
+                <li><b>OI + VOLUME RANKING</b><small>{selectedLoop.candidateCount} liquid stock candidates ranked</small></li>
+                <li><b>ICT STRUCTURE</b><small>Intraday structure and breakout confirmation</small></li>
+                <li><b>DAILY TREND</b><small>Completed 1D trend must agree with direction</small></li>
+                <li><b>NEURAL + LOGISTIC</b><small>Both live models must mature and agree</small></li>
+                <li><b>PAPER RISK GATES</b><small>Fresh quotes, OI/volume, capital and risk checks</small></li>
+              </ul>}
+            </div>
           </div>
         </section>
 

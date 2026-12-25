@@ -271,6 +271,7 @@ function App() {
   const [selectedCommodityFutureKey, setSelectedCommodityFutureKey] = useState("");
   const timeframe: Timeframe = "5m";
   const [search, setSearch] = useState("");
+  const [rankedStockUnderlyingKeys, setRankedStockUnderlyingKeys] = useState<string[]>([]);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [indexQuotes, setIndexQuotes] = useState<Record<string, Quote>>({});
   const [quoteTrails, setQuoteTrails] = useState<Record<string, number[]>>({});
@@ -428,17 +429,20 @@ function App() {
       return [{ ...item, instrumentKey: key, symbol, name: symbol }];
     });
   }, [activeInstruments, currentGroup]);
+  const topStockUnderlyingOptions = useMemo(() => {
+    if (currentGroup !== "stocks") return activeUnderlyingOptions;
+    const ranked = rankedStockUnderlyingKeys
+      .map((key) => activeUnderlyingOptions.find((item) => item.instrumentKey === key))
+      .filter((item): item is Instrument => Boolean(item));
+    const ordered = ranked.length > 0 ? ranked : activeUnderlyingOptions;
+    return ordered.slice(0, 5);
+  }, [activeUnderlyingOptions, currentGroup, rankedStockUnderlyingKeys]);
   const activeChainInstrument = currentGroup === "equity"
     ? activeInstrument
-    : activeUnderlyingOptions.find((item) => item.instrumentKey === selectedUnderlyingKey)
-      ?? activeUnderlyingOptions[0]
+    : (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)
+      .find((item) => item.instrumentKey === selectedUnderlyingKey)
+      ?? (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)[0]
       ?? null;
-  const visibleUnderlyingOptions = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return query
-      ? activeUnderlyingOptions.filter((item) => item.symbol.toLowerCase().includes(query))
-      : activeUnderlyingOptions;
-  }, [activeUnderlyingOptions, search]);
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -619,6 +623,7 @@ function App() {
     setQuote(null);
     setIndexQuotes({});
     setQuoteTrails({});
+    setRankedStockUnderlyingKeys([]);
     setCandles([]);
     setPositions([]);
     setClosedTrades([]);
@@ -1277,7 +1282,7 @@ function App() {
     const visibleKeys = [...new Set([
       ...groupInstruments.equity.map((item) => item.instrumentKey),
       ...(groupInstruments[currentGroup] ?? []).slice(0, 15).map((item) => item.instrumentKey),
-      ...activeUnderlyingOptions.slice(0, 30).map((item) => item.instrumentKey),
+      ...(currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions).slice(0, 30).map((item) => item.instrumentKey),
     ])];
     if (!status?.authenticated || visibleKeys.length === 0) return;
     const controller = new AbortController();
@@ -1356,7 +1361,7 @@ function App() {
       socketRef.current = socket;
       socket.onopen = async () => {
         retryDelay = 1000;
-        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), ...activeUnderlyingOptions.slice(0, 30).map((item) => item.instrumentKey), ...commodityFutures.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), ...(currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions).slice(0, 30).map((item) => item.instrumentKey), ...commodityFutures.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
         const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey, ...(selectedCommodityFuture ? [selectedCommodityFuture.instrumentKey] : [])])];
         try {
           await Promise.all(modelKeys.map((key) => loadTickModel(key)));
@@ -1940,6 +1945,10 @@ function App() {
         }
         const candidates = rankOpenInterestContracts(universe, quotesMap, currentGroup as "stocks" | "commodity", 10);
         rankedCandidateCount = candidates.length;
+        if (currentGroup === "stocks") {
+          const rankedKeys = [...new Set(candidates.map((item) => item.underlyingKey).filter((key): key is string => Boolean(key)))].slice(0, 5);
+          if (rankedKeys.length > 0) setRankedStockUnderlyingKeys(rankedKeys);
+        }
         setEngineLoops((current) => ({
           ...current,
           [currentGroup]: { ...current[currentGroup], phase: "ANALYZING", universeCount: universe.length, candidateCount: rankedCandidateCount },
@@ -2768,10 +2777,9 @@ function App() {
 
             {page === "stocks" && (
               <section className="panel underlying-selector" aria-label="Option-chain underlying">
-                <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Select the underlying before opening its option chain</span></div><span className="position-count">{visibleUnderlyingOptions.length} UNDERLYINGS</span></div>
-                <input className="underlying-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={page === "stocks" ? "Search a stock symbol…" : "Search a commodity…" } aria-label="Search option underlyings" />
+                <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Top 5 OI/volume leaders · remaining stocks stay in the strategy scan</span></div><span className="position-count">TOP {topStockUnderlyingOptions.length} / {activeUnderlyingOptions.length} STOCKS</span></div>
                 <div className="underlying-chip-list">
-                  {visibleUnderlyingOptions.map((item) => { const live = indexQuotes[item.instrumentKey]; return <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><span className="underlying-chip-main"><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></span><span className="underlying-chip-market"><strong>{live ? fmtInr(live.lastPrice) : "—"}</strong><small className={live?.netChange == null ? "muted" : live.netChange >= 0 ? "positive" : "negative"}>{live?.netChange == null ? "Waiting for quote" : `${live.netChange >= 0 ? "+" : ""}${fmtPrice(live.netChange)}`}</small><MiniSparkline values={quoteTrails[item.instrumentKey] ?? []} /></span></button>; })}
+                  {topStockUnderlyingOptions.map((item) => { const live = indexQuotes[item.instrumentKey]; return <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><span className="underlying-chip-main"><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></span><span className="underlying-chip-market"><strong>{live ? fmtInr(live.lastPrice) : "—"}</strong><small className={live?.netChange == null ? "muted" : live.netChange >= 0 ? "positive" : "negative"}>{live?.netChange == null ? "Waiting for quote" : `${live.netChange >= 0 ? "+" : ""}${fmtPrice(live.netChange)}`}</small><MiniSparkline values={quoteTrails[item.instrumentKey] ?? []} /></span></button>; })}
                   {catalogLoading && <span className="empty-search">Loading underlyings…</span>}
                   {!catalogLoading && activeUnderlyingOptions.length === 0 && <span className="empty-search">No option underlyings found in the current instrument master.</span>}
                 </div>
