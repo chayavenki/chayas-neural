@@ -5,6 +5,7 @@ import {
   evaluateFiveIndexSignal,
   prepareHistoricalIndexStrategy,
   qualifyFiveIndexOptionCandidate,
+  evaluateFiveIndexStrategyCycle,
 } from "./liveIndexStrategyEngine.js";
 
 function candles(count, start, step, intervalMs) {
@@ -137,4 +138,29 @@ test("final option qualification rejects missing trade plan or risk data", () =>
   });
   assert.equal(result.qualified, false);
   assert.match(result.reasons[0], /bounded trade plan/);
+});
+
+
+test("five-index strategy cycle blocks when broker P&L is not verified", () => {
+  const result = evaluateFiveIndexStrategyCycle({
+    snapshots: {}, models: {}, instrumentMaster: [], optionQuotes: {},
+    risk: { pnlVerified: false, dailyPnl: 0, availableCapital: 50_000 },
+  });
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.selected.length, 0);
+});
+
+test("five-index strategy cycle never emits a candidate without an option quote and bounded plan", () => {
+  const now = 1_800_000_000_000;
+  const snapshots = Object.fromEntries(["NIFTY", "SENSEX", "BANKNIFTY", "MIDCPNIFTY", "FINNIFTY"].map((symbol) => [
+    symbol, { status: "WAITING_DATA", quote: null, candles5m: [], candles1d: [] },
+  ]));
+  const result = evaluateFiveIndexStrategyCycle({
+    snapshots, models: {}, instrumentMaster: [], optionQuotes: {},
+    risk: { pnlVerified: true, dailyPnl: 0, availableCapital: 50_000 },
+    now,
+  });
+  assert.equal(result.status, "HOLD");
+  assert.equal(result.selected.length, 0);
+  assert.equal(result.rejected.length, 5);
 });
