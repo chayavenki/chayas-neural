@@ -384,12 +384,30 @@ async function initiateUpstoxAccessRequest(session, request, { force = false } =
 const normalizeIndexAlias = (value) => String(value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 const indexAliases = [
-  { symbol: "NIFTY", symbols: ["NIFTY"], names: ["NIFTY 50"] },
-  { symbol: "SENSEX", symbols: ["SENSEX"], names: ["BSE SENSEX", "S&P BSE SENSEX"] },
-  { symbol: "BANKNIFTY", symbols: ["BANKNIFTY", "NIFTY BANK", "BANK NIFTY"], names: ["NIFTY BANK", "NIFTY BANK INDEX"] },
-  { symbol: "MIDCPNIFTY", symbols: ["MIDCPNIFTY", "NIFTY MID SELECT", "NIFTY MIDCAP SELECT"], names: ["NIFTY MID SELECT", "NIFTY MIDCAP SELECT"] },
-  { symbol: "FINNIFTY", symbols: ["FINNIFTY", "NIFTY FIN SERVICE", "NIFTY FINANCIAL SERVICES"], names: ["NIFTY FIN SERVICE", "NIFTY FINANCIAL SERVICES"] },
+  { symbol: "NIFTY", symbols: ["NIFTY"], names: ["NIFTY 50"], instrumentKey: "NSE_INDEX|Nifty 50", name: "Nifty 50", exchange: "NSE" },
+  { symbol: "SENSEX", symbols: ["SENSEX"], names: ["BSE SENSEX", "S&P BSE SENSEX"], instrumentKey: "BSE_INDEX|SENSEX", name: "SENSEX", exchange: "BSE" },
+  { symbol: "BANKNIFTY", symbols: ["BANKNIFTY", "NIFTY BANK", "BANK NIFTY"], names: ["NIFTY BANK", "NIFTY BANK INDEX"], instrumentKey: "NSE_INDEX|Nifty Bank", name: "Nifty Bank", exchange: "NSE" },
+  { symbol: "MIDCPNIFTY", symbols: ["MIDCPNIFTY", "NIFTY MID SELECT", "NIFTY MIDCAP SELECT"], names: ["NIFTY MID SELECT", "NIFTY MIDCAP SELECT"], instrumentKey: "NSE_INDEX|NIFTY MID SELECT", name: "Nifty Midcap Select", exchange: "NSE" },
+  { symbol: "FINNIFTY", symbols: ["FINNIFTY", "NIFTY FIN SERVICE", "NIFTY FINANCIAL SERVICES"], names: ["NIFTY FIN SERVICE", "NIFTY FINANCIAL SERVICES"], instrumentKey: "NSE_INDEX|Nifty Fin Service", name: "Nifty Fin Service", exchange: "NSE" },
 ];
+
+function fallbackIndexInstrument(alias) {
+  return {
+    segment: alias.exchange === "BSE" ? "BSE_INDEX" : "NSE_INDEX",
+    name: alias.name,
+    exchange: alias.exchange,
+    instrument_type: "INDEX",
+    instrument_key: alias.instrumentKey,
+    trading_symbol: alias.symbol,
+    short_name: alias.symbol,
+    lot_size: 1,
+  };
+}
+
+const fallbackIndexByKey = new Map(indexAliases.map((alias) => [
+  alias.instrumentKey,
+  fallbackIndexInstrument(alias),
+]));
 
 const feedSchema = `
 syntax = "proto3";
@@ -927,12 +945,13 @@ async function getInstrumentCatalog(group, query = "") {
         const key = normalizeIndexAlias(row.instrument_key);
         const isIndex = instrumentType === "INDEX" || segment.includes("INDEX") || key.includes("INDEX");
         if (!isIndex) return false;
+        if (row.instrument_key === alias.instrumentKey) return true;
         const identifiers = [row.trading_symbol, row.name, row.short_name, row.instrument_key]
           .map(normalizeIndexAlias)
           .filter(Boolean);
         return identifiers.some((value) => candidates.has(value)
           || [...candidates].some((candidate) => candidate.length >= 6 && value.endsWith(candidate)));
-      });
+      }) ?? fallbackIndexByKey.get(alias.instrumentKey);
       return item ? normalizeInstrument(item, "equity") : null;
     }).filter(Boolean);
   }
@@ -1205,6 +1224,7 @@ const portfolioStreamManager = createPortfolioStreamManager({
 async function getAuthorizedKeys(keys) {
   const rows = await fetchInstrumentMaster();
   const validKeys = new Set(rows.map((item) => item.instrument_key));
+  for (const key of fallbackIndexByKey.keys()) validKeys.add(key);
   return keys.filter((key) => typeof key === "string" && validKeys.has(key));
 }
 
@@ -1215,6 +1235,9 @@ async function getAuthorizedInstruments(keys) {
     if (row.instrument_key && !byKey.has(row.instrument_key)) {
       byKey.set(row.instrument_key, row);
     }
+  }
+  for (const [key, item] of fallbackIndexByKey) {
+    if (!byKey.has(key)) byKey.set(key, item);
   }
   return keys
     .filter((key) => typeof key === "string" && byKey.has(key))
