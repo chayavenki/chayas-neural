@@ -1396,7 +1396,7 @@ async function serveApi(request, response, url) {
     const quantity = body.quantity;
     const entryPrice = body.entryPrice;
     const lotSize = Math.max(1, Math.floor(Number(optionRow.lot_size) || 1));
-    const entryMatchesQuote = finitePositive(entryPrice) && finitePositive(quote?.lastPrice)
+    const entryMatchesQuote = Number.isFinite(entryPrice) && entryPrice > 0 && Number.isFinite(quote?.lastPrice) && quote.lastPrice > 0
       && Math.abs(entryPrice - quote.lastPrice) / quote.lastPrice <= 0.01;
     let proposedRisk = Number.NaN;
     let quantityWithinLimits = false;
