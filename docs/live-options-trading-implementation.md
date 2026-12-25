@@ -41,6 +41,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Added a server-owned five-index market-data collector for NIFTY, SENSEX, BANKNIFTY, MIDCPNIFTY and FINNIFTY. It batch-fetches authenticated Upstox V3 index quotes and obtains historical plus current intraday 5-minute candles and completed daily candles. It rejects malformed/incomplete bars, excludes unfinished candles, checks quote age, and reports WAITING_DATA instead of falling back to browser/public quotes. The collector is a data-pipeline primitive and is not yet connected to a strategy or order decision.
 
+- Ported the deterministic online neural/logistic tick learner to a server-side module with the same four price/volatility features, five-second label horizon, warm-up threshold, and persisted weights/history. It can resume per-index model state after process restarts and ignores stale/out-of-order ticks. The worker does not yet instantiate/persist these models or combine their predictions with the five-index strategy.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
