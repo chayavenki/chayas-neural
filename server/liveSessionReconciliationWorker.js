@@ -107,7 +107,7 @@ export function createAuthorizedSessionReconciliationProcessor({
     let strategyCycle = null;
     if (authorization.liveAlgoEnabled === true && typeof runStrategyCycle === "function") {
       await assertLease();
-      strategyCycle = await runStrategyCycle({ uid, workerId, fencingToken, token: tokenRecord.token, assertLease });
+      strategyCycle = await runStrategyCycle({ uid, workerId, fencingToken, token: tokenRecord.token, authorization, assertLease });
     }
     return {
       status: "RECONCILED",
