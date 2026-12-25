@@ -2090,6 +2090,8 @@ function App() {
               });
               continue;
             }
+            // Keep the local position metadata type-safe; backend approval is authoritative.
+            if (liveQuote.openInterest === null || liveQuote.previousOpenInterest === null || liveQuote.volume === null) continue;
             const newPosition = {
               ...createdPosition,
               modelContext: {
