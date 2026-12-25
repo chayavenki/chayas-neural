@@ -1606,3 +1606,25 @@ html[data-theme="light"] .neural-core-hud .nc-lane-pill{background:rgba(248,251,
   .nc-pipe-arrow{display:none}
 }
 @media(prefers-reduced-motion:reduce){.neural-core-hud .nc-ring-cw,.neural-core-hud .nc-ring-ccw,.neural-core-hud .nc-orbit-slow,.neural-core-hud .nc-orbit-med,.neural-core-hud .nc-orbit-fast{animation:none}}
+
+
+/* Compact, fluid MCX futures tiles */
+.commodity-futures-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 7px;
+  margin-top: 9px;
+}
+.commodity-future-tile {
+  padding: 9px 10px;
+  gap: 5px;
+  border-radius: 9px;
+}
+.commodity-future-title b { font-size: 10px; }
+.commodity-future-title span,
+.commodity-future-tile small { font-size: 8px; }
+.commodity-future-tile strong { font-size: 15px; }
+@media (max-width: 560px) {
+  .commodity-futures-grid { grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 6px; }
+  .commodity-future-tile { padding: 8px; }
+  .commodity-future-tile strong { font-size: 13px; }
+}

@@ -2734,7 +2734,7 @@ function App() {
             </section>
             )}
 
-            {(page === "stocks" || page === "commodity") && (
+            {page === "stocks" && (
               <section className="panel underlying-selector" aria-label="Option-chain underlying">
                 <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Select the underlying before opening its option chain</span></div><span className="position-count">{visibleUnderlyingOptions.length} UNDERLYINGS</span></div>
                 <input className="underlying-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={page === "stocks" ? "Search a stock symbol…" : "Search a commodity…" } aria-label="Search option underlyings" />
