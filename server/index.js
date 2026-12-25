@@ -1279,21 +1279,33 @@ function parseQuote(instrumentKey, data) {
   };
 }
 
+function restorePersistedModelState(state) {
+  if (state && Array.isArray(state.firstLayer) && state.firstLayer.length === 32
+    && state.firstLayer.every((value) => Number.isFinite(value))) {
+    return {
+      ...state,
+      firstLayer: Array.from({ length: 8 }, (_, index) => state.firstLayer.slice(index * 4, index * 4 + 4)),
+    };
+  }
+  return state;
+}
+
 function predictPersistedModelSnapshot(state, instrumentKey, now = Date.now()) {
-  if (!isSavedModelState(state, instrumentKey) || state.labeledSamples < 100) return null;
-  const sample = state.sampleHistory.at(-1);
+  const restored = restorePersistedModelState(state);
+  if (!isSavedModelState(restored, instrumentKey) || restored.labeledSamples < 100) return null;
+  const sample = restored.sampleHistory.at(-1);
   if (!sample || sample.time > now || now - sample.time > 60_000) return null;
   const sigmoid = (value) => 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, value))));
-  const hidden = state.firstLayer.map((weights, index) =>
+  const hidden = restored.firstLayer.map((weights, index) =>
     Math.tanh(weights.reduce((sum, weight, featureIndex) =>
-      sum + weight * sample.features[featureIndex], state.firstBias[index])));
+      sum + weight * sample.features[featureIndex], restored.firstBias[index])));
   const neuralUpProbability = sigmoid(hidden.reduce((sum, value, index) =>
-    sum + value * state.outputLayer[index], state.outputBias));
+    sum + value * restored.outputLayer[index], restored.outputBias));
   const logisticUpProbability = sigmoid(sample.features.reduce((sum, value, index) =>
-    sum + value * state.logisticWeights[index], state.logisticBias));
+    sum + value * restored.logisticWeights[index], restored.logisticBias));
   if (!Number.isFinite(neuralUpProbability) || !Number.isFinite(logisticUpProbability)) return null;
   return {
-    labeledSamples: state.labeledSamples,
+    labeledSamples: restored.labeledSamples,
     neuralUpProbability,
     logisticUpProbability,
     sampleAt: sample.time,
@@ -1456,7 +1468,7 @@ async function serveApi(request, response, url) {
     }
     const userId = createHash("sha256").update(session.uid).digest("hex");
     const modelInstrumentId = createHash("sha256").update(candleKey).digest("hex");
-    const modelDocument = await firestore().collection("accounts").doc(userId)
+    const modelDocument = await firestore().collection("users").doc(session.uid)
       .collection("models").doc(modelInstrumentId).get().catch(() => null);
     const savedModelState = modelDocument?.exists ? modelDocument.get("state") : null;
     const model = predictPersistedModelSnapshot(savedModelState, candleKey);
