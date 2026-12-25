@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateVerifiedSessionPnl, indiaSessionDateKey } from "./liveTradingWorker.js";
+import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, indiaSessionDateKey } from "./liveTradingWorker.js";
 
 test("India session date is computed in Asia/Kolkata", () => {
   assert.equal(indiaSessionDateKey(Date.parse("2026-12-25T20:00:00.000Z")), "2026-12-26");
@@ -109,4 +109,52 @@ test("worker lease is not re-entrant across instances with the same worker ID", 
   releaseFirstCycle();
   await first.stop();
   await second.stop();
+});
+
+
+test("broker session ledger requires complete charges for all Upstox segments and reconciles broker fills", () => {
+  const ledger = buildBrokerSessionPnlLedger({
+    sessionDate: "2026-12-26",
+    brokerPositions: [{ realised: 500, unrealised: 100 }],
+    brokerOrders: [{ order_id: "ord-1" }],
+    brokerTrades: [{ trade_id: "fill-1", order_id: "ord-1", quantity: 25, average_price: 100, transaction_type: "BUY" }],
+    chargesBySegment: { EQ: { total: 0 }, FO: { total: 20 }, COM: { total: 0 }, CD: { total: 0 } },
+    generatedAt: 1234,
+  });
+  assert.equal(ledger.realizedPnl, 500);
+  assert.equal(ledger.charges.total, 20);
+  assert.equal(ledger.fills[0].fillId, "fill-1");
+  const result = calculateVerifiedSessionPnl({
+    ledger, brokerPositions: [{ realised: 500, unrealised: 100 }],
+    brokerOrders: [{ order_id: "ord-1" }],
+    brokerTrades: [{ trade_id: "fill-1", order_id: "ord-1", quantity: 25, average_price: 100, transaction_type: "BUY" }],
+    sessionDate: "2026-12-26",
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.pnl, 580);
+});
+
+test("broker session ledger rejects missing segment charges and invalid position P&L", () => {
+  const base = {
+    sessionDate: "2026-12-26", brokerPositions: [], brokerOrders: [], brokerTrades: [],
+    chargesBySegment: { EQ: { total: 0 }, FO: { total: 0 }, COM: { total: 0 }, CD: { total: 0 } },
+  };
+  assert.throws(() => buildBrokerSessionPnlLedger({
+    ...base, chargesBySegment: { ...base.chargesBySegment, FO: null },
+  }), /charges for segment FO/);
+  assert.throws(() => buildBrokerSessionPnlLedger({
+    ...base, brokerPositions: [{ realised: 0 }],
+  }), /realized\/unrealized P&L/);
+});
+
+test("verified P&L rejects aggregate charge totals that do not match segment breakdown", () => {
+  const ledger = buildBrokerSessionPnlLedger({
+    sessionDate: "2026-12-26", brokerPositions: [], brokerOrders: [], brokerTrades: [],
+    chargesBySegment: { EQ: { total: 0 }, FO: { total: 10 }, COM: { total: 0 }, CD: { total: 0 } },
+  });
+  ledger.charges.total = 5;
+  const result = calculateVerifiedSessionPnl({
+    ledger, brokerPositions: [], brokerOrders: [], brokerTrades: [], sessionDate: "2026-12-26",
+  });
+  assert.equal(result.verified, false);
 });
