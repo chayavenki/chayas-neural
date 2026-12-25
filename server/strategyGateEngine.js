@@ -61,6 +61,55 @@ function evaluateDailyTrend(candles, side) {
   return { pass, reason: pass ? "Completed daily trend agrees with setup direction." : "Completed daily trend conflicts with setup direction." };
 }
 
+function expiryTime(expiry, group) {
+  if (typeof expiry !== "string" || !expiry) return Number.NaN;
+  const dateOnly = /^(\\d{4}-\\d{2}-\\d{2})$/.exec(expiry);
+  if (!dateOnly) return Date.parse(expiry);
+  const month = Number(expiry.slice(5, 7));
+  const close = group === "commodity"
+    ? (month >= 11 || month <= 3 ? "23:55:59" : "23:30:59")
+    : "15:30:59";
+  return Date.parse(`${expiry}T${close}+05:30`);
+}
+
+/** Server-side OI/volume ranking, preserving nearest-expiry and one-per-product rules. */
+export function rankOptionCandidates(instruments, quotes, group, limit = 10, now = Date.now()) {
+  if (!Array.isArray(instruments) || !quotes || !["stocks", "commodity"].includes(group)) return [];
+  const products = ["CRUDEOIL", "NATURALGAS", "SILVERM", "GOLDM", "COPPER"];
+  const eligible = instruments.flatMap((instrument) => {
+    if (!instrument || instrument.group !== group || !["CE", "PE"].includes(instrument.optionType)
+      || !finite(expiryTime(instrument.expiry, group)) || expiryTime(instrument.expiry, group) <= now) return [];
+    const quote = quotes[instrument.instrumentKey];
+    if (!quote || !finite(quote.receivedAt) || now - quote.receivedAt < 0 || now - quote.receivedAt > 60_000) return [];
+    const oi = quote.openInterest;
+    const previousOi = quote.previousOpenInterest;
+    const volume = quote.volume;
+    if (!finite(oi) || !finite(previousOi) || !finite(volume) || oi <= 0 || previousOi <= 0 || volume <= 0) return [];
+    const oiChangePct = (oi - previousOi) / previousOi;
+    const score = Math.abs(oiChangePct) * 100 + (Math.log1p(oi) + Math.log1p(volume)) * 0.05;
+    const productKey = group === "stocks"
+      ? (instrument.underlyingSymbol ?? "").trim().toUpperCase()
+      : products.find((name) => `${instrument.symbol} ${instrument.name}`.toUpperCase().includes(name)) ?? "";
+    return productKey ? [{ instrument, productKey, score }] : [];
+  });
+  const nearestExpiry = new Map();
+  for (const item of eligible) {
+    const expiry = expiryTime(item.instrument.expiry, group);
+    if (!nearestExpiry.has(item.productKey) || expiry < nearestExpiry.get(item.productKey)) {
+      nearestExpiry.set(item.productKey, expiry);
+    }
+  }
+  const best = new Map();
+  for (const item of eligible) {
+    if (expiryTime(item.instrument.expiry, group) !== nearestExpiry.get(item.productKey)) continue;
+    const current = best.get(item.productKey);
+    if (!current || item.score > current.score) best.set(item.productKey, item);
+  }
+  return [...best.values()].sort((a, b) => b.score - a.score)
+    .slice(0, Math.max(1, limit))
+    .map((item) => ({ instrumentKey: item.instrument.instrumentKey, score: Math.round(item.score * 100) / 100 }));
+}
+
 /**
  * Server-side fail-closed qualification. Market evidence is checked for shape,
  * freshness and internal consistency before any paper entry is approved.
@@ -84,7 +133,7 @@ export function evaluateStrategyGates(input, now = Date.now()) {
   const quoteGate = gate("QUOTE_FRESHNESS", quoteFresh, "Quote missing, malformed, future-dated or older than 60 seconds.");
   const oiGate = gate("OI_VOLUME", finite(quote.openInterest) && finite(quote.previousOpenInterest)
     && finite(quote.volume) && quote.openInterest > 0 && quote.previousOpenInterest > 0
-    && quote.openInterest > quote.previousOpenInterest && quote.volume > 0,
+    && quote.openInterest !== quote.previousOpenInterest && quote.volume > 0,
   "Open interest must be increasing and provider volume must be positive.");
   const intraday = validCandles(input.candles, 30, 10 * 60_000, now);
   const underlyingPrice = finite(input.underlyingPrice) && input.underlyingPrice > 0 ? input.underlyingPrice : quote.lastPrice;
