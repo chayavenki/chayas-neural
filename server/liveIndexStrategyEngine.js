@@ -1,3 +1,5 @@
+import { selectNearestExpiryIndexOption } from "./liveIndexOptionContracts.js";
+import { FIVE_INDEXES } from "./liveIndexMarketData.js";
 import { evaluateStrategyGates } from "./strategyGateEngine.js";
 
 const roundTick = (value) => Math.max(0.05, Math.round(value * 20) / 20);
@@ -252,6 +254,90 @@ export function qualifyFiveIndexOptionCandidate({
     reasons: result.reasons,
     gates: result.gates,
     evaluatedAt: result.evaluatedAt,
+  };
+}
+
+/**
+ * Build all five index candidates from server-owned data, then select the
+ * highest-confidence qualified setup within the configured open-position cap.
+ * No broker side effects occur in this function.
+ */
+export function evaluateFiveIndexStrategyCycle({
+  snapshots, models, instrumentMaster, optionQuotes, risk,
+  now = Date.now(), maxOpenPositions = 1, maxLots = 1, maxOrderValue = 10_000,
+  maxDailyLoss = 2_000,
+}) {
+  if (risk?.pnlVerified !== true || !finite(risk?.dailyPnl)
+    || !finite(risk?.availableCapital) || risk.availableCapital <= 0
+    || !Number.isSafeInteger(maxOpenPositions) || maxOpenPositions < 1) {
+    return { status: "BLOCKED", selected: [], candidates: [], reasons: ["Verified broker session P&L and available margin are required."] };
+  }
+  const dailyLossUsed = Math.max(0, -risk.dailyPnl);
+  const remainingDailyBudget = maxDailyLoss - dailyLossUsed;
+  if (!finite(remainingDailyBudget) || remainingDailyBudget <= 0) {
+    return { status: "BLOCKED", selected: [], candidates: [], reasons: ["Daily loss budget is exhausted or invalid."] };
+  }
+  const candidates = [];
+  const rejected = [];
+  for (const index of FIVE_INDEXES) {
+    const snapshot = snapshots?.[index.symbol];
+    const model = models?.[index.instrumentKey] ?? models?.[index.symbol];
+    const preparedStrategy = snapshot
+      ? prepareHistoricalIndexStrategy({
+        underlyingKey: index.instrumentKey, symbol: index.symbol,
+        candles5m: snapshot.candles5m, candles1d: snapshot.candles1d, now,
+      })
+      : null;
+    const decision = evaluateFiveIndexSignal({ snapshot, model, preparedStrategy, now });
+    if (decision.action === "HOLD") {
+      rejected.push({ symbol: index.symbol, reason: decision.reason });
+      continue;
+    }
+    const contract = selectNearestExpiryIndexOption(instrumentMaster, {
+      underlyingKey: index.instrumentKey, optionType: decision.optionType,
+      spot: snapshot.quote.lastPrice, now,
+    });
+    if (!contract) {
+      rejected.push({ symbol: index.symbol, reason: "No valid nearest-expiry index option contract was found." });
+      continue;
+    }
+    const optionQuote = optionQuotes?.[contract.instrumentKey];
+    const tradePlan = buildLiveIndexOptionTradePlan({
+      lotSize: contract.lotSize,
+      entryPrice: optionQuote?.lastPrice,
+      availableCapital: risk.availableCapital,
+      remainingDailyBudget,
+      maxRiskPerTrade: Math.min(5_000, risk.availableCapital * 0.01),
+      maxLots,
+      maxOrderValue,
+      stretchPotential: decision.stretchPotential,
+    });
+    if (!tradePlan) {
+      rejected.push({ symbol: index.symbol, reason: "No option trade plan fits the current capital, risk, lot and order-value limits." });
+      continue;
+    }
+    const qualification = qualifyFiveIndexOptionCandidate({
+      snapshot, model, decision, optionQuote, tradePlan,
+      risk: { availableCapital: risk.availableCapital, dailyLossUsed },
+      now,
+    });
+    if (!qualification.qualified) {
+      rejected.push({ symbol: index.symbol, reason: qualification.reasons.join(" ") || "Final option qualification failed." });
+      continue;
+    }
+    candidates.push({
+      symbol: index.symbol, underlyingKey: index.instrumentKey,
+      decision, contract, optionQuote, tradePlan, qualification,
+    });
+  }
+  candidates.sort((left, right) => right.decision.confidence - left.decision.confidence);
+  const selected = candidates.slice(0, maxOpenPositions);
+  return {
+    status: selected.length ? "QUALIFIED_CANDIDATES" : "HOLD",
+    selected,
+    candidates,
+    rejected,
+    evaluatedAt: now,
   };
 }
 
