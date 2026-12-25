@@ -47,5 +47,6 @@ test("stale observations are marked unavailable rather than signaled", () => {
   const oldCandles = makeCandles(80, Date.now() - 24 * 60 * 60_000);
   const result = buildHybridBaselineForecast({ marketCategory: "COMMODITY", candleInterval: "5m", candles: oldCandles });
   assert.equal(result.status, "unavailable");
-  assert.ok(result.forecasts.every((item) => item.signal === "UNAVAILABLE" && item.status === "STALE_DATA"));
+  assert.deepEqual(result.forecasts, []);
+  assert.match(result.reason, /stale/i);
 });

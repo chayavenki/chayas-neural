@@ -10,7 +10,6 @@ const MIN_CANDLES = 60;
 const EWMA_DECAY = 0.94;
 
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 export function validateForecastRequest(input) {
   if (!input || !MARKET_CATEGORIES.includes(input.marketCategory)) {
@@ -79,6 +78,23 @@ export function buildHybridBaselineForecast(input, now = Date.now()) {
   const lastCandleAt = candles.at(-1).time;
   const dataAgeMs = Math.max(0, now - lastCandleAt);
   const dataFresh = dataAgeMs <= 15 * 60_000;
+  if (!dataFresh) {
+    return {
+      status: "unavailable",
+      model: "linear-drift-ewma-volatility-baseline",
+      modelVersion: "0.1.0",
+      marketCategory: input.marketCategory,
+      symbol: typeof input.symbol === "string" ? input.symbol.slice(0, 40) : null,
+      candleInterval: BASELINE_CANDLE_INTERVAL,
+      latestPrice,
+      lastCandleAt,
+      dataAgeMs,
+      trainingStatus: "NOT_TRAINED",
+      validationStatus: "NOT_WALK_FORWARD_VALIDATED",
+      forecasts: [],
+      reason: "Latest provider candle is stale; no forecast was generated.",
+    };
+  }
 
   const forecasts = FORECAST_HORIZONS_MINUTES.map((horizonMinutes) => {
     const bars = horizonMinutes / 5;
@@ -96,13 +112,13 @@ export function buildHybridBaselineForecast(input, now = Date.now()) {
       pointEstimate: Number(point.toFixed(4)),
       interval95: { lower: Number(lower.toFixed(4)), upper: Number(upper.toFixed(4)) },
       expectedChangePercent: Number(((point / latestPrice - 1) * 100).toFixed(4)),
-      signal: dataFresh ? signal : "UNAVAILABLE",
-      status: dataFresh ? "EXPERIMENTAL_BASELINE" : "STALE_DATA",
+      signal,
+      status: "EXPERIMENTAL_BASELINE",
     };
   });
 
   return {
-    status: dataFresh ? "experimental" : "unavailable",
+    status: "experimental",
     model: "linear-drift-ewma-volatility-baseline",
     modelVersion: "0.1.0",
     marketCategory: input.marketCategory,
