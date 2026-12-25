@@ -6,9 +6,10 @@ function validCandles(input, minimum, maxAgeMs, now) {
   const rows = input.filter((c) => c && finite(c.time) && finite(c.open) && finite(c.high)
     && finite(c.low) && finite(c.close) && finite(c.volume) && c.low > 0
     && c.high >= Math.max(c.open, c.close) && c.low <= Math.min(c.open, c.close)
-    && c.high > c.low && c.time <= now && now - c.time <= maxAgeMs)
+    && c.high > c.low && c.time <= now)
     .sort((a, b) => a.time - b.time);
-  return rows.length >= minimum ? rows : [];
+  const latest = rows.at(-1);
+  return rows.length >= minimum && latest && now - latest.time <= maxAgeMs ? rows : [];
 }
 
 function evaluateIct(candles, price) {
@@ -86,7 +87,8 @@ export function evaluateStrategyGates(input, now = Date.now()) {
     && quote.openInterest > quote.previousOpenInterest && quote.volume > 0,
   "Open interest must be increasing and provider volume must be positive.");
   const intraday = validCandles(input.candles, 30, 10 * 60_000, now);
-  const ict = evaluateIct(intraday, quote.lastPrice);
+  const underlyingPrice = finite(input.underlyingPrice) && input.underlyingPrice > 0 ? input.underlyingPrice : quote.lastPrice;
+  const ict = evaluateIct(intraday, underlyingPrice);
   const ictGate = gate("ICT_STRUCTURE", quoteFresh && ict.pass && ict.bias === side, ict.reason);
   const daily = validCandles(input.dailyCandles, 20, 3 * 24 * 60 * 60_000, now);
   const dailyResult = evaluateDailyTrend(daily, side);
