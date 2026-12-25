@@ -57,7 +57,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore, type NeuralNetworkCoreProps } from "./components/NeuralNetworkCore";
-import { confirmsDailyTrend, confirmsLiveModel, createPaperMarketPosition, getPaperMarketSignal, isPaperContractExpired, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { createPaperMarketPosition, getPaperMarketSignal, isPaperContractExpired, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 import { evaluateIctStructure, PaperTradeStructureLearner } from "./agents/ictStructureEngine";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
@@ -1783,6 +1783,28 @@ function App() {
           });
           if (!plan) continue;
           if (positionsRef.current.some((pos) => pos.underlyingKey === indexItem.instrumentKey)) continue;
+          const strategyApproval = await api<{ qualified: boolean; reasons: string[] }>("/api/strategy/evaluate", {
+            method: "POST",
+            body: JSON.stringify({
+              group: "equity",
+              side: decision.action === "BUY_CE" ? "LONG" : "SHORT",
+              instrumentKey: resolved.contract.instrumentKey,
+              candleKey: indexItem.instrumentKey,
+              underlyingPrice: indexQuote.lastPrice,
+              quantity: plan.quantity,
+              entryPrice: plan.entry,
+              stretchPotential: decision.stretchPotential,
+            }),
+          });
+          if (!strategyApproval.qualified) {
+            pushNeuralEvent({
+              tag: "STANDBY",
+              symbol: indexItem.symbol,
+              headline: "Paper setup rejected by backend gates",
+              detail: (strategyApproval.reasons ?? []).join(" · ").slice(0, 240) || "Required evidence unavailable.",
+            });
+            continue;
+          }
 
           // This structure-learning rollout is strictly paper-only; live order placement remains disabled.
           const useLiveUpstox = false;
@@ -1936,15 +1958,20 @@ function App() {
         return;
       }
       try {
-        const quotesMap: Record<string, Quote> = {};
-        // Upstox quote endpoint accepts at most 100 instruments per request.
-        for (let offset = 0; offset < keys.length; offset += 100) {
-          const batch = keys.slice(offset, offset + 100);
-          const result = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(batch.join(","))}`);
-          Object.assign(quotesMap, result?.quotes ?? {});
-          if (disposed) return;
-        }
-        const candidates = rankOpenInterestContracts(universe, quotesMap, currentGroup as "stocks" | "commodity", 10);
+        const ranking = await api<{
+          quotes: Record<string, Quote>;
+          candidateKeys: string[];
+          rankings: Array<{ instrumentKey: string; score: number }>;
+        }>("/api/strategy/rank", {
+          method: "POST",
+          body: JSON.stringify({ group: currentGroup, instrumentKeys: keys }),
+        });
+        if (disposed) return;
+        const quotesMap: Record<string, Quote> = ranking?.quotes ?? {};
+        const instrumentByKey = new Map(universe.map((item) => [item.instrumentKey, item]));
+        const candidates = (ranking?.candidateKeys ?? [])
+          .map((key) => instrumentByKey.get(key))
+          .filter((item): item is Instrument => Boolean(item));
         rankedCandidateCount = candidates.length;
         if (currentGroup === "stocks") {
           const rankedKeys = [...new Set(candidates.map((item) => item.underlyingKey).filter((key): key is string => Boolean(key)))].slice(0, 5);
@@ -2034,16 +2061,37 @@ function App() {
                 continue;
               }
             }
-            if (!dailyCached || !confirmsDailyTrend(dailyCached.candles, side)) continue;
+            if (!dailyCached) continue;
             const liveModel = modelSetRef.current.get(instrument.instrumentKey)?.snapshot() ?? null;
-            if (!confirmsLiveModel(liveModel, side)) continue;
-            if (liveQuote.openInterest === null || liveQuote.previousOpenInterest === null || liveQuote.volume === null) continue;
 
             const currentDeployedOptions = positionsRef.current.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
             const currentDeployed = deployed + currentDeployedOptions;
             const available = Math.max(0, INITIAL_PAPER_BALANCE + realizedPnl + realized - currentDeployed);
             const createdPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
             if (!createdPosition) continue;
+            const strategyApproval = await api<{ qualified: boolean; reasons: string[] }>("/api/strategy/evaluate", {
+              method: "POST",
+              body: JSON.stringify({
+                group: currentGroup,
+                side,
+                instrumentKey: instrument.instrumentKey,
+                candleKey: instrument.instrumentKey,
+                underlyingPrice: liveQuote.lastPrice,
+                quantity: createdPosition.quantity,
+                entryPrice: createdPosition.entry,
+              }),
+            });
+            if (!strategyApproval.qualified) {
+              pushNeuralEvent({
+                tag: "STANDBY",
+                symbol: instrument.symbol,
+                headline: "Paper setup rejected by backend gates",
+                detail: (strategyApproval.reasons ?? []).join(" · ").slice(0, 240) || "Required evidence unavailable.",
+              });
+              continue;
+            }
+            // Keep the local position metadata type-safe; backend approval is authoritative.
+            if (liveQuote.openInterest === null || liveQuote.previousOpenInterest === null || liveQuote.volume === null) continue;
             const newPosition = {
               ...createdPosition,
               modelContext: {

@@ -12,6 +12,7 @@ import { createMarketStreamManager } from "./marketStreams.js";
 import { createPortfolioStreamManager } from "./portfolioStreams.js";
 import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
+import { evaluateStrategyGates, rankOptionCandidates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
 import {
   fetchPublicQuotesForInstruments,
@@ -49,7 +50,7 @@ const masterCacheMs = 24 * 60 * 60 * 1000;
 const candleCache = new Map();
 const candleInflight = new Map();
 const candleRateLimitCooldown = new Map();
-const candleCacheTtlMs = { "5m": 30_000, "15m": 60_000, "30m": 120_000, "1h": 5 * 60_000, "4h": 15 * 60_000, "1D": 15 * 60_000, "1M": 60 * 60_000 };
+const candleCacheTtlMs = { "5m": 60_000, "15m": 60_000, "30m": 120_000, "1h": 5 * 60_000, "4h": 15 * 60_000, "1D": 15 * 60_000, "1M": 60 * 60_000 };
 const oauthStateCookie = "pulseoptimus_oauth_state";
 let instrumentsCache = null;
 let instrumentsCacheTime = 0;
@@ -1278,7 +1279,235 @@ function parseQuote(instrumentKey, data) {
   };
 }
 
+function restorePersistedModelState(state) {
+  if (state && Array.isArray(state.firstLayer) && state.firstLayer.length === 32
+    && state.firstLayer.every((value) => Number.isFinite(value))) {
+    return {
+      ...state,
+      firstLayer: Array.from({ length: 8 }, (_, index) => state.firstLayer.slice(index * 4, index * 4 + 4)),
+    };
+  }
+  return state;
+}
+
+function predictPersistedModelSnapshot(state, instrumentKey, now = Date.now()) {
+  const restored = restorePersistedModelState(state);
+  if (!isSavedModelState(restored, instrumentKey) || restored.labeledSamples < 100) return null;
+  const sample = restored.sampleHistory.at(-1);
+  if (!sample || sample.time > now || now - sample.time > 60_000) return null;
+  const sigmoid = (value) => 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, value))));
+  const hidden = restored.firstLayer.map((weights, index) =>
+    Math.tanh(weights.reduce((sum, weight, featureIndex) =>
+      sum + weight * sample.features[featureIndex], restored.firstBias[index])));
+  const neuralUpProbability = sigmoid(hidden.reduce((sum, value, index) =>
+    sum + value * restored.outputLayer[index], restored.outputBias));
+  const logisticUpProbability = sigmoid(sample.features.reduce((sum, value, index) =>
+    sum + value * restored.logisticWeights[index], restored.logisticBias));
+  if (!Number.isFinite(neuralUpProbability) || !Number.isFinite(logisticUpProbability)) return null;
+  return {
+    labeledSamples: restored.labeledSamples,
+    neuralUpProbability,
+    logisticUpProbability,
+    sampleAt: sample.time,
+  };
+}
+
 async function serveApi(request, response, url) {
+  if (url.pathname === "/api/strategy/rank" && request.method === "POST") {
+    const session = getAppSession(request);
+    if (!session) return sendJson(response, 401, { error: "Sign in before ranking option candidates." });
+    const body = await readJsonBody(request, 32 * 1024);
+    const group = body?.group;
+    const keys = Array.isArray(body?.instrumentKeys)
+      ? [...new Set(body.instrumentKeys.filter((key) => typeof key === "string").map((key) => key.trim()).filter(Boolean))]
+      : [];
+    if (!["stocks", "commodity"].includes(group) || keys.length === 0 || keys.length > 400) {
+      return sendJson(response, 400, { error: "Provide a stock or commodity group and between 1 and 400 instrument keys." });
+    }
+    const rows = await getAuthorizedInstruments(keys);
+    if (rows.length !== keys.length) {
+      return sendJson(response, 400, { error: "One or more candidate instruments are not in the current Upstox instrument master." });
+    }
+    const token = resolveSessionUpstoxToken(request, response, session);
+    if (!token) return sendJson(response, 401, { error: "Connect Upstox to rank options using provider OI and volume." });
+    const allowedRows = rows.filter((row) => {
+      const segment = String(row.segment ?? "").toUpperCase();
+      const type = String(row.instrument_type ?? "").toUpperCase();
+      return ["CE", "PE"].includes(type)
+        && (group === "commodity" ? segment === "MCX_FO" : ["NSE_FO", "BSE_FO"].includes(segment));
+    });
+    const instruments = allowedRows.map((row) => normalizeInstrument(row, group));
+    const quotes = {};
+    try {
+      for (let offset = 0; offset < allowedRows.length; offset += 100) {
+        const batch = allowedRows.slice(offset, offset + 100).map((row) => row.instrument_key);
+        if (!batch.length) continue;
+        const query = new URLSearchParams({ instrument_key: batch.join(",") });
+        const result = await upstoxJson(`/v3/market-quote/quotes?${query}`, token);
+        const requestedByKey = new Map(batch.map((key) => [key.replace(/:/g, "|"), key]));
+        for (const [responseKey, value] of Object.entries(result?.data ?? {})) {
+          const matched = matchRequestedInstrumentKey(requestedByKey, responseKey, value);
+          if (!matched) continue;
+          const parsed = parseQuote(matched, value);
+          if (parsed) quotes[matched] = parsed;
+        }
+      }
+    } catch (error) {
+      return sendJson(response, 502, { error: error.message || "Could not retrieve provider option quotes for ranking." });
+    }
+    const ranked = rankOptionCandidates(instruments, quotes, group, 10);
+    return sendJson(response, 200, {
+      quotes,
+      candidateKeys: ranked.map((item) => item.instrumentKey),
+      rankings: ranked,
+      source: "Upstox provider OI and volume · backend ranked",
+      evaluatedAt: Date.now(),
+    });
+  }
+
+  if (url.pathname === "/api/strategy/evaluate" && request.method === "POST") {
+    const session = getAppSession(request);
+    if (!session) return sendJson(response, 401, { error: "Sign in before evaluating a strategy." });
+    const body = await readJsonBody(request, 48 * 1024);
+    const group = body?.group;
+    const side = body?.side;
+    const instrumentKey = typeof body?.instrumentKey === "string" ? body.instrumentKey.trim() : "";
+    const candleKey = typeof body?.candleKey === "string" ? body.candleKey.trim() : "";
+    if (!["equity", "stocks", "commodity"].includes(group) || !["LONG", "SHORT"].includes(side)
+      || !instrumentKey || !candleKey) {
+      return sendJson(response, 400, { error: "A valid market group, direction, option instrument and candle instrument are required." });
+    }
+    const requiredKeys = [...new Set([instrumentKey, candleKey])];
+    const authorizedRows = await getAuthorizedInstruments(requiredKeys);
+    if (authorizedRows.length !== requiredKeys.length) {
+      return sendJson(response, 400, { error: "The strategy instruments are not present in the current Upstox instrument master." });
+    }
+    const optionRow = authorizedRows.find((row) => row.instrument_key === instrumentKey);
+    const segment = String(optionRow?.segment ?? "").toUpperCase();
+    const optionType = String(optionRow?.instrument_type ?? "").toUpperCase();
+    const validOptionSegment = group === "commodity"
+      ? segment === "MCX_FO"
+      : ["NSE_FO", "BSE_FO"].includes(segment);
+    if (!validOptionSegment || !["CE", "PE"].includes(optionType)) {
+      return sendJson(response, 400, { error: "The selected contract is not an eligible option for this market group." });
+    }
+    const token = resolveSessionUpstoxToken(request, response, session);
+    if (!token) return sendJson(response, 401, { error: "Connect Upstox to verify live option quote data." });
+    const verifiedQuotes = {};
+    try {
+      const query = new URLSearchParams({ instrument_key: requiredKeys.join(",") });
+      const upstream = await upstoxJson(`/v3/market-quote/quotes?${query}`, token);
+      const requestedByKey = new Map(requiredKeys.map((key) => [key.replace(/:/g, "|"), key]));
+      for (const [responseKey, value] of Object.entries(upstream?.data ?? {})) {
+        const matched = matchRequestedInstrumentKey(requestedByKey, responseKey, value);
+        if (!matched) continue;
+        const parsed = parseQuote(matched, value);
+        if (parsed) verifiedQuotes[matched] = parsed;
+      }
+    } catch (error) {
+      return sendJson(response, 502, { error: error.message || "Could not verify live option/underlying quotes with Upstox." });
+    }
+    const quote = verifiedQuotes[instrumentKey] ?? null;
+    const underlyingQuote = verifiedQuotes[candleKey] ?? null;
+    const underlyingPrice = candleKey === instrumentKey ? quote?.lastPrice : underlyingQuote?.lastPrice;
+    const toDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date());
+    const intradayCache = candleCache.get(`${candleKey}:5m:${toDate}`);
+    const dailyCache = candleCache.get(`${candleKey}:1D:${toDate}`);
+    const intradayFresh = Boolean(intradayCache?.expiresAt > Date.now() && Array.isArray(intradayCache.payload?.candles));
+    const dailyFresh = Boolean(dailyCache?.expiresAt > Date.now() && Array.isArray(dailyCache.payload?.candles));
+    const paperDoc = await firestore().collection("paperTrading").doc(session.uid).get().catch(() => null);
+    const paperStateAvailable = paperDoc !== null;
+    const saved = paperDoc?.exists ? paperDoc.data() ?? {} : {};
+    const indexPositions = Array.isArray(saved.positions) ? saved.positions.filter((p) => p?.mode === "PAPER") : [];
+    const marketPositions = Array.isArray(saved.marketPositions) ? saved.marketPositions : [];
+    const deployedIndex = indexPositions.reduce((sum, p) => sum + (Number(p.entry) || 0) * (Number(p.quantity) || 0), 0);
+    const deployedMarket = marketPositions.reduce((sum, p) => sum + (Number(p.entry) || 0) * (Number(p.quantity) || 0) * (p.group === "commodity" ? 0.2 : 1), 0);
+    const realizedPnl = (Number(saved.realizedPnl) || 0) + (Number(saved.marketRealizedPnl) || 0);
+    const availableCapital = paperStateAvailable
+      ? Math.max(0, 500_000 + realizedPnl - deployedIndex - deployedMarket)
+      : 0;
+    const openRisk = [...indexPositions, ...marketPositions].reduce((sum, p) => sum + Math.max(0, Number(p.risk) || 0), 0);
+    const realizedLoss = Math.max(0, Number(saved.realizedLoss) || 0, -(Number(saved.marketRealizedPnl) || 0));
+    const dailyLossUsed = paperStateAvailable ? realizedLoss + openRisk : 15_000;
+    const quantity = body.quantity;
+    const entryPrice = body.entryPrice;
+    const lotSize = Math.max(1, Math.floor(Number(optionRow.lot_size) || 1));
+    const entryMatchesQuote = Number.isFinite(entryPrice) && entryPrice > 0 && Number.isFinite(quote?.lastPrice) && quote.lastPrice > 0
+      && Math.abs(entryPrice - quote.lastPrice) / quote.lastPrice <= 0.01;
+    let proposedRisk = Number.NaN;
+    let quantityWithinLimits = false;
+    if (entryMatchesQuote && Number.isSafeInteger(quantity) && quantity >= lotSize && quantity % lotSize === 0) {
+      if (group === "equity") {
+        const stretch = Number.isFinite(body.stretchPotential) ? Math.max(0, Math.min(1, body.stretchPotential)) : 0;
+        const roundTick = (value) => Math.max(0.05, Math.round(value * 20) / 20);
+        let riskPerUnit = roundTick(Math.max(2, entryPrice * (stretch >= 0.65 ? 0.12 : 0.10)));
+        const minRiskPerUnit = roundTick(Math.max(1.5, entryPrice * 0.08));
+        const allowedRisk = Math.min(5_000, Math.max(0, 15_000 - dailyLossUsed));
+        if (riskPerUnit * lotSize > allowedRisk) riskPerUnit = Math.max(minRiskPerUnit, roundTick(allowedRisk / lotSize));
+        const maxLotsByRisk = Math.floor(allowedRisk / (riskPerUnit * lotSize));
+        const maxLotsByCapital = Math.floor(availableCapital / (entryPrice * lotSize));
+        const maxQuantity = Math.min(maxLotsByRisk, maxLotsByCapital) * lotSize;
+        const stop = roundTick(Math.max(0.5, entryPrice - riskPerUnit));
+        const actualRiskPerUnit = roundTick(entryPrice - stop);
+        proposedRisk = actualRiskPerUnit * quantity;
+        quantityWithinLimits = quantity <= maxQuantity && actualRiskPerUnit > 0;
+      } else {
+        const candles = intradayFresh ? intradayCache.payload.candles : [];
+        const recent = Array.isArray(candles) ? candles.slice(-15) : [];
+        const ranges = recent.map((item) => Number(item.high) - Number(item.low)).filter((value) => Number.isFinite(value) && value > 0);
+        const atr = ranges.length ? ranges.reduce((sum, value) => sum + value, 0) / ranges.length : quote.lastPrice * 0.004;
+        const stopDistance = Math.max(atr * 1.5, quote.lastPrice * 0.002);
+        const riskBudget = Math.min(5_000, availableCapital * 0.01, Math.max(0, 15_000 - dailyLossUsed));
+        const capitalBudget = Math.min(availableCapital * 0.2, 50_000);
+        const riskQuantity = Math.floor(riskBudget / stopDistance / lotSize) * lotSize;
+        const capitalPerUnit = quote.lastPrice * (group === "commodity" ? 0.2 : 1);
+        const capitalQuantity = Math.floor(capitalBudget / capitalPerUnit / lotSize) * lotSize;
+        const maxQuantity = Math.min(riskQuantity, capitalQuantity);
+        proposedRisk = stopDistance * quantity;
+        quantityWithinLimits = quantity <= maxQuantity;
+      }
+    }
+    const modelInstrumentId = createHash("sha256").update(candleKey).digest("hex");
+    const modelDocument = await firestore().collection("users").doc(session.uid)
+      .collection("models").doc(modelInstrumentId).get().catch(() => null);
+    const savedModelState = modelDocument?.exists ? modelDocument.get("state") : null;
+    const model = predictPersistedModelSnapshot(savedModelState, candleKey);
+    const result = evaluateStrategyGates({
+      group,
+      side,
+      quote,
+      underlyingQuote: candleKey === instrumentKey ? quote : underlyingQuote,
+      underlyingPrice,
+      candles: intradayFresh ? intradayCache.payload.candles : [],
+      dailyCandles: dailyFresh ? dailyCache.payload.candles : [],
+      model,
+      risk: {
+        availableCapital,
+        proposedRisk,
+        dailyLossUsed,
+      },
+    });
+    const riskGate = result.gates.find((item) => item.name === "PAPER_RISK");
+    if (riskGate && !quantityWithinLimits) {
+      riskGate.pass = false;
+      riskGate.reason = "Requested paper quantity exceeds the server-calculated capital or per-trade risk limit.";
+      if (!result.reasons.includes(riskGate.reason)) result.reasons.push(riskGate.reason);
+      result.qualified = false;
+    }
+    return sendJson(response, 200, {
+      ...result,
+      dataAvailability: {
+        optionQuote: Boolean(quote),
+        underlyingQuote: candleKey === instrumentKey || Boolean(underlyingQuote),
+        intradayCandles: intradayFresh,
+        persistedModel: Boolean(model),
+        dailyCandles: dailyFresh,
+      },
+    });
+  }
+
   if (url.pathname === "/api/ml/predict" && request.method === "POST") {
     const session = getAppSession(request);
     if (!session) return sendJson(response, 401, { error: "Sign in to access experimental model forecasts." });
