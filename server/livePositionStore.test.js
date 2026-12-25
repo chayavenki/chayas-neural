@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reduceLivePosition } from "./livePositionStore.js";
+import { reduceLivePosition, persistLiveExitIntentAndRequest } from "./livePositionStore.js";
 
 const entry = (eventId, quantity, averagePrice) => ({
   type: "ENTRY_FILL", eventId, brokerTradeId: "broker-" + eventId, quantity, averagePrice,
@@ -121,4 +121,102 @@ test("entry fills cannot replace the original contract or risk plan", () => {
     contract: { instrumentKey: "NSE_FO|OPT1" },
     strategyPlan: { riskPerUnit: 12, targetR: 3 },
   }), /original risk plan cannot be replaced/);
+});
+
+
+function exitIntentDb(initial = {}) {
+  const docs = new Map(Object.entries(initial));
+  return {
+    docs,
+    collection(name) {
+      return {
+        doc(id) {
+          const path = `${name}/${id}`;
+          return {
+            path,
+            collection(child) { return { doc(childId) { return { path: `${path}/${child}/${childId}` }; } }; },
+          };
+        },
+      };
+    },
+    async runTransaction(callback) {
+      const writes = [];
+      const tx = {
+        async get(ref) {
+          const value = docs.get(ref.path);
+          return { exists: value !== undefined, data: () => value };
+        },
+        set(ref, value) { writes.push([ref.path, structuredClone(value)]); },
+        create(ref, value) {
+          if (docs.has(ref.path)) throw new Error("document already exists");
+          writes.push([ref.path, structuredClone(value)]);
+        },
+      };
+      const result = await callback(tx);
+      for (const [path, value] of writes) docs.set(path, value);
+      return result;
+    },
+  };
+}
+
+test("exit intent and EXIT_PENDING reservation are created atomically and idempotently", async () => {
+  const db = exitIntentDb({
+    "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 7, expiresAt: 9000 },
+    "liveTradingPositions/user-1__position-1": {
+      uid: "user-1", positionId: "position-1", status: "OPEN",
+      quantity: 25, averageEntryPrice: 100, appliedEventIds: [], appliedBrokerTradeIds: [],
+    },
+  });
+  const intentRef = db.collection("liveOrderIntents").doc("intent-1");
+  const intent = {
+    uid: "user-1", requestId: "exit-request-1", fingerprint: "fingerprint-1",
+    positionId: "position-1", positionEffect: "EXIT", transactionType: "SELL", quantity: 25,
+  };
+  const event = {
+    type: "EXIT_REQUESTED", eventId: "exit-request:exit-request-1",
+    requestId: "exit-request-1", quantity: 25,
+  };
+  const args = {
+    db, uid: "user-1", positionId: "position-1", workerId: "worker-1",
+    fencingToken: 7, intent, intentRef, event, now: () => 1000,
+  };
+  const first = await persistLiveExitIntentAndRequest(args);
+  const second = await persistLiveExitIntentAndRequest(args);
+  assert.equal(first.duplicate, false);
+  assert.equal(second.duplicate, true);
+  assert.equal(db.docs.get("liveTradingPositions/user-1__position-1").status, "EXIT_PENDING");
+  assert.ok(db.docs.has("liveOrderIntents/intent-1"));
+  assert.ok(db.docs.has("liveTradingPositions/user-1__position-1/events/exit-request:exit-request-1"));
+});
+
+test("atomic exit intent creation refuses stale leases and over-exit quantities", async () => {
+  const basePosition = {
+    uid: "user-1", positionId: "position-1", status: "OPEN",
+    quantity: 10, averageEntryPrice: 100, appliedEventIds: [], appliedBrokerTradeIds: [],
+  };
+  const intent = {
+    uid: "user-1", requestId: "exit-request-2", fingerprint: "fingerprint-2",
+    positionId: "position-1", positionEffect: "EXIT", transactionType: "SELL", quantity: 15,
+  };
+  const event = {
+    type: "EXIT_REQUESTED", eventId: "exit-request:exit-request-2",
+    requestId: "exit-request-2", quantity: 15,
+  };
+  const staleDb = exitIntentDb({
+    "liveTradingWorkerLeases/user-1": { owner: "other-worker", fencingToken: 7, expiresAt: 9000 },
+    "liveTradingPositions/user-1__position-1": basePosition,
+  });
+  await assert.rejects(() => persistLiveExitIntentAndRequest({
+    db: staleDb, uid: "user-1", positionId: "position-1", workerId: "worker-1",
+    fencingToken: 7, intent, intentRef: staleDb.collection("liveOrderIntents").doc("intent-2"), event, now: () => 1000,
+  }), /lease\/fencing token is stale/);
+  const validDb = exitIntentDb({
+    "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 7, expiresAt: 9000 },
+    "liveTradingPositions/user-1__position-1": basePosition,
+  });
+  await assert.rejects(() => persistLiveExitIntentAndRequest({
+    db: validDb, uid: "user-1", positionId: "position-1", workerId: "worker-1",
+    fencingToken: 7, intent, intentRef: validDb.collection("liveOrderIntents").doc("intent-2"), event, now: () => 1000,
+  }), /exceeds the open bot-owned position/);
+  assert.equal(validDb.docs.has("liveOrderIntents/intent-2"), false);
 });
