@@ -89,10 +89,10 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
 
   async function getTradeCharges(token, { fromDate, toDate, segment, financialYear }) {
     requireToken(token);
-    if (!/^\\d{2}-\\d{2}-\\d{4}$/.test(String(fromDate ?? ""))
-      || !/^\\d{2}-\\d{2}-\\d{4}$/.test(String(toDate ?? ""))
+    if (!/^\d{2}-\d{2}-\d{4}$/.test(String(fromDate ?? ""))
+      || !/^\d{2}-\d{2}-\d{4}$/.test(String(toDate ?? ""))
       || !["EQ", "FO", "COM", "CD"].includes(segment)
-      || !/^\\d{4}$/.test(String(financialYear ?? ""))) {
+      || !/^\d{4}$/.test(String(financialYear ?? ""))) {
       throw new TypeError("Valid dd-mm-yyyy dates, Upstox segment, and financial year are required for charges reconciliation.");
     }
     const query = new URLSearchParams({ from_date: fromDate, to_date: toDate, segment, financial_year: financialYear });
