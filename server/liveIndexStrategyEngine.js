@@ -1,3 +1,5 @@
+import { evaluateStrategyGates } from "./strategyGateEngine.js";
+
 const roundTick = (value) => Math.max(0.05, Math.round(value * 20) / 20);
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
 
@@ -210,6 +212,46 @@ export function buildLiveIndexOptionTradePlan({
     target: roundTick(entryPrice + actualRisk * 3),
     riskPerUnit: actualRisk, targetR: 3, lots, quantity,
     totalRisk: Number((actualRisk * quantity).toFixed(2)),
+  };
+}
+
+/**
+ * Final pre-execution option qualification. This adds the server ICT/SMC,
+ * daily-trend, OI/volume, quote-freshness and model-agreement gates after an
+ * index direction has selected a CE/PE contract.
+ */
+export function qualifyFiveIndexOptionCandidate({
+  snapshot, model, decision, optionQuote, tradePlan, risk, now = Date.now(),
+}) {
+  if (!decision || !["BUY_CE", "BUY_PE"].includes(decision.action)
+    || !tradePlan || !risk || !finite(tradePlan.totalRisk)
+    || !finite(risk.availableCapital) || !finite(risk.dailyLossUsed)) {
+    return {
+      qualified: false,
+      reasons: ["A directional index decision, bounded trade plan, and verified risk inputs are required."],
+      gates: [],
+    };
+  }
+  const result = evaluateStrategyGates({
+    group: "equity",
+    side: decision.action === "BUY_CE" ? "LONG" : "SHORT",
+    quote: optionQuote,
+    underlyingQuote: snapshot?.quote,
+    underlyingPrice: snapshot?.quote?.lastPrice,
+    candles: snapshot?.candles5m,
+    dailyCandles: snapshot?.candles1d,
+    model,
+    risk: {
+      availableCapital: risk.availableCapital,
+      proposedRisk: tradePlan.totalRisk,
+      dailyLossUsed: risk.dailyLossUsed,
+    },
+  }, now);
+  return {
+    qualified: result.qualified,
+    reasons: result.reasons,
+    gates: result.gates,
+    evaluatedAt: result.evaluatedAt,
   };
 }
 
