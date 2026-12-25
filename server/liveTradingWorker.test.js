@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, indiaSessionDateKey } from "./liveTradingWorker.js";
+import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, formatUpstoxSessionDate, indiaFinancialYearKey, indiaSessionDateKey } from "./liveTradingWorker.js";
 
 test("India session date is computed in Asia/Kolkata", () => {
   assert.equal(indiaSessionDateKey(Date.parse("2026-12-25T20:00:00.000Z")), "2026-12-26");
@@ -157,4 +157,12 @@ test("verified P&L rejects aggregate charge totals that do not match segment bre
     ledger, brokerPositions: [], brokerOrders: [], brokerTrades: [], sessionDate: "2026-12-26",
   });
   assert.equal(result.verified, false);
+});
+
+
+test("Upstox session dates and Indian financial year boundaries are formatted correctly", () => {
+  assert.equal(formatUpstoxSessionDate("2026-12-26"), "26-12-2026");
+  assert.equal(indiaFinancialYearKey("2026-12-26"), "2627");
+  assert.equal(indiaFinancialYearKey("2026-03-31"), "2526");
+  assert.equal(indiaFinancialYearKey("2026-04-01"), "2627");
 });
