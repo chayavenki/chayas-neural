@@ -144,3 +144,23 @@ test("authorized-session processor revokes app sessions after expiry", async () 
   assert.equal(result.status, "REVOKED");
   assert.equal(db.docs.get(`brokerSettings/${settingsId}`).liveAlgoEnabled, false);
 });
+
+
+test("exit-only authorization does not evaluate new index entry candidates", async () => {
+  const settingsId = "settings-exit-only";
+  const exitOnly = { ...settings, liveAlgoEnabled: false, liveExitEnabled: true };
+  const db = memoryFirestore({ [`brokerSettings/${settingsId}`]: exitOnly });
+  let strategyCalls = 0;
+  const process = createAuthorizedSessionReconciliationProcessor({
+    db, broker, loadToken: async () => ({ token: "valid-upstox-token-long-enough", userId: "upstox-1", expiresAt: 4000 }),
+    runStrategyCycle: async () => { strategyCalls += 1; return { status: "SHOULD_NOT_RUN" }; },
+    now: () => 1000, logger: { error() {} },
+  });
+  const result = await process({
+    uid: "user-1", authorization: exitOnly, settingsId, workerId: "worker-1", fencingToken: 3,
+    assertLease: async () => {},
+  });
+  assert.equal(result.status, "RECONCILED");
+  assert.equal(result.strategyCycle, null);
+  assert.equal(strategyCalls, 0);
+});
