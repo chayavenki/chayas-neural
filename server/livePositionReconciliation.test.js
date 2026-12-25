@@ -94,3 +94,25 @@ test("partially filled then cancelled exit persists actual fills and releases un
   assert.equal(position.status, "OPEN");
   assert.equal(position.pendingExitQuantity, 0);
 });
+
+
+test("rejected exit releases its pending reservation without changing position quantity", async () => {
+  const db = memoryFirestore();
+  db.docs.set("liveTradingWorkerLeases/user-1", lease);
+  await persistReconciledOrderFills({
+    db, uid: "user-1", workerId: "worker-1", fencingToken: 7,
+    intent: { positionId: "position-3", positionEffect: "ENTRY", transactionType: "BUY", requestId: "entry-3", quantity: 5 },
+    reconciliation: { status: "FILLED", terminal: true, fills: [{ tradeId: "entry-trade-3", quantity: 5, price: 100 }] },
+    now: () => 1000,
+  });
+  await persistReconciledOrderFills({
+    db, uid: "user-1", workerId: "worker-1", fencingToken: 7,
+    intent: { positionId: "position-3", positionEffect: "EXIT", transactionType: "SELL", requestId: "exit-request-3", quantity: 5 },
+    reconciliation: { status: "REJECTED", terminal: true, reason: "RMS rejected", fills: [] },
+    now: () => 2000,
+  });
+  const position = db.docs.get("liveTradingPositions/user-1__position-3");
+  assert.equal(position.quantity, 5);
+  assert.equal(position.status, "OPEN");
+  assert.equal(position.pendingExitQuantity, 0);
+});
