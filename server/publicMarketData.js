@@ -1,4 +1,5 @@
 import { resolveQuoteFromProviders } from "./marketDataProviders.js";
+import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 
 const YAHOO_HOSTS = [
   "https://query1.finance.yahoo.com",
@@ -77,6 +78,15 @@ function indiaDateString(offsetDays = 0) {
   }).format(date);
 }
 
+function getRetryAfterMs(response) {
+  const value = response.headers.get("retry-after");
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : null;
+}
+
 async function fetchYahooQuote(instrumentKey, yahooSymbol) {
   let lastError = null;
   for (const host of YAHOO_HOSTS) {
@@ -140,6 +150,7 @@ export async function fetchUpstoxCandlesRaw(instrumentKey, unit, interval, toDat
     const detail = payload?.errors?.[0]?.message ?? payload?.message ?? `Candle request failed (${response.status}).`;
     const err = new Error(detail);
     err.status = response.status;
+    if (response.status === 429) err.retryAfterMs = getRetryAfterMs(response);
     throw err;
   }
   return Array.isArray(payload?.data?.candles) ? payload.data.candles : [];
@@ -155,10 +166,19 @@ export async function fetchUpstoxIntradayCandlesRaw(instrumentKey, unit, interva
       },
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok) return [];
+    if (!response.ok) {
+      if (response.status === 429) {
+        const error = new Error("Upstox candle request was rate limited.");
+        error.status = 429;
+        error.retryAfterMs = getRetryAfterMs(response);
+        throw error;
+      }
+      return [];
+    }
     const payload = await response.json().catch(() => null);
     return Array.isArray(payload?.data?.candles) ? payload.data.candles : [];
-  } catch {
+  } catch (error) {
+    if (error?.status === 429) throw error;
     return [];
   }
 }
@@ -193,8 +213,8 @@ async function fetchUpstoxPublicCandleQuote(instrumentKey, token = "") {
     const toDate = indiaDateString(0);
     const fromDate = indiaDateString(14);
     const [intradayRows, dailyRows] = await Promise.all([
-      fetchUpstoxIntradayCandlesRaw(instrumentKey, "minutes", "1", token),
-      fetchUpstoxCandlesRaw(instrumentKey, "days", "1", toDate, fromDate, token).catch(() => []),
+      runUpstoxCandleRequest(() => fetchUpstoxIntradayCandlesRaw(instrumentKey, "minutes", "1", token)),
+      runUpstoxCandleRequest(() => fetchUpstoxCandlesRaw(instrumentKey, "days", "1", toDate, fromDate, token)).catch(() => []),
     ]);
     const intraday = normalizeUpstoxCandles(intradayRows);
     const daily = normalizeUpstoxCandles(dailyRows);
