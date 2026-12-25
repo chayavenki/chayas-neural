@@ -1279,6 +1279,27 @@ function parseQuote(instrumentKey, data) {
   };
 }
 
+function predictPersistedModelSnapshot(state, instrumentKey, now = Date.now()) {
+  if (!isSavedModelState(state, instrumentKey) || state.labeledSamples < 100) return null;
+  const sample = state.sampleHistory.at(-1);
+  if (!sample || sample.time > now || now - sample.time > 60_000) return null;
+  const sigmoid = (value) => 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, value))));
+  const hidden = state.firstLayer.map((weights, index) =>
+    Math.tanh(weights.reduce((sum, weight, featureIndex) =>
+      sum + weight * sample.features[featureIndex], state.firstBias[index])));
+  const neuralUpProbability = sigmoid(hidden.reduce((sum, value, index) =>
+    sum + value * state.outputLayer[index], state.outputBias));
+  const logisticUpProbability = sigmoid(sample.features.reduce((sum, value, index) =>
+    sum + value * state.logisticWeights[index], state.logisticBias));
+  if (!Number.isFinite(neuralUpProbability) || !Number.isFinite(logisticUpProbability)) return null;
+  return {
+    labeledSamples: state.labeledSamples,
+    neuralUpProbability,
+    logisticUpProbability,
+    sampleAt: sample.time,
+  };
+}
+
 async function serveApi(request, response, url) {
   if (url.pathname === "/api/strategy/rank" && request.method === "POST") {
     const session = getAppSession(request);
@@ -1433,6 +1454,12 @@ async function serveApi(request, response, url) {
         quantityWithinLimits = quantity <= maxQuantity;
       }
     }
+    const userId = createHash("sha256").update(session.uid).digest("hex");
+    const modelInstrumentId = createHash("sha256").update(candleKey).digest("hex");
+    const modelDocument = await firestore().collection("accounts").doc(userId)
+      .collection("models").doc(modelInstrumentId).get().catch(() => null);
+    const savedModelState = modelDocument?.exists ? modelDocument.get("state") : null;
+    const model = predictPersistedModelSnapshot(savedModelState, candleKey);
     const result = evaluateStrategyGates({
       group,
       side,
@@ -1440,7 +1467,7 @@ async function serveApi(request, response, url) {
       underlyingPrice,
       candles: intradayFresh ? intradayCache.payload.candles : [],
       dailyCandles: dailyFresh ? dailyCache.payload.candles : [],
-      model: body.model,
+      model,
       risk: {
         availableCapital,
         proposedRisk,
@@ -1460,6 +1487,7 @@ async function serveApi(request, response, url) {
         optionQuote: Boolean(quote),
         underlyingQuote: candleKey === instrumentKey || Boolean(underlyingQuote),
         intradayCandles: intradayFresh,
+        persistedModel: Boolean(model),
         dailyCandles: dailyFresh,
       },
     });
