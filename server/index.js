@@ -1478,6 +1478,7 @@ async function serveApi(request, response, url) {
       group,
       side,
       quote,
+      underlyingQuote: candleKey === instrumentKey ? quote : underlyingQuote,
       underlyingPrice,
       candles: intradayFresh ? intradayCache.payload.candles : [],
       dailyCandles: dailyFresh ? dailyCache.payload.candles : [],
