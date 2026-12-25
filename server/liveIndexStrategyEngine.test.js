@@ -91,3 +91,18 @@ test("live index option plan enforces lot, capital, risk and order-value caps", 
     remainingDailyBudget: 2_000, maxLots: 1, maxOrderValue: 10_000,
   }), null);
 });
+
+
+test("five-index signal fails closed on missing timestamps and out-of-range model probabilities", () => {
+  const now = 1_800_000_000_000;
+  const snapshot = {
+    status: "READY", quote: { lastPrice: 100 }, candles5m: candles(30, 90, 1, 5 * 60_000),
+  };
+  const preparedStrategy = { status: "READY", bias: "bullish", confidence: 0.8, ceTrigger: 95 };
+  const model = { labeledSamples: 120, neuralUpProbability: 0.8, logisticUpProbability: 0.8 };
+  assert.equal(evaluateFiveIndexSignal({ snapshot, model, preparedStrategy, now }).action, "HOLD");
+  assert.equal(evaluateFiveIndexSignal({
+    snapshot: { ...snapshot, quote: { lastPrice: 100, lastTradeTime: now - 1000 } },
+    model: { ...model, neuralUpProbability: 1.5 }, preparedStrategy, now,
+  }).action, "HOLD");
+});
