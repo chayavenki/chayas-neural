@@ -267,6 +267,7 @@ function App() {
   const [commodityFuturesLoading, setCommodityFuturesLoading] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
+  const [selectedUnderlyingKey, setSelectedUnderlyingKey] = useState("");
   const timeframe: Timeframe = "5m";
   const [search, setSearch] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -400,6 +401,28 @@ function App() {
     () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
     [activeInstruments, selectedKey],
   );
+  const activeUnderlyingOptions = useMemo(() => {
+    if (currentGroup === "equity") return [];
+    const seen = new Set<string>();
+    return activeInstruments.flatMap((item) => {
+      const key = item.underlyingKey;
+      if (!key || seen.has(key)) return [];
+      seen.add(key);
+      const symbol = item.underlyingSymbol || item.symbol;
+      return [{ ...item, instrumentKey: key, symbol, name: symbol }];
+    });
+  }, [activeInstruments, currentGroup]);
+  const activeChainInstrument = currentGroup === "equity"
+    ? activeInstrument
+    : activeUnderlyingOptions.find((item) => item.instrumentKey === selectedUnderlyingKey)
+      ?? activeUnderlyingOptions[0]
+      ?? null;
+  const visibleUnderlyingOptions = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return query
+      ? activeUnderlyingOptions.filter((item) => item.symbol.toLowerCase().includes(query))
+      : activeUnderlyingOptions;
+  }, [activeUnderlyingOptions, search]);
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -1141,6 +1164,12 @@ function App() {
           if (safeInstruments.length > 0 && !safeInstruments.some((item) => item.instrumentKey === selectedKey)) {
             setSelectedKey(safeInstruments[0].instrumentKey);
           }
+          if (currentGroup !== "equity") {
+            const underlyingKeys = new Set(safeInstruments.map((item) => item.underlyingKey).filter((key): key is string => Boolean(key)));
+            setSelectedUnderlyingKey((currentKey) => underlyingKeys.has(currentKey)
+              ? currentKey
+              : safeInstruments.find((item) => item.underlyingKey)?.underlyingKey ?? "");
+          }
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -1431,11 +1460,11 @@ function App() {
   }, [activeInstrument, activeInstruments, commodityFutures, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
 
   useEffect(() => {
-    if (!showChain || !activeInstrument || !status?.upstoxConnected) return;
+    if (!showChain || !activeChainInstrument || !status?.upstoxConnected) return;
     const controller = new AbortController();
     setChainLoading(true);
     setChainError("");
-    const params = new URLSearchParams({ instrumentKey: activeInstrument.instrumentKey });
+    const params = new URLSearchParams({ instrumentKey: activeChainInstrument.instrumentKey });
     if (chainExpiry) params.set("expiry", chainExpiry);
     const loadChain = () => api<{ strikes: OptionStrike[]; expiry: string; expiries: string[] }>(`/api/option-chain?${params}`, { signal: controller.signal })
       .then(({ strikes, expiry, expiries }) => {
@@ -1459,12 +1488,12 @@ function App() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [activeInstrument, chainExpiry, showChain, status?.upstoxConnected]);
+  }, [activeChainInstrument?.instrumentKey, chainExpiry, showChain, status?.upstoxConnected]);
 
   useEffect(() => {
     setChainExpiry("");
     setChainExpiries([]);
-  }, [activeInstrument?.instrumentKey]);
+  }, [activeChainInstrument?.instrumentKey]);
 
   // Load historical 5m + 1D candles across all 5 indices, run 24-combination historical analysis, and save strategies safely
   useEffect(() => {
@@ -2493,7 +2522,7 @@ function App() {
     : feedStatus === "connecting"
       ? "CONNECTING FEED"
       : "MARKET FEED IDLE";
-  const canOpenOptions = currentGroup === "equity";
+  const canOpenOptions = Boolean(activeChainInstrument);
 
   return (
     <div className="app-shell">
@@ -2671,7 +2700,7 @@ function App() {
             <div className="page-heading">
               <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · INDEX" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCK OPTIONS" : "INDIA MARKETS · MCX COMMODITY OPTIONS"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
               <div className="heading-actions">
-                <button className="secondary-button" hidden={!canOpenOptions} disabled={!canOpenOptions || !status.upstoxConnected || !activeInstrument} title={status.upstoxConnected ? "Open live option chain" : "Connect Upstox account to view option chain & Greeks"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
+                <button className="secondary-button" hidden={!canOpenOptions} disabled={!canOpenOptions || !status.upstoxConnected} title={status.upstoxConnected ? "Open selected underlying option chain" : "Connect Upstox account to view option chain"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
                 <button className="secondary-button" onClick={() => void refreshStatus()}>↻ <span>Refresh</span></button>
               </div>
             </div>
@@ -2703,6 +2732,18 @@ function App() {
                 <Stat label="VOLUME" value={quote?.volume === null || quote?.volume === undefined ? "—" : fmtCompact(quote.volume)} />
               </div>
             </section>
+            )}
+
+            {(page === "stocks" || page === "commodity") && (
+              <section className="panel underlying-selector" aria-label="Option-chain underlying">
+                <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Select the underlying before opening its option chain</span></div><span className="position-count">{visibleUnderlyingOptions.length} UNDERLYINGS</span></div>
+                <input className="underlying-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={page === "stocks" ? "Search a stock symbol…" : "Search a commodity…" } aria-label="Search option underlyings" />
+                <div className="underlying-chip-list">
+                  {visibleUnderlyingOptions.map((item) => <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></button>)}
+                  {catalogLoading && <span className="empty-search">Loading underlyings…</span>}
+                  {!catalogLoading && activeUnderlyingOptions.length === 0 && <span className="empty-search">No option underlyings found in the current instrument master.</span>}
+                </div>
+              </section>
             )}
 
             {page === "commodity" && (
@@ -3060,7 +3101,7 @@ function App() {
         )}
         <footer className="footer"><span>Chayas · Autonomous India Markets Engine</span><span>{liveUpstoxTrading && status.upstoxConnected ? "Live Upstox Algo Active" : "Auto Paper Options (1:3+)"}</span></footer>
       </main>
-      {showChain && activeInstrument && <OptionChainModal instrument={activeInstrument} price={price} rows={chainRows} expiries={chainExpiries} loading={chainLoading} error={chainError} expiry={chainExpiry} onExpiryChange={setChainExpiry} onClose={() => setShowChain(false)} />}
+      {showChain && activeChainInstrument && <OptionChainModal instrument={activeChainInstrument} price={chainRows.find((row) => Number.isFinite(row.underlyingSpotPrice))?.underlyingSpotPrice ?? (currentGroup === "equity" ? price : null)} rows={chainRows} expiries={chainExpiries} loading={chainLoading} error={chainError} expiry={chainExpiry} onExpiryChange={setChainExpiry} onClose={() => setShowChain(false)} />}
       {showConnect && <ConnectModal status={status} refreshing={refreshingAccount} requestingAccess={requestingUpstoxAccess} oauthConnecting={oauthConnecting} oauthError={oauthError} onRequestAccess={() => void requestUpstoxAccess()} onRefresh={() => void refreshStatus(true, false)} onClose={() => { setOauthError(""); setShowConnect(false); }} onConnect={() => void connectUpstoxOAuth()} />}
       {showProfile && (
         <ProfileModal
@@ -3097,9 +3138,10 @@ function Stat({ label, value }: { label: string; value: string }) {
 function OptionLegCell({ leg, format }: { leg: OptionLeg | null; format: (value: number | null, compact?: boolean) => string }) {
   if (!leg) return <span>—</span>;
   return <span className="chain-option-value">
-    {leg.ltp === null ? "—" : `₹${format(leg.ltp)}`}
-    <small>Δ {format(leg.delta)} · Γ {format(leg.gamma)} · Θ {format(leg.theta)} · ν {format(leg.vega)}</small>
-    <small>Bid {format(leg.bid)} / Ask {format(leg.ask)} · IV {format(leg.iv)}</small>
+    <b>{leg.ltp === null ? "—" : `₹${format(leg.ltp)}`}</b>
+    <small>OI {format(leg.oi, true)} · Vol {format(leg.volume, true)} · IV {format(leg.iv)}</small>
+    <small>Bid {format(leg.bid)} / Ask {format(leg.ask)}</small>
+    <details><summary>Greeks</summary><small>Δ {format(leg.delta)} · Γ {format(leg.gamma)} · Θ {format(leg.theta)} · Vega {format(leg.vega)}</small></details>
   </span>;
 }
 
@@ -3425,18 +3467,22 @@ function OptionChainModal({
   onExpiryChange: (expiry: string) => void;
   onClose: () => void;
 }) {
-  const visibleRows = price === null ? rows : rows.filter((row) => Math.abs(row.strike - price) <= 500);
+  const sortedRows = [...rows].sort((left, right) => left.strike - right.strike);
+  const nearestIndex = price !== null && sortedRows.length
+    ? sortedRows.reduce((nearest, row, index) => Math.abs(row.strike - price) < Math.abs(sortedRows[nearest].strike - price) ? index : nearest, 0)
+    : Math.floor(sortedRows.length / 2);
+  const visibleRows = sortedRows.slice(Math.max(0, nearestIndex - 10), Math.min(sortedRows.length, nearestIndex + 11));
   const value = (number: number | null, compact = false) => number === null ? "—" : compact ? fmtCompact(number) : fmtPrice(number);
   const atTheMoneyStrike = visibleRows.length > 0 && price !== null
     ? visibleRows.reduce((nearest, item) => Math.abs(item.strike - price) < Math.abs(nearest.strike - price) ? item : nearest).strike
     : null;
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal option-modal" role="dialog" aria-modal="true" aria-labelledby="chain-title">
-    <div className="modal-head"><div><h2 id="chain-title">Upstox option chain · {instrument.symbol}</h2><p>Provider strikes within ±₹500 of the latest underlying quote.</p></div><button className="icon-button" onClick={onClose} aria-label="Close option chain">×</button></div>
-    <div className="chain-controls"><label>Expiry<select value={expiry} onChange={(event) => onExpiryChange(event.target.value)}>{expiries.map((date) => <option value={date} key={date}>{date}</option>)}</select></label><span>Underlying <b>{price === null ? "—" : `₹${fmtPrice(price)}`}</b></span></div>
+    <div className="modal-head"><div><h2 id="chain-title">{instrument.symbol} option chain</h2><p>Calls on the left · puts on the right · nearest 21 strikes around ATM.</p></div><button className="icon-button" onClick={onClose} aria-label="Close option chain">×</button></div>
+    <div className="chain-controls"><label>Expiry<select value={expiry} onChange={(event) => onExpiryChange(event.target.value)}>{expiries.map((date) => <option value={date} key={date}>{date}</option>)}</select></label><span>Spot <b>{price === null ? "—" : `₹${fmtPrice(price)}`}</b></span><span>{rows.length} strikes</span></div>
     {error && <div className="page-error">{error}</div>}
-    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels"><span>CALL OI</span><span>CALL LTP / GREEKS</span><span>STRIKE</span><span>PUT LTP / GREEKS</span><span>PUT OI</span></div>{visibleRows.map((row) => <div className={`chain-row ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><span>{value(row.call?.oi ?? null, true)}</span><OptionLegCell leg={row.call} format={value} /><b>{fmtPrice(row.strike)}</b><OptionLegCell leg={row.put} format={value} /><span>{value(row.put?.oi ?? null, true)}</span></div>)}</div>}
-    {!loading && !error && visibleRows.length === 0 && <div className="chart-empty">No provider strikes are available in this range. The selected underlying may not support this option-chain endpoint.</div>}
-    <div className="modal-foot">Greeks and market depth appear only when returned by the Upstox option-chain API. This is data display, not a trade recommendation.</div>
+    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels chain-three"><span>CALLS · LTP / OI / IV</span><span>STRIKE</span><span>PUTS · LTP / OI / IV</span></div>{visibleRows.map((row) => <div className={`chain-row chain-three ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><OptionLegCell leg={row.call} format={value} /><b>{fmtPrice(row.strike)}</b><OptionLegCell leg={row.put} format={value} /></div>)}</div>}
+    {!loading && !error && visibleRows.length === 0 && <div className="chart-empty">No option strikes are available for this underlying and expiry.</div>}
+    <div className="modal-foot">Market data only. Greeks, bid/ask depth and IV are shown when Upstox provides them; this is not a trade recommendation.</div>
   </section></div>;
 }
 

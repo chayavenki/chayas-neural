@@ -18,6 +18,7 @@ export interface Instrument {
   exchange: string;
   segment?: string;
   underlyingSymbol?: string;
+  underlyingKey?: string;
   lotSize: number;
   expiry?: string;
   optionType?: "CE" | "PE";
@@ -67,6 +68,7 @@ export interface OptionLeg {
 export interface OptionStrike {
   strike: number;
   expiry: string;
+  underlyingSpotPrice?: number;
   call: OptionLeg | null;
   put: OptionLeg | null;
 }

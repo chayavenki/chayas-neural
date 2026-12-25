@@ -925,6 +925,7 @@ function normalizeInstrument(item, group) {
     exchange: typeof item.exchange === "string" ? item.exchange : "",
     segment: typeof item.segment === "string" ? item.segment : "",
     underlyingSymbol: typeof item.underlying_symbol === "string" ? item.underlying_symbol : undefined,
+    underlyingKey: typeof item.underlying_key === "string" ? item.underlying_key : undefined,
     lotSize: Number(item.lot_size) || 1,
     expiry: Number.isFinite(instrumentExpiryMs(item.expiry, group)) ? new Date(instrumentExpiryMs(item.expiry, group)).toISOString().slice(0, 10) : undefined,
     optionType: ["CE", "PE"].includes(String(item.instrument_type).toUpperCase()) ? String(item.instrument_type).toUpperCase() : undefined,
