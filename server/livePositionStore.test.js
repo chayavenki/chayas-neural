@@ -67,3 +67,19 @@ test("position reducer does not permit replacing an outstanding exit request", (
     type: "EXIT_REQUESTED", eventId: "request-0002", quantity: 10, requestId: "exit-req-002",
   }), /only be requested for an open position/);
 });
+
+
+test("cancelling the unfilled remainder of an exit reopens the remaining position", () => {
+  let p = reduceLivePosition(null, entry("entry-0001", 10, 100)).position;
+  p = reduceLivePosition(p, {
+    type: "EXIT_REQUESTED", eventId: "request-0001", quantity: 10, requestId: "exit-req-001",
+  }).position;
+  p = reduceLivePosition(p, exit("exitfill-001", 4, 120)).position;
+  assert.equal(p.status, "EXIT_PENDING");
+  p = reduceLivePosition(p, {
+    type: "EXIT_CANCELLED", eventId: "cancel-0001", reason: "Broker cancelled remainder",
+  }).position;
+  assert.equal(p.status, "OPEN");
+  assert.equal(p.quantity, 6);
+  assert.equal(p.pendingExitQuantity, 0);
+});

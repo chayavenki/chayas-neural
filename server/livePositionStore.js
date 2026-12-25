@@ -1,4 +1,4 @@
-const EVENT_TYPES = new Set(["ENTRY_FILL", "EXIT_REQUESTED", "EXIT_FILL"]);
+const EVENT_TYPES = new Set(["ENTRY_FILL", "EXIT_REQUESTED", "EXIT_FILL", "EXIT_CANCELLED"]);
 
 function finitePositive(value) {
   return Number.isFinite(Number(value)) && Number(value) > 0;
@@ -57,6 +57,14 @@ export function reduceLivePosition(position, event) {
     next.status = "EXIT_PENDING";
     next.pendingExitQuantity = Number(event.quantity);
     next.pendingExitRequestId = event.requestId ?? null;
+  }
+
+  if (event.type === "EXIT_CANCELLED") {
+    if (current.status !== "EXIT_PENDING") throw new Error("Only a pending exit can be cancelled.");
+    next.pendingExitQuantity = 0;
+    next.pendingExitRequestId = null;
+    next.status = "OPEN";
+    next.lastExitCancellationReason = String(event.reason ?? "Broker order cancelled").slice(0, 240);
   }
 
   if (event.type === "EXIT_FILL") {
