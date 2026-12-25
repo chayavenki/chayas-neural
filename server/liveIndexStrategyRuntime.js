@@ -64,20 +64,24 @@ async function persistExecutionResults({ db, uid, workerId, fencingToken, cycleI
 }
 
 export function createLiveIndexStrategyRuntime({
-  db, broker, fetchInstrumentMaster, now = () => Date.now(),
+  db, broker, fetchInstrumentMaster, loadMarketCalendar, now = () => Date.now(),
   maxLots = 1, maxOrderValue = 10_000, maxOpenPositions = 1, maxDailyLoss = 2_000,
   candleCacheTtlMs = 60_000, executeLiveOrders = false, env = process.env,
 }) {
-  if (!db || !broker || typeof fetchInstrumentMaster !== "function") {
-    throw new TypeError("Firestore, Upstox broker, and instrument-master loader are required.");
+  if (!db || !broker || typeof fetchInstrumentMaster !== "function" || typeof loadMarketCalendar !== "function") {
+    throw new TypeError("Firestore, Upstox broker, instrument-master loader, and verified market calendar are required.");
   }
   const candleCaches = new Map();
   return async function runCycle({ uid, workerId, fencingToken, token, authorization, assertLease }) {
     const cycleNow = now();
-    if (!marketSessionOpen(cycleNow)) return { status: "MARKET_CLOSED", selected: [] };
     await assertLease();
     let marketData;
     try {
+      const calendar = await loadMarketCalendar({ token });
+      if (calendar?.verified !== true || !Array.isArray(calendar.holidays)) {
+        return { status: "BLOCKED", reason: "Verified Upstox market holiday calendar is unavailable." };
+      }
+      if (!marketSessionOpen(cycleNow, null, calendar.holidays)) return { status: "MARKET_CLOSED", selected: [] };
       let cache = candleCaches.get(uid);
       if (!cache) { cache = new Map(); candleCaches.set(uid, cache); }
       marketData = await fetchFiveIndexMarketData({
@@ -187,6 +191,7 @@ export function createLiveIndexStrategyRuntime({
             funds, positions: brokerPositions,
             dailyPnl: pnl.pnl, dailyPnlVerified: pnl.verified,
             executeEnabled: true, env, now, assertLease,
+            marketHolidays: calendar.holidays, marketCalendarVerified: true,
           });
           executions.push(execution);
         }
