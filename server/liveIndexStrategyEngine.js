@@ -168,8 +168,8 @@ export function evaluateFiveIndexSignal({ snapshot, model, preparedStrategy, now
     return { action: "HOLD", optionType: null, bias: modelBias, confidence: 0,
       reason: "Index quote has not crossed the prepared directional trigger." };
   }
-  const confidence = Math.min(0.95, (model.neuralUpProbability + model.logisticUpProbability) / 2
-    * (modelBias === "bullish" ? 1 : -1) + 0.5);
+  const modelStrength = Math.abs((model.neuralUpProbability + model.logisticUpProbability) / 2 - 0.5) * 2;
+  const confidence = Math.min(0.95, modelStrength * 0.6 + preparedStrategy.confidence * 0.4);
   return {
     action: modelBias === "bullish" ? "BUY_CE" : "BUY_PE",
     optionType: modelBias === "bullish" ? "CE" : "PE",
@@ -179,9 +179,10 @@ export function evaluateFiveIndexSignal({ snapshot, model, preparedStrategy, now
 }
 
 export function buildLiveIndexOptionTradePlan({
-  lotSize, entryPrice, availableCapital, remainingDailyBudget, maxRiskPerTrade = 5_000, stretchPotential = 0,
+  lotSize, entryPrice, availableCapital, remainingDailyBudget, maxRiskPerTrade = 5_000, maxLots = 1, maxOrderValue = 10_000, stretchPotential = 0,
 }) {
   if (![lotSize, entryPrice, availableCapital, remainingDailyBudget, maxRiskPerTrade].every(finite)
+    || !Number.isSafeInteger(maxLots) || maxLots < 1 || !finite(maxOrderValue) || maxOrderValue <= 0
     || lotSize < 1 || entryPrice <= 1 || availableCapital <= 0 || remainingDailyBudget <= 0 || maxRiskPerTrade <= 0) return null;
   const riskRatio = stretchPotential >= 0.65 ? 0.12 : 0.10;
   let riskPerUnit = roundTick(Math.max(2, entryPrice * riskRatio));
@@ -191,6 +192,8 @@ export function buildLiveIndexOptionTradePlan({
   const lots = Math.min(
     Math.floor(allowedRisk / (riskPerUnit * lotSize)),
     Math.floor(availableCapital / (entryPrice * lotSize)),
+    maxLots,
+    Math.floor(maxOrderValue / (entryPrice * lotSize)),
   );
   if (lots < 1) return null;
   const quantity = lots * lotSize;
