@@ -30,20 +30,44 @@ export function liveTradingReadiness(env = {}, upstoxConnected = false) {
   return { ready: reasons.length === 0, reasons, checkedAt: Date.now() };
 }
 
-export function marketSessionOpen(now = Date.now()) {
+export function marketSessionOpen(now = Date.now(), segment = null, marketHolidays = []) {
+  const dateParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date(now));
   const parts = new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).formatToParts(new Date(now));
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   const minute = Number(values.hour) * 60 + Number(values.minute);
-  return ["Mon", "Tue", "Wed", "Thu", "Fri"].includes(values.weekday) && minute >= 555 && minute < 930;
+  const regularSession = ["Mon", "Tue", "Wed", "Thu", "Fri"].includes(values.weekday)
+    && minute >= 555 && minute < 930;
+  const holiday = Array.isArray(marketHolidays) ? marketHolidays.find((row) => row?.date === dateParts) : null;
+  if (!holiday) return regularSession;
+  const exchangeCodes = segment === "NSE_FO" ? ["NFO"]
+    : segment === "BSE_FO" ? ["BFO"]
+      : ["NFO", "BFO"];
+  const closed = Array.isArray(holiday.closed_exchanges) ? holiday.closed_exchanges : [];
+  if (holiday.holiday_type === "SETTLEMENT_HOLIDAY") {
+    if (exchangeCodes.every((exchange) => closed.includes(exchange))) return false;
+    return regularSession;
+  }
+  const openRows = Array.isArray(holiday.open_exchanges) ? holiday.open_exchanges : [];
+  return exchangeCodes.some((exchange) => {
+    if (closed.includes(exchange)) return false;
+    const entry = openRows.find((row) => row?.exchange === exchange);
+    const startTime = Number(entry?.start_time);
+    const endTime = Number(entry?.end_time);
+    return Number.isFinite(startTime) && Number.isFinite(endTime)
+      && now >= startTime && now < endTime;
+  });
 }
 
-export function evaluateLiveOrder({ settings, readiness, instrument, quote, funds, positions, dailyPnl, dailyPnlVerified = false, transactionType, orderType, product, quantity, now = Date.now(), env = {} }) {
+export function evaluateLiveOrder({ settings, readiness, instrument, quote, funds, positions, dailyPnl, dailyPnlVerified = false, transactionType, orderType, product, quantity, now = Date.now(), env = {}, marketHolidays = [], marketCalendarVerified = false }) {
   const reject = (reason) => ({ ok: false, reason });
   if (!readiness?.ready) return reject(readiness?.reasons?.[0] ?? "Live execution is not ready.");
   if (settings?.enabled !== true || settings?.mode !== "AUTO") return reject("Live auto trading is not enabled for this account.");
-  if (!marketSessionOpen(now)) return reject("NSE/BSE live orders are allowed only during the regular weekday market session.");
+  if (marketCalendarVerified !== true) return reject("Verified Upstox market holiday calendar is unavailable; live orders fail closed.");
+  if (!marketSessionOpen(now, instrument?.segment, marketHolidays)) return reject("The relevant NSE/BSE derivatives exchange is closed or outside its official trading session.");
   if (!["BUY", "SELL"].includes(transactionType)) return reject("Only BUY and SELL orders are supported.");
   if (orderType !== "MARKET" || product !== "I") return reject("Only intraday market orders are supported.");
   if (!instrument || !["NSE_FO", "BSE_FO"].includes(instrument.segment) || !["CE", "PE"].includes(String(instrument.instrument_type ?? "").toUpperCase())) return reject("Only NSE/BSE index option contracts are permitted.");
