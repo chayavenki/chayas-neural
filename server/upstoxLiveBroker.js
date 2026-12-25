@@ -214,13 +214,15 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
   async function getPositions(token) {
     requireToken(token);
     const result = await requestJson(fetchImpl, `${API_BASE}/v2/portfolio/short-term-positions`, token);
-    return Array.isArray(result.data) ? result.data : [];
+    if (!Array.isArray(result.data)) throw new Error("Upstox positions response is not an array; exposure checks must fail closed.");
+    return result.data;
   }
 
   async function getOrderBook(token) {
     requireToken(token);
     const result = await requestJson(fetchImpl, `${API_BASE}/v2/order/retrieve-all`, token);
-    return Array.isArray(result.data) ? result.data : [];
+    if (!Array.isArray(result.data)) throw new Error("Upstox order-book response is not an array; order reconciliation must fail closed.");
+    return result.data;
   }
 
   async function getTradeBook(token) {
