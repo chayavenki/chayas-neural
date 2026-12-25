@@ -53,7 +53,7 @@ const candidate = {
     instrumentKey: "NSE_FO|OPT1", segment: "NSE_FO", optionType: "CE", lotSize: 25,
   },
   optionQuote: { lastPrice: 100, lastTradeTime: now - 1000 },
-  tradePlan: { quantity: 25 },
+  tradePlan: { quantity: 25, riskPerUnit: 10, targetR: 3 },
 };
 const authorization = { uid: "user-1", liveAlgoEnabled: true, sessionExpiresAt: now + 60_000 };
 const readinessEvaluator = () => ({ ready: true, reasons: [] });
