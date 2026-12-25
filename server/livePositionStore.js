@@ -85,6 +85,9 @@ export async function persistLivePositionEvent({
     || !workerId || !Number.isSafeInteger(fencingToken)) {
     throw new TypeError("Valid Firestore, UID, position ID and worker fencing credentials are required.");
   }
+  if (!event || typeof event.eventId !== "string" || !/^[A-Za-z0-9._:-]{8,120}$/.test(event.eventId)) {
+    throw new Error("A stable eventId is required for every position event.");
+  }
   const leaseRef = db.collection("liveTradingWorkerLeases").doc(uid);
   const positionRef = db.collection("liveTradingPositions").doc(positionId);
   const eventRef = db.collection("liveTradingPositions").doc(positionId)
