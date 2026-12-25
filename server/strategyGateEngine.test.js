@@ -44,3 +44,23 @@ test("backend option ranking keeps the nearest expiry and ranks provider OI/volu
   }, "stocks", 10, now);
   assert.deepEqual(ranked.map((item) => item.instrumentKey), ["XYZ-CE-NEAR", "ABC-CE-NEAR"]);
 });
+
+test("daily trend uses completed sessions and ignores the current in-progress daily bar", () => {
+  const now = Date.parse("2026-12-26T12:00:00+05:30");
+  const dailyCandles = Array.from({ length: 20 }, (_, index) => {
+    const close = 120 - index;
+    return {
+      time: Date.parse(`2026-12-${String(6 + index).padStart(2, "0")}T10:00:00+05:30`),
+      open: close + 0.5, high: close + 1, low: close - 1, close, volume: 100, oi: 0,
+    };
+  });
+  dailyCandles.push({
+    time: Date.parse("2026-12-26T10:00:00+05:30"),
+    open: 499, high: 501, low: 498, close: 500, volume: 100, oi: 0,
+  });
+  const result = evaluateStrategyGates({
+    group: "equity", side: "SHORT", quote: null, candles: [], dailyCandles, model: null, risk: null,
+  }, now);
+  const dailyGate = result.gates.find((item) => item.name === "DAILY_TREND");
+  assert.equal(dailyGate.pass, true);
+});
