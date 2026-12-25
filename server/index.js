@@ -2884,7 +2884,7 @@ async function serveApi(request, response, url) {
   if (url.pathname === "/api/upstox/order" && request.method === "POST") {
     if (!hasAppAccess(request, response)) return;
     const session = getAppSession(request);
-    if (!session || !upstoxLiveTradingIsApproved()) {
+    if (!session || !upstoxLiveTradingIsApproved(true)) {
       return sendJson(response, 403, { error: "Live order execution is locked until this deployment is approved and configured for Upstox retail algo requirements. Paper mode remains active." });
     }
     const body = await readJsonBody(request, 16 * 1024);
