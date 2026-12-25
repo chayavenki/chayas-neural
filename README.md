@@ -119,6 +119,28 @@ Cloud Run, Cloud Build, Secret Manager, Firestore, and SMS are not guaranteed to
 
 Cloud Run WebSockets reconnect when the 60-minute request limit is reached. Each approved app user can authorize their own Upstox account. The server keeps market-data streams and subscriptions isolated per app user; users still need their own valid Upstox authorization, and Upstox/API quotas and Cloud Run instance limits apply.
 
+## Secure Upstox automatic connection
+
+The app can request an Upstox access token automatically after the configured Chayas owner signs in. The owner still approves the request in Upstox; the app does not bypass the broker's approval or PIN. Other Chayas users must connect their own Upstox account through OAuth.
+
+Automatic linking is deliberately restricted to one exact owner mapping because Upstox's notifier identifies the broker account, not a Firebase session. Configure both values on the server:
+
+- `UPSTOX_OWNER_UID`: the Firebase UID of the one Chayas administrator account allowed to receive the automatic token.
+- `UPSTOX_USER_ID`: the exact Upstox `user_id` / UCC expected in the notifier payload and verified profile.
+
+Do not paste either value into source control or the browser. Configure them as Cloud Run environment variables (or local server environment variables). Example:
+
+```sh
+gcloud run services update chayas-neural \
+  --region asia-south1 \
+  --project YOUR_GCP_PROJECT_ID \
+  --update-env-vars UPSTOX_OWNER_UID=YOUR_FIREBASE_ADMIN_UID,UPSTOX_USER_ID=YOUR_UPSTOX_USER_ID
+```
+
+The notifier token is accepted only when its `client_id` matches the configured Upstox app and the verified Upstox profile `user_id` matches `UPSTOX_USER_ID`. It is encrypted with a key derived from `APP_SESSION_SECRET` before being stored in the server-only Firestore collection `upstoxAutoTokens`, under the configured Firebase UID. No plaintext broker token is stored in Firestore. Cloud Run's runtime service account therefore needs Firestore access. Expired or rejected tokens are discarded. If either owner binding is missing or mismatched, automatic linking stays disabled and normal Upstox OAuth remains available.
+
+The notifier endpoint is an unauthenticated broker callback by design; if `UPSTOX_NOTIFIER_TOKEN` is configured, the matching token must be included in the registered notifier URL. Never log or expose notifier access-token payloads.
+
 ## Gemini market assistant
 
 The Equity dashboard includes an optional Google Gemini assistant that explains the currently selected instrument's observed Upstox quote, recent candles, support/resistance measurements, and analysis-agent/model context. It is an explanatory tool only: it does not place broker orders or provide guaranteed predictions.
