@@ -216,3 +216,15 @@ test("broker candle adapter rejects invalid date ranges and malformed responses"
   }), /Valid instrument/);
   await assert.rejects(() => broker.getIntradayCandles(TOKEN, "NSE_INDEX|Nifty 50"), /malformed/);
 });
+
+
+test("positions and order-book adapters fail closed on missing or malformed data arrays", async () => {
+  const broker = createUpstoxLiveBroker({
+    fetchImpl: async () => ({
+      ok: true, status: 200,
+      json: async () => ({ status: "success", data: null }),
+    }),
+  });
+  await assert.rejects(() => broker.getPositions(TOKEN), /positions response is not an array/);
+  await assert.rejects(() => broker.getOrderBook(TOKEN), /order-book response is not an array/);
+});
