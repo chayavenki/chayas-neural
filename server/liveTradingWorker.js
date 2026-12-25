@@ -13,10 +13,10 @@ export function indiaSessionDateKey(now = Date.now()) {
   }).format(new Date(now));
 }
 
-export function calculateVerifiedSessionPnl({ ledger, brokerPositions, brokerOrders, sessionDate }) {
+export function calculateVerifiedSessionPnl({ ledger, brokerPositions, brokerOrders, brokerTrades, sessionDate }) {
   if (!ledger || ledger.sessionDate !== sessionDate || ledger.reconciled !== true
     || !Array.isArray(ledger.fills) || !Array.isArray(brokerPositions)
-    || !Array.isArray(brokerOrders)) {
+    || !Array.isArray(brokerOrders) || !Array.isArray(brokerTrades)) {
     return { verified: false, pnl: null, reason: "Session ledger or broker reconciliation is incomplete." };
   }
   const fillIds = new Set();
@@ -31,9 +31,19 @@ export function calculateVerifiedSessionPnl({ ledger, brokerPositions, brokerOrd
     realized += fill.realizedPnl;
     charges += fill.charges;
   }
-  const brokerFillIds = new Set(brokerOrders.flatMap((order) =>
-    Array.isArray(order.fills) ? order.fills.map((fill) => fill.trade_id).filter(Boolean) : []));
-  if ([...fillIds].some((id) => !brokerFillIds.has(id))) {
+  const orderIds = new Set(brokerOrders.map((order) => order?.order_id).filter(Boolean));
+  const brokerFillIds = new Set();
+  for (const trade of brokerTrades) {
+    if (!trade || typeof trade.trade_id !== "string" || !trade.trade_id
+      || brokerFillIds.has(trade.trade_id) || !orderIds.has(trade.order_id)
+      || !Number.isFinite(Number(trade.quantity)) || Number(trade.quantity) <= 0
+      || !Number.isFinite(Number(trade.average_price)) || Number(trade.average_price) <= 0
+      || !["BUY", "SELL"].includes(String(trade.transaction_type).toUpperCase())) {
+      return { verified: false, pnl: null, reason: "Broker trade book contains invalid, duplicate, or orphaned fills." };
+    }
+    brokerFillIds.add(trade.trade_id);
+  }
+  if (fillIds.size !== brokerFillIds.size || [...fillIds].some((id) => !brokerFillIds.has(id))) {
     return { verified: false, pnl: null, reason: "Local fill ledger does not reconcile to the broker order book." };
   }
   let unrealized = 0;
