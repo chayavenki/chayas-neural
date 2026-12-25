@@ -68,7 +68,6 @@ export function NeuralNetworkCore({
   totalLabeledTicks,
   openPositionsCount,
   paperBalance,
-  liveExecutionActive,
   marketGroup,
   engineLoops,
   feedStatus,
