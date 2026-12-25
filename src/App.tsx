@@ -1189,7 +1189,7 @@ function App() {
       } catch { /* Keep the last verified quote; never synthesize a replacement. */ }
     };
     setCommodityFuturesLoading(true);
-    void loadContracts().then(() => { if (!status?.upstoxConnected) void loadQuotes(); });
+    void loadContracts().then(() => { void loadQuotes(); });
     const quoteTimer = status?.upstoxConnected ? null : window.setInterval(loadQuotes, 15_000);
     const contractTimer = window.setInterval(() => { void loadContracts().then(() => { if (!status?.upstoxConnected) void loadQuotes(); }); }, 60_000);
     return () => { disposed = true; if (quoteTimer !== null) window.clearInterval(quoteTimer); window.clearInterval(contractTimer); };
@@ -1201,7 +1201,7 @@ function App() {
       setQuote(null);
       quoteRef.current = null;
     }
-    if (!status?.authenticated || status?.upstoxConnected) return;
+    if (!status?.authenticated) return;
     const controller = new AbortController();
     const loadQuote = () => api<{ quotes: Record<string, Quote> }>(
       `/api/quotes?keys=${encodeURIComponent(activeInstrument.instrumentKey)}`,
@@ -1220,10 +1220,10 @@ function App() {
       if (!controller.signal.aborted) setPageError(error instanceof Error ? error.message : "Could not load quote.");
     });
     void loadQuote();
-    const timer = window.setInterval(loadQuote, 15_000);
+    const timer = status?.upstoxConnected ? null : window.setInterval(loadQuote, 15_000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
     };
   }, [activeInstrument, status?.authenticated, status?.upstoxConnected]);
 
@@ -1232,7 +1232,7 @@ function App() {
       ...groupInstruments.equity.map((item) => item.instrumentKey),
       ...(groupInstruments[currentGroup] ?? []).slice(0, 15).map((item) => item.instrumentKey),
     ])];
-    if (!status?.authenticated || status?.upstoxConnected || visibleKeys.length === 0) return;
+    if (!status?.authenticated || visibleKeys.length === 0) return;
     const controller = new AbortController();
     const loadIndexQuotes = () => api<{ quotes: Record<string, Quote> }>(
       `/api/quotes?keys=${encodeURIComponent(visibleKeys.join(","))}`,
@@ -1244,10 +1244,10 @@ function App() {
       if (!controller.signal.aborted) setPageError(error instanceof Error ? error.message : "Could not load market quotes.");
     });
     void loadIndexQuotes();
-    const timer = window.setInterval(loadIndexQuotes, 15_000);
+    const timer = status?.upstoxConnected ? null : window.setInterval(loadIndexQuotes, 15_000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
     };
   }, [currentGroup, groupInstruments, status?.authenticated, status?.upstoxConnected]);
 
