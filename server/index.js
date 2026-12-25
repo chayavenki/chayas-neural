@@ -1043,13 +1043,41 @@ function hasAppAccess(request, response) {
   return true;
 }
 
-function upstoxLiveTradingIsApproved(upstoxConnected = false) {
+function getLiveTradingReadinessDiagnostics(upstoxConnected = false) {
   const registeredIp = process.env.UPSTOX_REGISTERED_STATIC_IP?.trim() ?? "";
   const runtimeEgressIp = process.env.UPSTOX_EGRESS_STATIC_IP?.trim() ?? "";
-  const legacyComplianceApproved = process.env.UPSTOX_LIVE_TRADING_ENABLED === "true"
-    && process.env.UPSTOX_ALGO_COMPLIANCE_APPROVED === "true"
-    && Boolean(registeredIp && runtimeEgressIp && registeredIp === runtimeEgressIp);
-  return legacyComplianceApproved && liveTradingReadiness(process.env, upstoxConnected).ready;
+  const reasons = [...liveTradingReadiness(process.env, upstoxConnected).reasons];
+  if (process.env.UPSTOX_LIVE_TRADING_ENABLED !== "true") {
+    reasons.push("UPSTOX_LIVE_TRADING_ENABLED must be true after broker and exchange approval.");
+  }
+  if (process.env.UPSTOX_ALGO_COMPLIANCE_APPROVED !== "true") {
+    reasons.push("UPSTOX_ALGO_COMPLIANCE_APPROVED must be confirmed by the deployment owner.");
+  }
+  if (!registeredIp || !runtimeEgressIp || registeredIp !== runtimeEgressIp) {
+    reasons.push("Registered Upstox IP and runtime egress IP must be present and identical.");
+  }
+  return {
+    ready: reasons.length === 0,
+    reasons,
+    checks: {
+      upstoxConnected,
+      liveTradingEnabled: process.env.LIVE_TRADING_ENABLED === "true",
+      serverWorkerValidated: process.env.LIVE_TRADING_SERVER_WORKER_READY === "true",
+      automationEnabled: process.env.LIVE_TRADING_AUTOMATION_ENABLED === "true",
+      upstoxLiveTradingEnabled: process.env.UPSTOX_LIVE_TRADING_ENABLED === "true",
+      algoComplianceApproved: process.env.UPSTOX_ALGO_COMPLIANCE_APPROVED === "true",
+      staticIpVerified: process.env.UPSTOX_STATIC_IP_VERIFIED === "true",
+      staticIpMatches: Boolean(registeredIp && runtimeEgressIp && registeredIp === runtimeEgressIp),
+      reconciliationWorkerEnabled: process.env.LIVE_TRADING_RECONCILIATION_WORKER_ENABLED === "true",
+      strategyCycleEnabled: process.env.LIVE_TRADING_STRATEGY_CYCLE_ENABLED === "true",
+      exitCycleEnabled: process.env.LIVE_TRADING_EXIT_CYCLE_ENABLED === "true",
+      orderExecutionEnabled: process.env.LIVE_TRADING_ORDER_EXECUTION_ENABLED === "true",
+    },
+  };
+}
+
+function upstoxLiveTradingIsApproved(upstoxConnected = false) {
+  return getLiveTradingReadinessDiagnostics(upstoxConnected).ready;
 }
 
 function sessionBrokerSettingsId(session) {
@@ -2839,7 +2867,9 @@ async function serveApi(request, response, url) {
     if (!hasAppAccess(request, response)) return;
     const session = getAppSession(request);
     if (!session) return sendJson(response, 401, { error: "Sign in again before changing live-trading settings." });
-    const available = upstoxLiveTradingIsApproved(Boolean(resolveSessionUpstoxToken(request, response, session)));
+    const upstoxConnected = Boolean(resolveSessionUpstoxToken(request, response, session));
+    const readiness = getLiveTradingReadinessDiagnostics(upstoxConnected);
+    const available = readiness.ready;
     const document = firestore().collection("brokerSettings").doc(sessionBrokerSettingsId(session));
     if (request.method === "GET") {
       try {
@@ -2849,7 +2879,7 @@ async function serveApi(request, response, url) {
           && settings?.liveAlgoEnabled === true
           && Number(settings?.sessionExpiresAt) === Number(session.expiresAt)
           && Number(session.expiresAt) > Date.now();
-        return sendJson(response, 200, { available, enabled, mode: enabled ? "live" : "paper" });
+        return sendJson(response, 200, { available, enabled, mode: enabled ? "live" : "paper", readiness });
       } catch (error) {
         console.error("Could not read per-session Upstox live settings:", error.message);
         return sendJson(response, 503, { error: "Could not verify live-trading authorization. Paper mode remains active." });
