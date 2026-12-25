@@ -3131,9 +3131,10 @@ function Stat({ label, value }: { label: string; value: string }) {
 function OptionLegCell({ leg, format }: { leg: OptionLeg | null; format: (value: number | null, compact?: boolean) => string }) {
   if (!leg) return <span>—</span>;
   return <span className="chain-option-value">
-    {leg.ltp === null ? "—" : `₹${format(leg.ltp)}`}
-    <small>Δ {format(leg.delta)} · Γ {format(leg.gamma)} · Θ {format(leg.theta)} · ν {format(leg.vega)}</small>
-    <small>Bid {format(leg.bid)} / Ask {format(leg.ask)} · IV {format(leg.iv)}</small>
+    <b>{leg.ltp === null ? "—" : `₹${format(leg.ltp)}`}</b>
+    <small>OI {format(leg.oi, true)} · Vol {format(leg.volume, true)} · IV {format(leg.iv)}</small>
+    <small>Bid {format(leg.bid)} / Ask {format(leg.ask)}</small>
+    <details><summary>Greeks</summary><small>Δ {format(leg.delta)} · Γ {format(leg.gamma)} · Θ {format(leg.theta)} · Vega {format(leg.vega)}</small></details>
   </span>;
 }
 
@@ -3459,18 +3460,22 @@ function OptionChainModal({
   onExpiryChange: (expiry: string) => void;
   onClose: () => void;
 }) {
-  const visibleRows = price === null ? rows : rows.filter((row) => Math.abs(row.strike - price) <= 500);
+  const sortedRows = [...rows].sort((left, right) => left.strike - right.strike);
+  const nearestIndex = price !== null && sortedRows.length
+    ? sortedRows.reduce((nearest, row, index) => Math.abs(row.strike - price) < Math.abs(sortedRows[nearest].strike - price) ? index : nearest, 0)
+    : Math.floor(sortedRows.length / 2);
+  const visibleRows = sortedRows.slice(Math.max(0, nearestIndex - 10), Math.min(sortedRows.length, nearestIndex + 11));
   const value = (number: number | null, compact = false) => number === null ? "—" : compact ? fmtCompact(number) : fmtPrice(number);
   const atTheMoneyStrike = visibleRows.length > 0 && price !== null
     ? visibleRows.reduce((nearest, item) => Math.abs(item.strike - price) < Math.abs(nearest.strike - price) ? item : nearest).strike
     : null;
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal option-modal" role="dialog" aria-modal="true" aria-labelledby="chain-title">
-    <div className="modal-head"><div><h2 id="chain-title">Upstox option chain · {instrument.symbol}</h2><p>Provider strikes within ±₹500 of the latest underlying quote.</p></div><button className="icon-button" onClick={onClose} aria-label="Close option chain">×</button></div>
-    <div className="chain-controls"><label>Expiry<select value={expiry} onChange={(event) => onExpiryChange(event.target.value)}>{expiries.map((date) => <option value={date} key={date}>{date}</option>)}</select></label><span>Underlying <b>{price === null ? "—" : `₹${fmtPrice(price)}`}</b></span></div>
+    <div className="modal-head"><div><h2 id="chain-title">{instrument.symbol} option chain</h2><p>Calls on the left · puts on the right · nearest 21 strikes around ATM.</p></div><button className="icon-button" onClick={onClose} aria-label="Close option chain">×</button></div>
+    <div className="chain-controls"><label>Expiry<select value={expiry} onChange={(event) => onExpiryChange(event.target.value)}>{expiries.map((date) => <option value={date} key={date}>{date}</option>)}</select></label><span>Spot <b>{price === null ? "—" : `₹${fmtPrice(price)}`}</b></span><span>{rows.length} strikes</span></div>
     {error && <div className="page-error">{error}</div>}
-    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels"><span>CALL OI</span><span>CALL LTP / GREEKS</span><span>STRIKE</span><span>PUT LTP / GREEKS</span><span>PUT OI</span></div>{visibleRows.map((row) => <div className={`chain-row ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><span>{value(row.call?.oi ?? null, true)}</span><OptionLegCell leg={row.call} format={value} /><b>{fmtPrice(row.strike)}</b><OptionLegCell leg={row.put} format={value} /><span>{value(row.put?.oi ?? null, true)}</span></div>)}</div>}
-    {!loading && !error && visibleRows.length === 0 && <div className="chart-empty">No provider strikes are available in this range. The selected underlying may not support this option-chain endpoint.</div>}
-    <div className="modal-foot">Greeks and market depth appear only when returned by the Upstox option-chain API. This is data display, not a trade recommendation.</div>
+    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels chain-three"><span>CALLS · LTP / OI / IV</span><span>STRIKE</span><span>PUTS · LTP / OI / IV</span></div>{visibleRows.map((row) => <div className={`chain-row chain-three ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><OptionLegCell leg={row.call} format={value} /><b>{fmtPrice(row.strike)}</b><OptionLegCell leg={row.put} format={value} /></div>)}</div>}
+    {!loading && !error && visibleRows.length === 0 && <div className="chart-empty">No option strikes are available for this underlying and expiry.</div>}
+    <div className="modal-foot">Market data only. Greeks, bid/ask depth and IV are shown when Upstox provides them; this is not a trade recommendation.</div>
   </section></div>;
 }
 
