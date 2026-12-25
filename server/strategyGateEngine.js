@@ -126,10 +126,16 @@ export function evaluateStrategyGates(input, now = Date.now()) {
     return { qualified: false, group: null, side: null, gates: [gate("REQUEST", false, "Unsupported market group or direction.")], reasons: ["Unsupported market group or direction."] };
   }
   const quote = input.quote ?? {};
-  const quoteAge = now - quote.receivedAt;
-  const quoteFresh = finite(quote.receivedAt) && quoteAge >= 0 && quoteAge <= 60_000
-    && finite(quote.lastPrice) && quote.lastPrice > 0;
-  const quoteGate = gate("QUOTE_FRESHNESS", quoteFresh, "Quote missing, malformed, future-dated or older than 60 seconds.");
+  const isFreshQuote = (value, maxAgeMs) => {
+    if (!value || !finite(value.receivedAt) || now - value.receivedAt < 0 || now - value.receivedAt > 60_000
+      || !finite(value.lastPrice) || value.lastPrice <= 0 || !finite(value.lastTradeTime)) return false;
+    const tradeAge = now - value.lastTradeTime;
+    return tradeAge >= 0 && tradeAge <= maxAgeMs;
+  };
+  const quoteFresh = isFreshQuote(quote, 60_000);
+  const quoteGate = gate("QUOTE_FRESHNESS", quoteFresh, "Option quote or last-trade timestamp is missing, stale, malformed or future-dated.");
+  const underlyingQuote = input.underlyingQuote ?? quote;
+  const underlyingFresh = isFreshQuote(underlyingQuote, 120_000);
   const oiGate = gate("OI_VOLUME", finite(quote.openInterest) && finite(quote.previousOpenInterest)
     && finite(quote.volume) && quote.openInterest > 0 && quote.previousOpenInterest > 0
     && quote.openInterest !== quote.previousOpenInterest && quote.volume > 0,
@@ -137,7 +143,7 @@ export function evaluateStrategyGates(input, now = Date.now()) {
   const intraday = validCandles(input.candles, 30, 10 * 60_000, now);
   const underlyingPrice = input.underlyingPrice;
   const ict = evaluateIct(intraday, underlyingPrice);
-  const ictGate = gate("ICT_STRUCTURE", quoteFresh && ict.pass && ict.bias === side, ict.reason);
+  const ictGate = gate("ICT_STRUCTURE", underlyingFresh && ict.pass && ict.bias === side, underlyingFresh ? ict.reason : "Underlying quote or last-trade timestamp is stale or unavailable.");
   const istDayKey = (time) => new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(new Date(time));
