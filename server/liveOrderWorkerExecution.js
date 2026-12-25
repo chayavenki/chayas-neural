@@ -78,10 +78,19 @@ export async function executeGuardedLiveIndexCandidate({
   const transactionType = "BUY";
   const orderType = "MARKET";
   const product = "I";
+  const registeredIp = typeof env.UPSTOX_REGISTERED_STATIC_IP === "string" ? env.UPSTOX_REGISTERED_STATIC_IP.trim() : "";
+  const egressIp = typeof env.UPSTOX_EGRESS_STATIC_IP === "string" ? env.UPSTOX_EGRESS_STATIC_IP.trim() : "";
+  const deploymentApproved = env.UPSTOX_LIVE_TRADING_ENABLED === "true"
+    && env.UPSTOX_ALGO_COMPLIANCE_APPROVED === "true"
+    && env.UPSTOX_STATIC_IP_VERIFIED === "true"
+    && Boolean(registeredIp && egressIp && registeredIp === egressIp);
   const readiness = readinessEvaluator(env, true);
+  const effectiveReadiness = deploymentApproved ? readiness : {
+    ready: false, reasons: ["Upstox algo approval and registered static-IP routing are not verified."],
+  };
   const policyDecision = policyEvaluator({
     settings: { enabled: true, mode: "AUTO" },
-    readiness, instrument, quote: candidate.optionQuote,
+    readiness: effectiveReadiness, instrument, quote: candidate.optionQuote,
     funds, positions, dailyPnl, dailyPnlVerified,
     transactionType, orderType, product, quantity, now: currentTime, env,
   });
@@ -103,7 +112,7 @@ export async function executeGuardedLiveIndexCandidate({
     instrumentKey: instrument.instrument_key, transactionType, orderType, product, quantity,
     tag: ids.brokerTag, brokerTag: ids.brokerTag,
     positionId: ids.positionId, positionEffect: "ENTRY",
-    cycleId, indexSymbol: candidate.symbol,
+    cycleId, sessionDate, indexSymbol: candidate.symbol,
     status: "SUBMITTING", sessionExpiresAt: authorization.sessionExpiresAt,
     createdAt: currentTime, updatedAt: currentTime,
     workerId, fencingToken,
@@ -149,7 +158,9 @@ export async function executeGuardedLiveIndexCandidate({
     db, uid, workerId, fencingToken, intentRef, update, now: now(),
   });
   return {
-    status: classification.status, orderSent: classification.status === "UNKNOWN",
+    status: classification.status,
+    orderSent: classification.status === "REJECTED" ? false : null,
+    submissionAttempted: true,
     requestId: ids.requestId, reason: classification.message,
   };
 }
