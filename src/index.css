@@ -1,1 +1,24 @@
 @import "tailwindcss";
+
+
+/* All-contract option selection analysis */
+.option-analysis-panel{margin:14px 0;padding:14px;border:1px solid rgba(130,160,210,.2);border-radius:14px;background:rgba(10,18,32,.48)}
+.option-analysis-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.option-analysis-head>div{display:grid;gap:4px}
+.option-analysis-head b{font-size:13px;letter-spacing:.04em}
+.option-analysis-head small,.option-ranking-contract small,.option-ranking-score small,.option-ranking-evidence small{color:var(--muted,#91a0b8);font-size:11px}
+.option-analysis-head>span{font-size:10px;letter-spacing:.08em;color:#8fb5ff}
+.option-ranking-list{display:grid;gap:7px;max-height:420px;overflow:auto}
+.option-ranking-row{display:grid;grid-template-columns:34px minmax(120px,1fr) 62px minmax(180px,1.1fr) minmax(200px,1.5fr) auto;align-items:center;gap:10px;padding:9px 10px;border:1px solid rgba(130,160,210,.13);border-radius:10px;background:rgba(255,255,255,.025)}
+.option-ranking-rank{font-size:11px;color:var(--muted,#91a0b8);font-weight:700}
+.option-ranking-contract,.option-ranking-score,.option-ranking-evidence{display:grid;gap:3px;min-width:0}
+.option-ranking-contract b{font-size:12px}
+.option-ranking-score b{font-size:16px;color:#a9c8ff;font-variant-numeric:tabular-nums}
+.option-ranking-score small{font-size:9px}
+.option-ranking-greeks{display:flex;flex-wrap:wrap;gap:5px}
+.option-ranking-greeks span{font-size:10px;color:#c5d2e6;padding:3px 5px;border-radius:5px;background:rgba(125,155,205,.1);font-variant-numeric:tabular-nums}
+.option-ranking-evidence small{line-height:1.45;overflow-wrap:anywhere}
+.option-ranking-evidence b{font-size:10px;color:#a9c8ff}
+.option-analysis-note{margin:10px 0 0;color:var(--muted,#91a0b8);font-size:10px;line-height:1.5}
+@media(max-width:900px){.option-ranking-row{grid-template-columns:28px minmax(100px,1fr) 54px minmax(140px,1fr)}.option-ranking-evidence{grid-column:2/-1}.option-ranking-row>.text-button{grid-column:4;justify-self:end}}
+@media(max-width:560px){.option-analysis-panel{padding:10px}.option-ranking-row{grid-template-columns:24px minmax(90px,1fr) 48px;gap:7px}.option-ranking-greeks,.option-ranking-evidence{grid-column:2/-1}.option-ranking-row>.text-button{grid-column:2/-1;justify-self:start}.option-ranking-head{align-items:flex-start}}

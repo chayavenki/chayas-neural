@@ -31,6 +31,7 @@ import {
   type AppUserRecord,
 } from "./firebase";
 import { LiveTickModels } from "./models/liveTickModels";
+import { rankAllOptionContracts } from "./agents/optionSelectionEngine";
 import {
   MarketAgentCoordinator,
   type AgentAnalysis,
@@ -3539,7 +3540,20 @@ function OptionChainModal({
 }) {
   const [selectedOption, setSelectedOption] = useState<{ key: string; label: string } | null>(null);
   const [optionCandles, setOptionCandles] = useState<Candle[]>([]);
+  const [underlyingCandles, setUnderlyingCandles] = useState<Candle[]>([]);
+  const [underlyingHistoryLoading, setUnderlyingHistoryLoading] = useState(false);
   const [optionHistoryLoading, setOptionHistoryLoading] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setUnderlyingHistoryLoading(true);
+    const params = new URLSearchParams({ instrumentKey: instrument.instrumentKey, timeframe: "5m" });
+    void api<{ candles: Candle[] }>(`/api/candles?${params}`, { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setUnderlyingCandles(Array.isArray(result.candles) ? result.candles.slice(-80) : []); })
+      .catch(() => { if (!controller.signal.aborted) setUnderlyingCandles([]); })
+      .finally(() => { if (!controller.signal.aborted) setUnderlyingHistoryLoading(false); });
+    return () => controller.abort();
+  }, [instrument.instrumentKey]);
+
   useEffect(() => {
     if (!selectedOption) { setOptionCandles([]); return; }
     const controller = new AbortController();
@@ -3552,6 +3566,7 @@ function OptionChainModal({
   }, [selectedOption?.key]);
   const optionPoints = optionCandles.length < 2 ? "" : (() => { const values = optionCandles.map((item) => item.close); const min = Math.min(...values); const range = Math.max(Math.max(...values) - min, 1e-6); return values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(1)},${(90 - (value - min) / range * 80).toFixed(1)}`).join(" "); })();
   const sortedRows = [...rows].sort((left, right) => left.strike - right.strike);
+  const rankedContracts = useMemo(() => rankAllOptionContracts(rows, underlyingCandles), [rows, underlyingCandles]);
   const nearestIndex = price !== null && sortedRows.length
     ? sortedRows.reduce((nearest, row, index) => Math.abs(row.strike - price) < Math.abs(sortedRows[nearest].strike - price) ? index : nearest, 0)
     : Math.floor(sortedRows.length / 2);
@@ -3566,6 +3581,7 @@ function OptionChainModal({
     {error && <div className="page-error">{error}</div>}
     {selectedOption && <section className="option-history-panel"><div className="option-history-head"><b>{selectedOption.label} · 5-minute price history</b><span>{optionCandles.length ? `₹${fmtPrice(optionCandles[optionCandles.length - 1].close)}` : optionHistoryLoading ? "Loading…" : "History unavailable"}</span></div>{optionHistoryLoading ? <div className="chart-empty">Loading selected option candles…</div> : optionCandles.length < 2 ? <div className="chart-empty">Not enough historical candles are available for this contract yet.</div> : <svg className="option-history-chart" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${selectedOption.label} historical option prices`}><polyline points={optionPoints} fill="none" stroke="#8db1ff" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /></svg>}</section>}
 
+    {!loading && !error && <section className="option-analysis-panel"><div className="option-analysis-head"><div><b>Greeks + Technical Price-Action Ranking</b><small>{rankedContracts.length} eligible CE/PE contracts · all strikes in this expiry · no top-five cap</small></div><span>{underlyingHistoryLoading ? "UNDERLYING HISTORY…" : underlyingCandles.length >= 30 ? "TECHNICALS LIVE" : "GREEKS ONLY"}</span></div>{rankedContracts.length === 0 ? <div className="chart-empty">No contracts have complete provider Greeks and a valid premium yet. The engine does not invent missing Delta, Gamma, Theta, Vega or IV values.</div> : <div className="option-ranking-list">{rankedContracts.map((contract, index) => <article className="option-ranking-row" key={contract.instrumentKey}><div className="option-ranking-rank">#{index + 1}</div><div className="option-ranking-contract"><b>{instrument.symbol} {fmtPrice(contract.strike)} {contract.side}</b><small>{contract.expiry} · ₹{fmtPrice(contract.ltp)} · {contract.direction}</small></div><div className="option-ranking-score"><b>{contract.score.toFixed(1)}</b><small>Score / 100</small></div><div className="option-ranking-greeks"><span>Δ {contract.delta.toFixed(2)}</span><span>Γ {contract.gamma.toFixed(4)}</span><span>Θ {contract.theta.toFixed(2)}</span><span>V {contract.vega.toFixed(2)}</span><span>IV {contract.iv.toFixed(1)}%</span></div><div className="option-ranking-evidence"><b>{contract.technicalAvailable ? `Technical ${contract.technicalScore?.toFixed(0)}/100` : "Technical history unavailable"}</b><small>{contract.reasons.join(" · ")}</small></div><button type="button" className="text-button" onClick={() => setSelectedOption({ key: contract.instrumentKey, label: `${instrument.symbol} ${fmtPrice(contract.strike)} ${contract.side}` })}>View chart</button></article>)}</div>}<p className="option-analysis-note">Ranking is informational, not an order or trade instruction. Technical scoring uses the underlying’s 5-minute EMA trend, RSI, breakout structure and volume expansion; Greeks are provider-supplied by Upstox.</p></section>}
     {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels chain-three"><span>CALLS · LTP / OI / IV</span><span>STRIKE</span><span>PUTS · LTP / OI / IV</span></div>{visibleRows.map((row) => <div className={`chain-row chain-three ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><button type="button" className="chain-contract-select" title="Show call price history" onClick={() => row.call && setSelectedOption({ key: row.call.instrumentKey, label: `${instrument.symbol} ${fmtPrice(row.strike)} CE` })}><OptionLegCell leg={row.call} format={value} /></button><b>{fmtPrice(row.strike)}</b><button type="button" className="chain-contract-select" title="Show put price history" onClick={() => row.put && setSelectedOption({ key: row.put.instrumentKey, label: `${instrument.symbol} ${fmtPrice(row.strike)} PE` })}><OptionLegCell leg={row.put} format={value} /></button></div>)}</div>}
     {!loading && !error && visibleRows.length === 0 && <div className="chart-empty">No option strikes are available for this underlying and expiry.</div>}
     <div className="modal-foot">Market data only. Greeks, bid/ask depth and IV are shown when Upstox provides them; this is not a trade recommendation.</div>
