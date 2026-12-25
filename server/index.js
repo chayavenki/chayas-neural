@@ -12,6 +12,7 @@ import { createMarketStreamManager } from "./marketStreams.js";
 import { createPortfolioStreamManager } from "./portfolioStreams.js";
 import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
+import { liveTradingReadiness } from "./liveTradingPolicy.js";
 import { evaluateStrategyGates, rankOptionCandidates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
 import {
@@ -1035,12 +1036,13 @@ function hasAppAccess(request, response) {
   return true;
 }
 
-function upstoxLiveTradingIsApproved() {
+function upstoxLiveTradingIsApproved(upstoxConnected = false) {
   const registeredIp = process.env.UPSTOX_REGISTERED_STATIC_IP?.trim() ?? "";
   const runtimeEgressIp = process.env.UPSTOX_EGRESS_STATIC_IP?.trim() ?? "";
-  return process.env.UPSTOX_LIVE_TRADING_ENABLED === "true"
+  const legacyComplianceApproved = process.env.UPSTOX_LIVE_TRADING_ENABLED === "true"
     && process.env.UPSTOX_ALGO_COMPLIANCE_APPROVED === "true"
     && Boolean(registeredIp && runtimeEgressIp && registeredIp === runtimeEgressIp);
+  return legacyComplianceApproved && liveTradingReadiness(process.env, upstoxConnected).ready;
 }
 
 function sessionBrokerSettingsId(session) {
@@ -2825,7 +2827,7 @@ async function serveApi(request, response, url) {
     if (!hasAppAccess(request, response)) return;
     const session = getAppSession(request);
     if (!session) return sendJson(response, 401, { error: "Sign in again before changing live-trading settings." });
-    const available = upstoxLiveTradingIsApproved();
+    const available = upstoxLiveTradingIsApproved(Boolean(resolveSessionUpstoxToken(request, response, session)));
     const document = firestore().collection("brokerSettings").doc(sessionBrokerSettingsId(session));
     if (request.method === "GET") {
       try {
