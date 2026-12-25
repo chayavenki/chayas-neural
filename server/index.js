@@ -18,6 +18,7 @@ import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, createLiveTra
 import { createAuthorizedSessionReconciliationProcessor } from "./liveSessionReconciliationWorker.js";
 import { createLiveIndexStrategyRuntime } from "./liveIndexStrategyRuntime.js";
 import { createLiveIndexExitRuntime } from "./liveIndexExitRuntime.js";
+import { createLiveMarketCalendar } from "./liveMarketCalendar.js";
 import { buildUpstoxV3MarketOrder, classifyUpstoxSubmission, liveOrderFingerprint, liveOrderIntentId, normalizeLiveOrderRequestId } from "./liveOrderExecution.js";
 import { evaluateStrategyGates, rankOptionCandidates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
@@ -3367,14 +3368,16 @@ server.listen(port, "0.0.0.0", () => {
   if (reconciliationWorkerEnabled || strategyCycleEnabled || exitCycleEnabled) {
     try {
       const db = firestore();
+      const loadMarketCalendar = createLiveMarketCalendar({ broker: upstoxLiveBroker });
       const runExitCycle = exitCycleEnabled ? createLiveIndexExitRuntime({
-        db, broker: upstoxLiveBroker,
+        db, broker: upstoxLiveBroker, loadMarketCalendar,
         executeLiveOrders: process.env.LIVE_TRADING_ORDER_EXECUTION_ENABLED === "true",
       }) : null;
       const runStrategyCycle = strategyCycleEnabled ? createLiveIndexStrategyRuntime({
         db,
         broker: upstoxLiveBroker,
         fetchInstrumentMaster,
+        loadMarketCalendar,
         maxLots: Number(process.env.LIVE_TRADING_MAX_LOTS) || 1,
         maxOrderValue: Number(process.env.LIVE_TRADING_MAX_ORDER_VALUE_INR) || 10_000,
         maxOpenPositions: Number(process.env.LIVE_TRADING_MAX_OPEN_POSITIONS) || 1,
