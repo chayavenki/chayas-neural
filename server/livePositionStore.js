@@ -18,9 +18,17 @@ export function reduceLivePosition(position, event) {
     averageEntryPrice: null,
     realizedPnl: 0,
     appliedEventIds: [],
+    appliedBrokerTradeIds: [],
   };
-  if (current.appliedEventIds?.includes(event.eventId)) return { position: current, duplicate: true };
-  const next = { ...current, appliedEventIds: [...(current.appliedEventIds ?? []), event.eventId] };
+  if (current.appliedEventIds?.includes(event.eventId)
+    || (event.brokerTradeId && current.appliedBrokerTradeIds?.includes(event.brokerTradeId))) {
+    return { position: current, duplicate: true };
+  }
+  const next = {
+    ...current,
+    appliedEventIds: [...(current.appliedEventIds ?? []), event.eventId],
+    appliedBrokerTradeIds: [...(current.appliedBrokerTradeIds ?? [])],
+  };
 
   if (event.type === "ENTRY_FILL") {
     if (current.status !== "PENDING_ENTRY" && current.status !== "OPEN") {
@@ -36,10 +44,11 @@ export function reduceLivePosition(position, event) {
     next.averageEntryPrice = next.entryNotional / next.entryQuantity;
     next.status = "OPEN";
     next.lastEntryTradeId = event.brokerTradeId;
+    next.appliedBrokerTradeIds.push(event.brokerTradeId);
   }
 
   if (event.type === "EXIT_REQUESTED") {
-    if (current.status !== "OPEN" && current.status !== "EXIT_PENDING") {
+    if (current.status !== "OPEN") {
       throw new Error("An exit can only be requested for an open position.");
     }
     if (!finitePositive(event.quantity) || Number(event.quantity) > Number(current.quantity)) {
@@ -72,6 +81,7 @@ export function reduceLivePosition(position, event) {
     next.status = next.quantity === 0 ? "CLOSED" : next.pendingExitQuantity > 0 ? "EXIT_PENDING" : "OPEN";
     if (next.status === "CLOSED") next.closedAt = Number(event.occurredAt) || Date.now();
     next.lastExitTradeId = event.brokerTradeId;
+    next.appliedBrokerTradeIds.push(event.brokerTradeId);
   }
 
   return { position: next, duplicate: false };
@@ -89,8 +99,9 @@ export async function persistLivePositionEvent({
     throw new Error("A stable eventId is required for every position event.");
   }
   const leaseRef = db.collection("liveTradingWorkerLeases").doc(uid);
-  const positionRef = db.collection("liveTradingPositions").doc(positionId);
-  const eventRef = db.collection("liveTradingPositions").doc(positionId)
+  const scopedPositionId = `${uid}__${positionId}`;
+  const positionRef = db.collection("liveTradingPositions").doc(scopedPositionId);
+  const eventRef = db.collection("liveTradingPositions").doc(scopedPositionId)
     .collection("events").doc(event.eventId);
   return db.runTransaction(async (tx) => {
     const [leaseSnap, eventSnap, positionSnap] = await Promise.all([
@@ -107,11 +118,12 @@ export async function persistLivePositionEvent({
         ...reduced.position,
         uid,
         positionId,
+        scopedPositionId,
         updatedAt: now(),
         lastWorkerId: workerId,
         lastFencingToken: fencingToken,
       });
-      tx.create(eventRef, { ...event, uid, positionId, appliedAt: now(), workerId, fencingToken });
+      tx.create(eventRef, { ...event, uid, positionId, scopedPositionId, appliedAt: now(), workerId, fencingToken });
     }
     return { duplicate: reduced.duplicate, position: reduced.position };
   });
