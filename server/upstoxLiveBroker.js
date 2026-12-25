@@ -93,9 +93,9 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
     requireToken(token);
     if (typeof instrumentKey !== "string" || !instrumentKey.trim()
       || !["minutes", "hours", "days", "weeks", "months"].includes(unit)
-      || !/^\\d+$/.test(String(interval))
-      || !/^\\d{4}-\\d{2}-\\d{2}$/.test(String(fromDate ?? ""))
-      || !/^\\d{4}-\\d{2}-\\d{2}$/.test(String(toDate ?? ""))) {
+      || !/^\d+$/.test(String(interval))
+      || !/^\d{4}-\d{2}-\d{2}$/.test(String(fromDate ?? ""))
+      || !/^\d{4}-\d{2}-\d{2}$/.test(String(toDate ?? ""))) {
       throw new TypeError("Valid instrument, candle interval, and ISO date range are required.");
     }
     const path = `/v3/historical-candle/${encodeURIComponent(instrumentKey.trim())}/${unit}/${interval}/${toDate}/${fromDate}`;
@@ -107,7 +107,7 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
   async function getIntradayCandles(token, instrumentKey, { unit = "minutes", interval = "5" } = {}) {
     requireToken(token);
     if (typeof instrumentKey !== "string" || !instrumentKey.trim()
-      || !["minutes", "hours"].includes(unit) || !/^\\d+$/.test(String(interval))) {
+      || !["minutes", "hours"].includes(unit) || !/^\d+$/.test(String(interval))) {
       throw new TypeError("Valid instrument and intraday candle interval are required.");
     }
     const path = `/v3/historical-candle/intraday/${encodeURIComponent(instrumentKey.trim())}/${unit}/${interval}`;
