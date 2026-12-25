@@ -13,18 +13,22 @@ function indiaDateKey(time) {
  * reserved before the broker call; exit-only authorization is sufficient.
  */
 export function createLiveIndexExitRuntime({
-  db, broker, executeLiveOrders = false, env = process.env, now = () => Date.now(),
+  db, broker, loadMarketCalendar, executeLiveOrders = false, env = process.env, now = () => Date.now(),
 }) {
   if (!db || !broker || typeof broker.getMarketQuotes !== "function"
-    || typeof broker.getPositions !== "function") {
-    throw new TypeError("Firestore and authenticated Upstox quote/position adapters are required.");
+    || typeof broker.getPositions !== "function" || typeof loadMarketCalendar !== "function") {
+    throw new TypeError("Firestore, authenticated Upstox quote/position adapters, and verified market calendar are required.");
   }
   return async function runExitCycle({ uid, workerId, fencingToken, token, authorization, assertLease }) {
     const cycleNow = now();
     if (authorization?.liveExitEnabled !== true) return { status: "EXIT_NOT_AUTHORIZED", decisions: [] };
-    if (!marketSessionOpen(cycleNow)) return { status: "MARKET_CLOSED", decisions: [] };
     await assertLease();
     try {
+      const calendar = await loadMarketCalendar({ token });
+      if (calendar?.verified !== true || !Array.isArray(calendar.holidays)) {
+        return { status: "BLOCKED", decisions: [], reason: "Verified Upstox market holiday calendar is unavailable." };
+      }
+      if (!marketSessionOpen(cycleNow, null, calendar.holidays)) return { status: "MARKET_CLOSED", decisions: [] };
       const positionSnapshot = await db.collection("liveTradingPositions")
         .where("uid", "==", uid).limit(100).get();
       const positions = positionSnapshot.docs
@@ -42,7 +46,10 @@ export function createLiveIndexExitRuntime({
       const decisions = [];
       for (const position of positions) {
         const quote = quotes[position.contract.instrumentKey] ?? null;
-        const decision = evaluateLiveIndexPositionExit({ position, quote, now: cycleNow });
+        const exchangeOpen = marketSessionOpen(cycleNow, position.contract.segment, calendar.holidays);
+        const decision = exchangeOpen
+          ? evaluateLiveIndexPositionExit({ position, quote, now: cycleNow })
+          : { action: "HOLD", reason: "The position's derivatives exchange is closed." };
         let execution = null;
         if (decision.action === "EXIT" && executeLiveOrders) {
           await assertLease();
@@ -53,6 +60,7 @@ export function createLiveIndexExitRuntime({
             quote, brokerPositions,
             dailyPnl: null, dailyPnlVerified: false,
             executeEnabled: true, env, now, assertLease,
+            marketHolidays: calendar.holidays, marketCalendarVerified: true,
           });
         } else if (decision.action === "EXIT") {
           execution = { status: "DISABLED", orderSent: false, reason: "Worker order execution is disabled." };
