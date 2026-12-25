@@ -62,7 +62,7 @@ function evaluateDailyTrend(candles, side) {
 
 function expiryTime(expiry, group) {
   if (typeof expiry !== "string" || !expiry) return Number.NaN;
-  const dateOnly = /^(\\d{4}-\\d{2}-\\d{2})$/.exec(expiry);
+  const dateOnly = /^(\d{4}-\d{2}-\d{2})$/.exec(expiry);
   if (!dateOnly) return Date.parse(expiry);
   const month = Number(expiry.slice(5, 7));
   const close = group === "commodity"
