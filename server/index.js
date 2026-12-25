@@ -920,11 +920,19 @@ async function getInstrumentCatalog(group, query = "") {
   const now = Date.now();
   if (group === "equity") {
     return indexAliases.map((alias) => {
-      const symbolCandidates = new Set(alias.symbols.map(normalizeIndexAlias));
-      const nameCandidates = new Set(alias.names.map(normalizeIndexAlias));
-      const item = rows.find((row) => String(row.instrument_type ?? "").toUpperCase() === "INDEX"
-        && (symbolCandidates.has(normalizeIndexAlias(row.trading_symbol))
-          || nameCandidates.has(normalizeIndexAlias(row.name))));
+      const candidates = new Set([...alias.symbols, ...alias.names, alias.symbol].map(normalizeIndexAlias));
+      const item = rows.find((row) => {
+        const instrumentType = String(row.instrument_type ?? "").toUpperCase();
+        const segment = String(row.segment ?? "").toUpperCase();
+        const key = normalizeIndexAlias(row.instrument_key);
+        const isIndex = instrumentType === "INDEX" || segment.includes("INDEX") || key.includes("INDEX");
+        if (!isIndex) return false;
+        const identifiers = [row.trading_symbol, row.name, row.short_name, row.instrument_key]
+          .map(normalizeIndexAlias)
+          .filter(Boolean);
+        return identifiers.some((value) => candidates.has(value)
+          || [...candidates].some((candidate) => candidate.length >= 6 && value.endsWith(candidate)));
+      });
       return item ? normalizeInstrument(item, "equity") : null;
     }).filter(Boolean);
   }
