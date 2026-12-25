@@ -65,6 +65,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Protective exit execution uses a separate `liveExitEnabled` account authorization and runs before entry candidate evaluation. It atomically writes `EXIT_REQUESTED` plus a durable SELL intent, marks the position EXIT_PENDING, and relies on the same broker-tag/fill reconciliation path for partial fills, cancellation, and closure. SELL risk checks still require a fresh matching option quote and broker-confirmed long quantity; daily P&L verification is required for new BUY entries but not for a risk-reducing SELL close.
 
+- Worker order submission now calls Upstox `GET /v2/user/ip` immediately before creating/submitting an order and requires the broker-reported primary IP to match the configured egress/registered IP. It also supports Upstox's documented masked-IP response format by matching the visible prefix while requiring the full registered and egress values to match in deployment configuration.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
