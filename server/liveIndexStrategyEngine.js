@@ -142,7 +142,8 @@ function candleMomentumBias(candles, price) {
 /** Three-way agreement: tick learner, historical blueprint, and candle momentum. */
 export function evaluateFiveIndexSignal({ snapshot, model, preparedStrategy, now = Date.now() }) {
   const quote = snapshot?.quote;
-  if (snapshot?.status !== "READY" || !quote || now - quote.lastTradeTime < 0
+  if (snapshot?.status !== "READY" || !quote || !finite(quote.lastPrice) || quote.lastPrice <= 0
+    || !finite(quote.lastTradeTime) || now - quote.lastTradeTime < 0
     || now - quote.lastTradeTime > 15_000) {
     return { action: "HOLD", optionType: null, bias: "neutral", confidence: 0, reason: "Fresh authenticated index data is unavailable." };
   }
@@ -150,7 +151,10 @@ export function evaluateFiveIndexSignal({ snapshot, model, preparedStrategy, now
     return { action: "HOLD", optionType: null, bias: "neutral", confidence: 0, reason: preparedStrategy?.reason || "Historical strategy is not ready." };
   }
   if (!model || !Number.isSafeInteger(model.labeledSamples) || model.labeledSamples < 100
-    || !finite(model.neuralUpProbability) || !finite(model.logisticUpProbability)) {
+    || !finite(model.neuralUpProbability) || !finite(model.logisticUpProbability)
+    || model.neuralUpProbability < 0 || model.neuralUpProbability > 1
+    || model.logisticUpProbability < 0 || model.logisticUpProbability > 1
+    || !finite(preparedStrategy.confidence)) {
     return { action: "HOLD", optionType: null, bias: "neutral", confidence: 0, reason: "Neural/logistic tick models have not completed their 100-label warmup." };
   }
   const modelBias = model.neuralUpProbability >= 0.55 && model.logisticUpProbability >= 0.55
@@ -183,7 +187,8 @@ export function buildLiveIndexOptionTradePlan({
 }) {
   if (![lotSize, entryPrice, availableCapital, remainingDailyBudget, maxRiskPerTrade].every(finite)
     || !Number.isSafeInteger(maxLots) || maxLots < 1 || !finite(maxOrderValue) || maxOrderValue <= 0
-    || lotSize < 1 || entryPrice <= 1 || availableCapital <= 0 || remainingDailyBudget <= 0 || maxRiskPerTrade <= 0) return null;
+    || !Number.isSafeInteger(lotSize) || lotSize < 1 || entryPrice <= 1
+    || availableCapital <= 0 || remainingDailyBudget <= 0 || maxRiskPerTrade <= 0) return null;
   const riskRatio = stretchPotential >= 0.65 ? 0.12 : 0.10;
   let riskPerUnit = roundTick(Math.max(2, entryPrice * riskRatio));
   const minRiskPerUnit = roundTick(Math.max(1.5, entryPrice * 0.08));
