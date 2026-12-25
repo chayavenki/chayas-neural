@@ -1356,7 +1356,7 @@ function App() {
       socketRef.current = socket;
       socket.onopen = async () => {
         retryDelay = 1000;
-        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), ...commodityFutures.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), ...activeUnderlyingOptions.slice(0, 30).map((item) => item.instrumentKey), ...commodityFutures.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
         const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey, ...(selectedCommodityFuture ? [selectedCommodityFuture.instrumentKey] : [])])];
         try {
           await Promise.all(modelKeys.map((key) => loadTickModel(key)));
