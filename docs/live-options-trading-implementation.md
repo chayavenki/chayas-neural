@@ -37,6 +37,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Added a leased reconciliation service that joins saved order intents to broker order/trade snapshots, persists each actual fill into the explicitly mapped bot-owned position under the current fencing token, and advances the durable intent state. It leaves missing broker evidence UNKNOWN, refuses to attach fills without a bot position mapping, and makes repeated reconciliation idempotent. This service is not yet invoked by a started worker because the server-side strategy worker and secure account-session discovery are still incomplete.
 
+- Added an opt-in background reconciliation-only worker. It scans both entry-authorized and exit-only sessions, validates the encrypted Upstox token against the session-bound broker user through the authenticated profile endpoint, revokes stale/mismatched authorization, and reconciles saved broker orders under a fenced worker lease. It never creates new orders. The worker is disabled by default with LIVE_TRADING_RECONCILIATION_WORKER_ENABLED=false and still requires deployment configuration to run.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
