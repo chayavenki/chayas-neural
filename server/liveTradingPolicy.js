@@ -39,7 +39,7 @@ export function marketSessionOpen(now = Date.now()) {
   return ["Mon", "Tue", "Wed", "Thu", "Fri"].includes(values.weekday) && minute >= 555 && minute < 930;
 }
 
-export function evaluateLiveOrder({ settings, readiness, instrument, quote, funds, positions, transactionType, orderType, product, quantity, now = Date.now(), env = {} }) {
+export function evaluateLiveOrder({ settings, readiness, instrument, quote, funds, positions, dailyPnl, dailyPnlVerified = false, transactionType, orderType, product, quantity, now = Date.now(), env = {} }) {
   const reject = (reason) => ({ ok: false, reason });
   if (!readiness?.ready) return reject(readiness?.reasons?.[0] ?? "Live execution is not ready.");
   if (settings?.enabled !== true || settings?.mode !== "AUTO") return reject("Live auto trading is not enabled for this account.");
@@ -53,10 +53,11 @@ export function evaluateLiveOrder({ settings, readiness, instrument, quote, fund
   const price = Number(quote?.lastPrice);
   const lastTradeTime = Number(quote?.lastTradeTime);
   if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(lastTradeTime) || lastTradeTime <= 0 || now - lastTradeTime > DEFAULTS.quoteMaxAgeMs || lastTradeTime > now + 5000) return reject("A fresh Upstox option quote is required; stale or missing prices fail closed.");
-  if (!Array.isArray(positions)) return reject("Broker positions are unavailable; daily-loss and exposure checks cannot be verified.");
-  const pnl = positions.reduce((sum, position) => sum + (Number(position.pnl) || 0), 0);
+  if (!Array.isArray(positions)) return reject("Broker positions are unavailable; exposure checks cannot be verified.");
+  if (dailyPnlVerified !== true || !Number.isFinite(Number(dailyPnl))) return reject("Verified India-session realized plus unrealized daily P&L is unavailable; live execution fails closed.");
+  const pnl = Number(dailyPnl);
   const maxDailyLoss = positiveNumber(env.LIVE_TRADING_MAX_DAILY_LOSS_INR, DEFAULTS.maxDailyLoss);
-  if (pnl <= -maxDailyLoss) return reject("The configured broker-position loss limit has been reached.");
+  if (pnl <= -maxDailyLoss) return reject("The configured realized-plus-unrealized daily loss limit has been reached.");
   const currentPositions = positions.filter((position) => Number(position.net_quantity) !== 0);
   if (transactionType === "BUY") {
     const maxOpen = Math.floor(positiveNumber(env.LIVE_TRADING_MAX_OPEN_POSITIONS, DEFAULTS.maxOpenPositions));
@@ -72,5 +73,5 @@ export function evaluateLiveOrder({ settings, readiness, instrument, quote, fund
     const netQuantity = Number(held?.net_quantity) || 0;
     if (netQuantity <= 0 || quantity > netQuantity) return reject("SELL quantity exceeds the verified long quantity held at Upstox.");
   }
-  return { ok: true, price, estimatedNotional: price * quantity, brokerPositionPnl: pnl, lotSize };
+  return { ok: true, price, estimatedNotional: price * quantity, verifiedDailyPnl: pnl, lotSize };
 }
