@@ -65,6 +65,7 @@ export async function reconcileAndPersistLiveOrderIntent({
       if (!intentSnap.exists) throw new Error("Durable order intent disappeared during reconciliation.");
       tx.set(intentRef, {
         ...intentSnap.data(),
+        orderId: intent.orderId,
         status: reconciliation.status,
         reconciliationTerminal: reconciliation.terminal === true,
         filledQuantity: reconciliation.filledQuantity,
