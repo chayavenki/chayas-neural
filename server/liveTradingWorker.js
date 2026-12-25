@@ -20,7 +20,7 @@ export function buildBrokerSessionPnlLedger({
 }) {
   if (!Array.isArray(brokerPositions) || !Array.isArray(brokerOrders) || !Array.isArray(brokerTrades)
     || !chargesBySegment || typeof chargesBySegment !== "object"
-    || typeof sessionDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(sessionDate)) {
+    || typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
     throw new TypeError("Complete broker snapshots, charges by segment, and India session date are required.");
   }
   const orderIds = new Set(brokerOrders.map((order) => order?.order_id).filter((id) => typeof id === "string" && id));
