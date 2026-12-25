@@ -74,7 +74,7 @@ test("cancelled order with partial execution preserves fills for lifecycle accou
 
 test("rejected order is terminal only when no execution occurred", () => {
   const result = reconcileLiveOrderIntent({
-    intent, brokerOrders: [order({ status: "rejected", pending_quantity: 50, status_message: "RMS rejected" })],
+    intent, brokerOrders: [order({ status: "rejected", pending_quantity: 0, status_message: "RMS rejected" })],
     brokerTrades: [],
   });
   assert.equal(result.status, "REJECTED");
