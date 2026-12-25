@@ -61,6 +61,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Entry fill reconciliation now carries the trusted option contract and original risk plan into the durable position. The position reducer recomputes stop and target from the actual weighted average fill price on each partial entry, and rejects attempts to change the contract or original risk plan. A server exit evaluator triggers only on fresh matching Upstox option quotes crossing those persisted levels; exit submission/worker scheduling remains a separate remaining task.
 
+- Added a separate exit-only worker cycle. It scans durable bot-owned OPEN positions, fetches fresh authenticated option quotes and Upstox long positions, evaluates persisted stop/target levels, and—when order execution is enabled—atomically reserves the position as EXIT_PENDING with a SELL intent before submitting the V3 market order. Exit monitoring runs before any new-entry strategy cycle and is available to exit-only authorized sessions. The live policy now allows risk-reducing SELL exits when the daily P&L feed is unavailable, but still requires fresh quote, market session, static-IP/readiness, and verified broker long quantity. Exit cycle and order execution flags remain false by default.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
