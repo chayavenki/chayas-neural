@@ -46,8 +46,8 @@ test("broker adapter exposes funds, positions, order book, and order detail read
   const funds = await broker.getFunds(TOKEN);
   assert.equal(funds.equity.available_margin, 50000);
   assert.equal(funds.equity.cash_available_to_trade, 40000);
-  assert.equal(calls[0].url, "https://api.upstox.com/v3/user/get-funds-and-margin");
-  assert.equal(calls[0].options.headers["Api-Version"], "3.0");
+  assert.equal(calls[1].url, "https://api.upstox.com/v3/user/get-funds-and-margin");
+  assert.equal(calls[1].options.headers["Api-Version"], "3.0");
   assert.equal((await broker.getPositions(TOKEN))[0].net_quantity, 25);
   assert.equal((await broker.getOrderBook(TOKEN))[0].order_id, "ord-1");
   const trades = await broker.getTradeBook(TOKEN);
