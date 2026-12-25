@@ -62,8 +62,29 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
 
   async function getFunds(token) {
     requireToken(token);
-    const result = await requestJson(fetchImpl, `${API_BASE}/v2/user/get-funds-and-margin?segment=SEC`, token);
-    return normalizeObject(result.data);
+    const result = await requestJson(fetchImpl, `${API_BASE}/v3/user/get-funds-and-margin`, token, {
+      headers: { "Api-Version": "3.0" },
+    });
+    const data = normalizeObject(result.data);
+    const available = normalizeObject(data.available_to_trade);
+    const cash = normalizeObject(available.cash_available_to_trade);
+    const pledge = normalizeObject(available.pledge_available_to_trade);
+    const total = Number(available.total);
+    const cashTotal = Number(cash.total);
+    const pledgeTotal = Number(pledge.total);
+    // Preserve the normalized field consumed by the risk policy. Prefer the
+    // broker-reported aggregate; never infer it from unavailable balances.
+    if (!Number.isFinite(total) || total < 0) {
+      throw new Error("Upstox V3 funds response is missing available_to_trade.total; live risk checks must fail closed.");
+    }
+    return {
+      ...data,
+      equity: {
+        available_margin: total,
+        cash_available_to_trade: Number.isFinite(cashTotal) ? cashTotal : null,
+        pledge_available_to_trade: Number.isFinite(pledgeTotal) ? pledgeTotal : null,
+      },
+    };
   }
 
   async function getPositions(token) {
