@@ -91,7 +91,9 @@ test("worker lease is not re-entrant across instances with the same worker ID", 
   let releaseFirstCycle;
   const firstCycleGate = new Promise((resolve) => { releaseFirstCycle = resolve; });
   let callbackCount = 0;
-  const processAuthorizedSession = async () => {
+  const processAuthorizedSession = async ({ authorization, settingsId }) => {
+    assert.equal(authorization.liveAlgoEnabled, true);
+    assert.equal(settingsId, "account_1");
     callbackCount += 1;
     if (callbackCount === 1) {
       enteredFirstCycle();

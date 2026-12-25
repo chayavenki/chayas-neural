@@ -34,6 +34,7 @@ test("broker quote adapter normalizes epoch-second trade timestamps", async () =
 
 test("broker adapter exposes funds, positions, order book, and order detail reads", async () => {
   const { fetchImpl, calls } = mockFetch(async (url) => {
+    if (url.includes("/v2/user/profile")) return { status: 200, payload: { data: { user_id: "upstox-user-1" } } };
     if (url.includes("get-funds-and-margin")) return { status: 200, payload: { data: { available_to_trade: { total: 50000, cash_available_to_trade: { total: 40000 }, pledge_available_to_trade: { total: 10000 } } } } };
     if (url.includes("short-term-positions")) return { status: 200, payload: { data: [{ net_quantity: 25 }] } };
     if (url.includes("retrieve-all")) return { status: 200, payload: { data: [{ order_id: "ord-1" }] } };
@@ -41,6 +42,7 @@ test("broker adapter exposes funds, positions, order book, and order detail read
     return { status: 200, payload: { data: { status: "complete", average_price: 100 } } };
   });
   const broker = createUpstoxLiveBroker({ fetchImpl });
+  assert.equal((await broker.getProfile(TOKEN)).user_id, "upstox-user-1");
   const funds = await broker.getFunds(TOKEN);
   assert.equal(funds.equity.available_margin, 50000);
   assert.equal(funds.equity.cash_available_to_trade, 40000);
@@ -53,7 +55,7 @@ test("broker adapter exposes funds, positions, order book, and order detail read
   assert.equal(trades[0].quantity, 25);
   assert.equal(trades[0].average_price, 100);
   assert.equal((await broker.getOrderDetails(TOKEN, "ord-1")).data.average_price, 100);
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 6);
 });
 
 test("broker adapter places only through the Upstox V3 HFT endpoint", async () => {

@@ -198,7 +198,7 @@ export function createLiveTradingWorker({
     });
   }
 
-  async function processUid(uid) {
+  async function processUid(uid, authorization, settingsId) {
     if (!validUid(uid)) return;
     const lease = await claim(uid);
     if (!lease) return;
@@ -210,6 +210,8 @@ export function createLiveTradingWorker({
       }, heartbeatMs);
       await processAuthorizedSession({
         uid,
+        authorization,
+        settingsId,
         workerId,
         fencingToken: lease.fencingToken,
         assertLease: async () => {
@@ -227,10 +229,16 @@ export function createLiveTradingWorker({
     if (stopped || inFlight) return;
     inFlight = true;
     try {
-      const snapshot = await db.collection("brokerSettings")
-        .where("liveAlgoEnabled", "==", true).limit(100).get();
-      await Promise.all(snapshot.docs.map((doc) => processUid(doc.data()?.uid ?? doc.id)
-        .catch((error) => logger.error("Live trading worker session failed:", error.message))));
+      const settingsCollection = db.collection("brokerSettings");
+      const [entrySnapshot, exitSnapshot] = await Promise.all([
+        settingsCollection.where("liveAlgoEnabled", "==", true).limit(100).get(),
+        settingsCollection.where("liveExitEnabled", "==", true).limit(100).get(),
+      ]);
+      const sessions = new Map();
+      for (const doc of [...entrySnapshot.docs, ...exitSnapshot.docs]) sessions.set(doc.id, doc);
+      await Promise.all([...sessions.values()].map((doc) =>
+        processUid(doc.data()?.uid ?? doc.id, doc.data(), doc.id)
+          .catch((error) => logger.error("Live trading worker session failed:", error.message))));
     } catch (error) {
       logger.error("Live trading worker scan failed:", error.message);
     } finally {
