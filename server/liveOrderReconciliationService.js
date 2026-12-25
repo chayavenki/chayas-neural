@@ -13,7 +13,12 @@ export async function reconcileAndPersistLiveOrderIntent({
     || typeof intent.orderId !== "string" || !intent.orderId
     || typeof intent.instrumentKey !== "string" || !intent.instrumentKey
     || !["BUY", "SELL"].includes(intent.transactionType)
-    || !Number.isSafeInteger(intent.quantity) || intent.quantity <= 0) {
+    || !Number.isSafeInteger(intent.quantity) || intent.quantity <= 0
+    || (Boolean(intent.positionId) !== Boolean(intent.positionEffect))
+    || (intent.positionId && !/^[A-Za-z0-9_-]{1,128}$/.test(intent.positionId))
+    || (intent.positionEffect && !["ENTRY", "EXIT"].includes(intent.positionEffect))
+    || (intent.positionEffect === "ENTRY" && intent.transactionType !== "BUY")
+    || (intent.positionEffect === "EXIT" && intent.transactionType !== "SELL")) {
     throw new TypeError("A complete durable broker order intent is required.");
   }
   const reconciliation = reconcileLiveOrderIntent({
