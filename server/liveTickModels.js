@@ -33,6 +33,8 @@ function isPersistedState(value) {
     && typeof value.instrumentKey === "string"
     && Number.isSafeInteger(value.observedTicks) && value.observedTicks >= 0
     && Number.isSafeInteger(value.labeledSamples) && value.labeledSamples >= 0
+    && (value.lastTickAt === null || Number.isFinite(value.lastTickAt))
+    && (value.lastTickPrice === null || (Number.isFinite(value.lastTickPrice) && value.lastTickPrice > 0))
     && Array.isArray(value.firstLayer) && value.firstLayer.length === HIDDEN_UNITS
     && value.firstLayer.every((weights) => finiteArray(weights, 4))
     && finiteArray(value.firstBias, HIDDEN_UNITS)
@@ -67,6 +69,7 @@ export class LiveTickModels {
     this.observedTicks = 0;
     this.labeledSamples = 0;
     this.lastTickAt = null;
+    this.lastObservedTick = null;
     this.neuralUpProbability = null;
     this.logisticUpProbability = null;
     let seed = 2_166_136_261;
@@ -79,7 +82,7 @@ export class LiveTickModels {
 
   observe(price, time) {
     if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(time)) return this.snapshot();
-    const previous = this.ticks[this.ticks.length - 1];
+    const previous = this.ticks[this.ticks.length - 1] ?? this.lastObservedTick;
     if (previous && time < previous.time) return this.snapshot();
     if (previous && time === previous.time && price === previous.price) return this.snapshot();
     if (previous && time - previous.time > HORIZON_MS) {
@@ -88,6 +91,7 @@ export class LiveTickModels {
       this.lastSampleAt = 0;
     }
     this.ticks.push({ time, price });
+    this.lastObservedTick = { time, price };
     this.observedTicks += 1;
     this.lastTickAt = time;
     while (this.ticks.length > 1 && time - this.ticks[0].time > HISTORY_MS) this.ticks.shift();
@@ -125,6 +129,7 @@ export class LiveTickModels {
     return {
       version: 1, instrumentKey: this.instrumentKey,
       observedTicks: this.observedTicks, labeledSamples: this.labeledSamples,
+      lastTickAt: this.lastTickAt, lastTickPrice: this.lastObservedTick?.price ?? null,
       firstLayer: this.firstLayer.map((weights) => [...weights]),
       firstBias: [...this.firstBias], outputLayer: [...this.outputLayer],
       outputBias: this.outputBias, logisticWeights: [...this.logisticWeights],
@@ -155,6 +160,9 @@ export class LiveTickModels {
     })));
     this.observedTicks = value.observedTicks;
     this.labeledSamples = value.labeledSamples;
+    this.lastTickAt = value.lastTickAt;
+    this.lastObservedTick = value.lastTickAt !== null && value.lastTickPrice !== null
+      ? { time: value.lastTickAt, price: value.lastTickPrice } : null;
   }
 
   createFeatures(time, price) {
