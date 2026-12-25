@@ -47,7 +47,7 @@ export function createAuthorizedSessionReconciliationProcessor({
     }
 
     const tokenRecord = await loadToken(uid);
-    if (!tokenRecord || typeof tokenRecord.token !== "string" || tokenRecord.expiresAt <= now()
+    if (!tokenRecord || typeof tokenRecord.token !== "string" || !Number.isFinite(tokenRecord.expiresAt) || tokenRecord.expiresAt <= now()
       || tokenRecord.userId !== authorization.brokerUserId) {
       await revokeAuthorization({
         db, settingsId, expectedExpiry: expiry,
