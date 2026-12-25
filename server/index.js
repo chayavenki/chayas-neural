@@ -10,6 +10,7 @@ import protobuf from "protobufjs";
 import WebSocket, { WebSocketServer } from "ws";
 import { createMarketStreamManager } from "./marketStreams.js";
 import { createPortfolioStreamManager } from "./portfolioStreams.js";
+import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
 import {
   fetchPublicQuotesForInstruments,
@@ -46,6 +47,7 @@ const scryptAsync = promisify(scrypt);
 const masterCacheMs = 24 * 60 * 60 * 1000;
 const candleCache = new Map();
 const candleInflight = new Map();
+const candleRateLimitCooldown = new Map();
 const candleCacheTtlMs = { "5m": 30_000, "15m": 60_000, "30m": 120_000, "1h": 5 * 60_000, "4h": 15 * 60_000, "1D": 15 * 60_000, "1M": 60 * 60_000 };
 const oauthStateCookie = "pulseoptimus_oauth_state";
 let instrumentsCache = null;
@@ -2424,18 +2426,25 @@ async function serveApi(request, response, url) {
     if (cached && cached.expiresAt > now) {
       return sendJson(response, 200, { ...cached.payload, cached: true });
     }
+    const coolingUntil = candleRateLimitCooldown.get(cacheKey) ?? 0;
+    if (coolingUntil > now) {
+      const retryAfterMs = coolingUntil - now;
+      if (cached?.payload) return sendJson(response, 200, { ...cached.payload, cached: true, stale: true, retryAfterMs });
+      return sendJson(response, 429, { error: "Upstox candle history is temporarily rate limited. Retrying automatically.", retryAfterMs });
+    }
+    if (coolingUntil) candleRateLimitCooldown.delete(cacheKey);
     let pending = candleInflight.get(cacheKey);
     if (!pending) {
       pending = (async () => {
         let historicalRows = [];
         let intradayRows = [];
         try {
-          historicalRows = await fetchUpstoxCandlesRaw(instrumentKey, frame[0], frame[1], toDate, fromDate, token);
-          if (frame[3]) intradayRows = await fetchUpstoxIntradayCandlesRaw(instrumentKey, frame[0], frame[1], token);
+          historicalRows = await runUpstoxCandleRequest(() => fetchUpstoxCandlesRaw(instrumentKey, frame[0], frame[1], toDate, fromDate, token));
+          if (frame[3]) intradayRows = await runUpstoxCandleRequest(() => fetchUpstoxIntradayCandlesRaw(instrumentKey, frame[0], frame[1], token));
         } catch (error) {
           if (token && error.status === 401) {
-            historicalRows = await fetchUpstoxCandlesRaw(instrumentKey, frame[0], frame[1], toDate, fromDate, "");
-            if (frame[3]) intradayRows = await fetchUpstoxIntradayCandlesRaw(instrumentKey, frame[0], frame[1], "");
+            historicalRows = await runUpstoxCandleRequest(() => fetchUpstoxCandlesRaw(instrumentKey, frame[0], frame[1], toDate, fromDate, ""));
+            if (frame[3]) intradayRows = await runUpstoxCandleRequest(() => fetchUpstoxIntradayCandlesRaw(instrumentKey, frame[0], frame[1], ""));
           } else {
             throw error;
           }
@@ -2447,6 +2456,7 @@ async function serveApi(request, response, url) {
           timeframe,
           instrumentKey,
         };
+        candleRateLimitCooldown.delete(cacheKey);
         candleCache.set(cacheKey, { payload, expiresAt: Date.now() + (candleCacheTtlMs[timeframe] ?? 30_000) });
         if (candleCache.size > 500) {
           for (const [key, value] of candleCache) {
@@ -2461,6 +2471,20 @@ async function serveApi(request, response, url) {
     try {
       const payload = await pending;
       return sendJson(response, 200, { ...payload, cached: candleCache.get(cacheKey)?.expiresAt > Date.now() });
+    } catch (error) {
+      if (Number(error?.status) === 429) {
+        const retryAfterMs = Math.max(5_000, Math.min(30_000, Number(error.retryAfterMs) || 15_000));
+        candleRateLimitCooldown.set(cacheKey, Date.now() + retryAfterMs);
+        if (candleRateLimitCooldown.size > 500) {
+          for (const [key, until] of candleRateLimitCooldown) {
+            if (until <= Date.now() || candleRateLimitCooldown.size > 400) candleRateLimitCooldown.delete(key);
+            if (candleRateLimitCooldown.size <= 400) break;
+          }
+        }
+        if (cached?.payload) return sendJson(response, 200, { ...cached.payload, cached: true, stale: true, retryAfterMs });
+        return sendJson(response, 429, { error: "Upstox candle history is temporarily rate limited. Retrying automatically.", retryAfterMs });
+      }
+      throw error;
     } finally {
       if (candleInflight.get(cacheKey) === pending) candleInflight.delete(cacheKey);
     }
