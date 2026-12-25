@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { executeGuardedLiveIndexCandidate, executeGuardedLiveIndexExit } from "./liveOrderWorkerExecution.js";
+import { executeGuardedLiveIndexCandidate, executeGuardedLiveIndexExit, upstoxStaticIpMatchesEgress } from "./liveOrderWorkerExecution.js";
 
 function memoryFirestore(initial = {}) {
   const docs = new Map(Object.entries(initial));
@@ -83,6 +83,7 @@ test("worker execution persists a deterministic bot-owned intent before submitti
   });
   let brokerCalls = 0;
   const broker = {
+    async getStaticIp() { return { status: "success", data: { primary_ip: env.UPSTOX_REGISTERED_STATIC_IP } }; },
     async placeMarketOrder(_token, payload) {
       brokerCalls += 1;
       assert.ok([...db.docs.keys()].some((path) => path.startsWith("liveOrderIntents/")));
@@ -108,7 +109,10 @@ test("same strategy cycle is idempotent and never resubmits an existing intent",
     "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 3, expiresAt: now + 30_000 },
   });
   let brokerCalls = 0;
-  const broker = { async placeMarketOrder() { brokerCalls += 1; return { orderId: "broker-order-1" }; } };
+  const broker = {
+    async getStaticIp() { return { status: "success", data: { primary_ip: env.UPSTOX_REGISTERED_STATIC_IP } }; },
+    async placeMarketOrder() { brokerCalls += 1; return { orderId: "broker-order-1" }; },
+  };
   const first = await executeGuardedLiveIndexCandidate(baseArgs(db, broker));
   const second = await executeGuardedLiveIndexCandidate(baseArgs(db, broker));
   assert.equal(first.status, "SUBMITTED");
@@ -123,6 +127,7 @@ test("ambiguous broker response is UNKNOWN and a later cycle retry is suppressed
   });
   let brokerCalls = 0;
   const broker = {
+    async getStaticIp() { return { status: "success", data: { primary_ip: env.UPSTOX_REGISTERED_STATIC_IP } }; },
     async placeMarketOrder() {
       brokerCalls += 1;
       const error = new Error("network timeout");
@@ -160,7 +165,10 @@ test("worker execution refuses a stale lease before creating an order intent", a
     "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 4, expiresAt: now + 30_000 },
   });
   let brokerCalls = 0;
-  const broker = { async placeMarketOrder() { brokerCalls += 1; return { orderId: "must-not-happen" }; } };
+  const broker = {
+    async getStaticIp() { return { status: "success", data: { primary_ip: env.UPSTOX_REGISTERED_STATIC_IP } }; },
+    async placeMarketOrder() { brokerCalls += 1; return { orderId: "must-not-happen" }; },
+  };
   await assert.rejects(() => executeGuardedLiveIndexCandidate(baseArgs(db, broker)), /lease\/fencing token is stale/);
   assert.equal(brokerCalls, 0);
   assert.equal([...db.docs.keys()].some((path) => path.startsWith("liveOrderIntents/")), false);
@@ -184,6 +192,7 @@ test("guarded worker exit atomically reserves the position and submits SELL desp
   });
   let brokerCalls = 0;
   const broker = {
+    async getStaticIp() { return { status: "success", data: { primary_ip: env.UPSTOX_REGISTERED_STATIC_IP } }; },
     async placeMarketOrder(_token, payload) {
       brokerCalls += 1;
       assert.equal(db.docs.get("liveTradingPositions/user-1__position-1").status, "EXIT_PENDING");
@@ -240,5 +249,41 @@ test("guarded worker exit refuses a stale or mismatched option quote before rese
   });
   assert.equal(result.status, "BLOCKED");
   assert.equal(db.docs.get("liveTradingPositions/user-1__position-1").status, "OPEN");
+  assert.equal([...db.docs.keys()].some((path) => path.startsWith("liveOrderIntents/")), false);
+});
+
+
+test("Upstox static-IP response must match the configured egress and supports documented masked prefixes", () => {
+  assert.equal(upstoxStaticIpMatchesEgress({
+    response: { status: "success", data: { primary_ip: "203.0.113.10" } },
+    registeredIp: "203.0.113.10", egressIp: "203.0.113.10",
+  }), true);
+  assert.equal(upstoxStaticIpMatchesEgress({
+    response: { status: "success", data: { primary_ip: "203.0.*.*" } },
+    registeredIp: "203.0.113.10", egressIp: "203.0.113.10",
+  }), true);
+  assert.equal(upstoxStaticIpMatchesEgress({
+    response: { status: "success", data: { primary_ip: "203.0.*.*" } },
+    registeredIp: "203.0.113.10", egressIp: "198.51.100.20",
+  }), false);
+  assert.equal(upstoxStaticIpMatchesEgress({
+    response: { status: "error", data: { primary_ip: "203.0.113.10" } },
+    registeredIp: "203.0.113.10", egressIp: "203.0.113.10",
+  }), false);
+});
+
+test("worker order submission blocks when Upstox registered static IP differs from egress", async () => {
+  const db = memoryFirestore({
+    "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 3, expiresAt: now + 30_000 },
+  });
+  let brokerCalls = 0;
+  const broker = {
+    async getStaticIp() { return { status: "success", data: { primary_ip: "198.51.100.20" } }; },
+    async placeMarketOrder() { brokerCalls += 1; return { orderId: "must-not-happen" }; },
+  };
+  const result = await executeGuardedLiveIndexCandidate(baseArgs(db, broker));
+  assert.equal(result.status, "BLOCKED");
+  assert.match(result.reason, /static IP does not match/);
+  assert.equal(brokerCalls, 0);
   assert.equal([...db.docs.keys()].some((path) => path.startsWith("liveOrderIntents/")), false);
 });
