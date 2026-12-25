@@ -21,6 +21,7 @@ import {
 } from "./publicMarketData.js";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
+import { loadEncryptedUpstoxToken, saveEncryptedUpstoxToken, deleteEncryptedUpstoxToken } from "./upstoxAutoTokenStore.js";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import {
   ADMIN_EMAIL,
@@ -194,6 +195,12 @@ function canUseUpstoxAccessRequest(session) {
   return false;
 }
 
+function canAutoBindUpstoxToken(session) {
+  const ownerUid = process.env.UPSTOX_OWNER_UID?.trim();
+  const expectedUserId = process.env.UPSTOX_USER_ID?.trim();
+  return Boolean(session?.uid && ownerUid && expectedUserId && session.uid === ownerUid && canUseUpstoxAccessRequest(session));
+}
+
 function identityTokenKeys(identity) {
   // Broker credentials are strictly scoped to the authenticated Chayas UID.
   // Email/phone aliases can collide across app accounts and must never share tokens.
@@ -258,8 +265,22 @@ function resolveSessionUpstoxToken(request, response = null, sessionOverride = n
   return autoEntry.token;
 }
 
+async function resolveSessionUpstoxTokenAsync(request, response = null, sessionOverride = null) {
+  const session = sessionOverride ?? getAppSession(request);
+  const current = resolveSessionUpstoxToken(request, response, session);
+  if (current || !canAutoBindUpstoxToken(session)) return current;
+  const stored = await loadEncryptedUpstoxToken(firestore(), session.uid, signingSecret());
+  if (!stored || stored.expiresAt <= Date.now() || stored.userId !== process.env.UPSTOX_USER_ID?.trim()) return null;
+  storeUpstoxAutoToken(session, stored.token, stored.expiresAt);
+  const remainingSeconds = Math.floor((stored.expiresAt - Date.now()) / 1000);
+  if (response && remainingSeconds > 30) {
+    setCookie(response, tokenCookie, encryptToken(stored.token, stored.expiresAt, session.uid), Math.min(remainingSeconds, tokenLifetimeSeconds), request);
+  }
+  return stored.token;
+}
+
 function serializeAccessRequestState(session, request) {
-  const eligible = canUseUpstoxAccessRequest(session)
+  const eligible = canAutoBindUpstoxToken(session)
     && Boolean(process.env.UPSTOX_CLIENT_ID && process.env.UPSTOX_CLIENT_SECRET);
   const expectedNotifierUrl = getNotifierUrl(request);
   const current = session ? pendingUpstoxRequests.get(session.uid) : null;
@@ -304,8 +325,8 @@ async function initiateUpstoxAccessRequest(session, request, { force = false } =
   if (!clientId || !clientSecret) {
     throw authFailure(503, "Set UPSTOX_CLIENT_ID and UPSTOX_CLIENT_SECRET in AI Studio Secrets first.");
   }
-  if (!canUseUpstoxAccessRequest(session)) {
-    throw authFailure(403, "Direct Upstox app access requests are restricted to the workspace owner. Use Sign in with Upstox OAuth to link your own broker account.");
+  if (!canAutoBindUpstoxToken(session)) {
+    throw authFailure(403, "Automatic Upstox access is not configured for this account. Use Sign in with Upstox OAuth to connect.");
   }
   const existing = pendingUpstoxRequests.get(session.uid);
   const now = Date.now();
@@ -1820,7 +1841,7 @@ async function serveApi(request, response, url) {
         upstoxNotifierUrl,
       });
     }
-    const token = resolveSessionUpstoxToken(request, response, session);
+    const token = await resolveSessionUpstoxTokenAsync(request, response, session);
     const user = {
       uid: session.uid,
       email: session.email ?? null,
@@ -1869,6 +1890,7 @@ async function serveApi(request, response, url) {
       if (profileUnauthorized && fundsUnauthorized) {
         clearCookie(response, tokenCookie, request);
         purgeUpstoxAutoToken(session, token);
+        await deleteEncryptedUpstoxToken(firestore(), session.uid).catch(() => undefined);
         profileCache.delete(session.uid);
         return sendJson(response, 200, {
           appReady: true,
@@ -1928,7 +1950,7 @@ async function serveApi(request, response, url) {
     if (!hasAppAccess(request, response)) return;
     const session = getAppSession(request);
     if (!session) return sendJson(response, 401, { error: "Account session expired. Sign in again." });
-    const existingToken = resolveSessionUpstoxToken(request, response, session);
+    const existingToken = await resolveSessionUpstoxTokenAsync(request, response, session);
     if (existingToken) {
       return sendJson(response, 200, {
         connected: true,
@@ -1978,9 +2000,23 @@ async function serveApi(request, response, url) {
     const expiresAt = parseUpstoxExpiryMs(
       payload?.expires_at ?? payload?.expiry ?? body?.expires_at ?? body?.expiry,
     );
-    // The notifier payload identifies the Upstox app, not the Chayas UID that
-    // initiated authorization. Never bind its token to pending users: doing so
-    // can leak one user's broker credentials into another user's session.
+    const expectedOwnerUid = process.env.UPSTOX_OWNER_UID?.trim();
+    const expectedUpstoxUserId = process.env.UPSTOX_USER_ID?.trim();
+    const notifierUserId = sanitizeShortString(payload?.user_id ?? body?.user_id, 64);
+    if (!expectedOwnerUid || !expectedUpstoxUserId) {
+      return sendJson(response, 202, {
+        received: true,
+        connected: false,
+        message: "Notifier received. Configure UPSTOX_OWNER_UID and UPSTOX_USER_ID to enable secure automatic connection; OAuth remains available.",
+      });
+    }
+    if (!safeEqual(String(profile.user_id), expectedUpstoxUserId)
+      || (notifierUserId && !safeEqual(notifierUserId, expectedUpstoxUserId))) {
+      return sendJson(response, 403, { error: "Notifier Upstox account does not match the configured owner account." });
+    }
+    await saveEncryptedUpstoxToken(firestore(), expectedOwnerUid, expectedUpstoxUserId, accessToken, expiresAt, signingSecret());
+    const ownerIdentity = { uid: expectedOwnerUid, role: "admin" };
+    storeUpstoxAutoToken(ownerIdentity, accessToken, expiresAt, profile);
     lastUpstoxNotifierMeta = {
       receivedAt: Date.now(),
       expiresAt,
@@ -1989,8 +2025,8 @@ async function serveApi(request, response, url) {
     globalThis.__chayasLastUpstoxNotifierMeta = lastUpstoxNotifierMeta;
     return sendJson(response, 202, {
       received: true,
-      connected: false,
-      message: "Notifier received. Complete Upstox OAuth sign-in from your own Chayas session to securely bind your account.",
+      connected: true,
+      message: "Upstox approval verified and securely linked to the configured owner account.",
       expiresAt,
     });
   }

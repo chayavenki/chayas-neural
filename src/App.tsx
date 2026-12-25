@@ -622,7 +622,7 @@ function App() {
       }
       if (current.authenticated && !current.upstoxConnected && current.upstoxAccessRequest?.status === "pending" && !autoPromptedUpstoxRef.current) {
         autoPromptedUpstoxRef.current = true;
-        setMessage("Upstox approval notification requested. Finish Sign in with Upstox OAuth in this Chayas session to connect your own account.");
+        setMessage("Upstox approval notification requested. Approve it in the Upstox app or WhatsApp; Chayas will connect automatically.");
       }
       return current;
     } catch (error) {
