@@ -40,4 +40,5 @@ test("SELL is limited to verified long quantity", () => {
   const common = { settings, readiness: { ready: true }, instrument, quote, funds: { equity: { available_margin: 10000 } }, positions: [{ pnl: 0, instrument_token: instrument.instrument_key, net_quantity: 25 }], dailyPnl: 0, dailyPnlVerified: true, transactionType: "SELL", orderType: "MARKET", product: "I", quantity: 25, now, env };
   assert.equal(evaluateLiveOrder(common).ok, true);
   assert.equal(evaluateLiveOrder({ ...common, quantity: 50 }).ok, false);
+  assert.equal(evaluateLiveOrder({ ...common, dailyPnlVerified: false, dailyPnl: null }).ok, true, "verified broker long quantity and a fresh quote must still allow a risk-reducing exit");
 });
