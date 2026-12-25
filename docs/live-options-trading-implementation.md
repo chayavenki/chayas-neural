@@ -57,6 +57,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Added a guarded worker-side Upstox V3 order executor behind LIVE_TRADING_ORDER_EXECUTION_ENABLED=false. It revalidates live policy, persists deterministic bot-owned intents before broker submission, uses unique broker tags for ambiguous recovery, and never retries uncertain submissions. The hard SERVER_WORKER_IMPLEMENTED lock remains false.
 
+- Strengthened session P&L reconciliation to require every broker order's `filled_quantity` to equal the sum of its unique trade-book executions, rejecting missing fields, duplicate order IDs, orphan fills and quantity mismatches. The strategy runtime also blocks new candidates while any broker order remains non-terminal, including manual/unknown open orders, in addition to checking bot-owned positions and unresolved bot BUY intents.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
