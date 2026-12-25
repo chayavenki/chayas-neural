@@ -1185,6 +1185,18 @@ async function getAuthorizedInstruments(keys) {
     .map((key) => byKey.get(key));
 }
 
+function normalizeUpstoxInstrumentKey(value) {
+  return typeof value === "string" ? value.trim().replace(/:/g, "|") : "";
+}
+
+function matchRequestedInstrumentKey(requestedByKey, responseKey, quote) {
+  for (const candidate of [quote?.instrument_key, quote?.instrument_token, responseKey]) {
+    const normalized = normalizeUpstoxInstrumentKey(candidate);
+    if (normalized && requestedByKey.has(normalized)) return requestedByKey.get(normalized);
+  }
+  return null;
+}
+
 function parseQuote(instrumentKey, data) {
   const lastPrice = Number(data.last_price);
   if (!Number.isFinite(lastPrice)) return null;
@@ -1195,7 +1207,7 @@ function parseQuote(instrumentKey, data) {
     netChange: Number.isFinite(Number(data.net_change)) ? Number(data.net_change) : null,
     volume: Number.isFinite(Number(data.volume)) ? Number(data.volume) : null,
     openInterest: Number.isFinite(Number(data.oi)) ? Number(data.oi) : null,
-    previousOpenInterest: Number.isFinite(Number(data.prev_oi)) ? Number(data.prev_oi) : null,
+    previousOpenInterest: Number.isFinite(Number(data.previous_oi ?? data.prev_oi)) ? Number(data.previous_oi ?? data.prev_oi) : null,
     high: Number.isFinite(Number(data.ohlc?.high)) ? Number(data.ohlc.high) : null,
     low: Number.isFinite(Number(data.ohlc?.low)) ? Number(data.ohlc.low) : null,
     lastTradeTime: Number.isFinite(Number(data.last_trade_time)) ? Number(data.last_trade_time) : null,
@@ -2273,8 +2285,7 @@ async function serveApi(request, response, url) {
         const requestedByKey = new Map(requested.map((key) => [key.replace(/:/g, "|"), key]));
         for (const [key, quote] of Object.entries(result?.data ?? {})) {
           if (!quote || typeof quote !== "object") continue;
-          const responseKey = String(quote.instrument_token || key).replace(/:/g, "|");
-          const instrumentKey = requestedByKey.get(responseKey);
+          const instrumentKey = matchRequestedInstrumentKey(requestedByKey, key, quote);
           if (!instrumentKey) continue;
           const parsed = parseQuote(instrumentKey, quote);
           if (parsed) quotes[instrumentKey] = parsed;
@@ -2292,9 +2303,7 @@ async function serveApi(request, response, url) {
         const requestedByKey = new Map(missingKeys.map((key) => [key.replace(/:/g, "|"), key]));
         for (const [responseKey, ltp] of Object.entries(ltpResult?.data ?? {})) {
           if (!ltp || typeof ltp !== "object") continue;
-          const tokenKey = String(ltp.instrument_token ?? "").replace(/:/g, "|");
-          const normalizedResponseKey = String(responseKey).replace(/:/g, "|");
-          const instrumentKey = requestedByKey.get(tokenKey) ?? requestedByKey.get(normalizedResponseKey);
+          const instrumentKey = matchRequestedInstrumentKey(requestedByKey, responseKey, ltp);
           if (!instrumentKey || quotes[instrumentKey]) continue;
           const parsed = parseQuote(instrumentKey, { ...ltp, prev_close_price: ltp.prev_close_price ?? ltp.cp });
           if (parsed && parsed.lastPrice > 0) quotes[instrumentKey] = parsed;
@@ -2441,8 +2450,9 @@ async function serveApi(request, response, url) {
         if (firstQuote && typeof firstQuote === "object") {
           quote = parseQuote(chosen.instrument_key, firstQuote);
         }
-      } catch {
-        // Fall through to keyless public Upstox candles below.
+      } catch (error) {
+        console.warn("Authenticated Upstox option quote failed:", error.message);
+        // Fall through to authenticated Upstox candles below.
       }
     }
     if (!quote) {
