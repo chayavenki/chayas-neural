@@ -45,7 +45,7 @@ export async function persistReconciledOrderFills({
     applied.push({ tradeId: fill.tradeId, duplicate: result.duplicate });
   }
   if (intent.positionEffect === "EXIT" && reconciliation.terminal
-    && reconciliation.status !== "FILLED" && reconciliation.status !== "REJECTED") {
+    && reconciliation.status !== "FILLED") {
     await persistLivePositionEvent({
       db, uid, positionId: intent.positionId, workerId, fencingToken, now,
       event: {
