@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, formatUpstoxSessionDate, indiaFinancialYearKey, indiaSessionDateKey } from "./liveTradingWorker.js";
+import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, createLiveTradingWorker, formatUpstoxSessionDate, indiaFinancialYearKey, indiaSessionDateKey } from "./liveTradingWorker.js";
 
 test("India session date is computed in Asia/Kolkata", () => {
   assert.equal(indiaSessionDateKey(Date.parse("2026-12-25T20:00:00.000Z")), "2026-12-26");
