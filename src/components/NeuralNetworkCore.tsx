@@ -4,6 +4,8 @@ import type {
   PreparedIndexStrategy,
 } from "../agents/modelOrchestrator";
 import type { EngineLoopTelemetry, MarketGroup } from "../market";
+import type { AgentAnalysis } from "../agents/marketAnalysisAgents";
+import type { LiveTickModelSnapshot } from "../models/liveTickModels";
 
 export interface NeuralNetworkCoreProps {
   marketSession: IndianMarketSession;
@@ -24,6 +26,15 @@ export interface NeuralNetworkCoreProps {
   instrumentCount: number;
   modelCount: number;
   marketOpenPositionsCount: number;
+  selectedCommodity: {
+    label: string;
+    expiry: string;
+    price: number | null;
+    netChange: number | null;
+    candlesLoaded: number;
+    model: LiveTickModelSnapshot | null;
+    analysis: AgentAnalysis | null;
+  } | null;
 }
 
 const SEGMENTS = 18;
@@ -77,6 +88,7 @@ export function NeuralNetworkCore({
   instrumentCount,
   modelCount,
   marketOpenPositionsCount,
+  selectedCommodity,
 }: NeuralNetworkCoreProps) {
   const strategyList = Object.values(strategies);
   const readyStrategies = strategyList.filter((strategy) => strategy.status === "READY");
@@ -279,6 +291,41 @@ export function NeuralNetworkCore({
           </div>
         </section>
       </div>
+
+      {marketGroup === "commodity" && selectedCommodity && (
+        <section className="nc-commodity-focus" aria-label={`Selected MCX futures analysis for ${selectedCommodity.label}`}>
+          <div className="nc-commodity-focus-head">
+            <div>
+              <span>SELECTED FUTURES · QUANTUM ANALYSIS</span>
+              <b>{selectedCommodity.label}</b>
+              <small>MCX FUT · {selectedCommodity.expiry} · {selectedCommodity.candlesLoaded} provider 5m candles</small>
+            </div>
+            <div className="nc-commodity-focus-price">
+              <b>{selectedCommodity.price === null ? "—" : `₹${selectedCommodity.price.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</b>
+              <small className={selectedCommodity.netChange === null ? "" : selectedCommodity.netChange >= 0 ? "positive" : "negative"}>
+                {selectedCommodity.netChange === null ? "Awaiting quote change" : `${selectedCommodity.netChange >= 0 ? "▲" : "▼"} ₹${Math.abs(selectedCommodity.netChange).toFixed(2)}`}
+              </small>
+            </div>
+          </div>
+          <div className="nc-commodity-focus-metrics">
+            <div><span>NEURAL MODEL</span><b>{selectedCommodity.model?.neuralUpProbability === null || !selectedCommodity.model ? "WARMING" : `${(selectedCommodity.model.neuralUpProbability * 100).toFixed(1)}% UP`}</b><small>{selectedCommodity.model?.labeledSamples ?? 0}/100 matured labels</small></div>
+            <div><span>LOGISTIC MODEL</span><b>{selectedCommodity.model?.logisticUpProbability === null || !selectedCommodity.model ? "WARMING" : `${(selectedCommodity.model.logisticUpProbability * 100).toFixed(1)}% UP`}</b><small>{selectedCommodity.model?.observedTicks ?? 0} live ticks observed</small></div>
+            <div><span>AGENT CONSENSUS</span><b>{selectedCommodity.analysis?.consensus.bias.toUpperCase() ?? "PENDING"}</b><small>{selectedCommodity.analysis?.consensus.status ?? "Waiting for live analysis"}</small></div>
+          </div>
+          <p>{selectedCommodity.analysis?.consensus.detail ?? "Waiting for fresh MCX ticks and provider candles to calculate trend, structure, OI, volume and model consensus."}</p>
+          {selectedCommodity.analysis && (
+            <div className="nc-commodity-agents">
+              {selectedCommodity.analysis.agents.map((agent) => (
+                <div key={agent.id}>
+                  <span>{agent.name.toUpperCase()}</span>
+                  <b className={agent.bias === "bullish" ? "positive" : agent.bias === "bearish" ? "negative" : ""}>{agent.status === "ready" ? agent.bias.toUpperCase() : agent.status.toUpperCase()}</b>
+                </div>
+              ))}
+            </div>
+          )}
+          <small className="nc-commodity-readonly">Analysis only · Upstox market data is read-only · no futures orders are submitted.</small>
+        </section>
+      )}
 
       <footer className="nc-bottom-bar">
         <div className="nc-pipeline-heading"><span>ENDLESS LOOP · {groupLabel}</span><small>READ-ONLY DATA · PAPER POSITION MONITORING</small></div>
