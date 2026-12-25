@@ -1865,14 +1865,8 @@ function App() {
 
     const isPaperSessionOpen = () => {
       if (currentGroup === "stocks") return marketSession.isLive;
-      const parts = new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false,
-      }).formatToParts(new Date());
-      const values = Object.fromEntries(parts.filter((p) => p.type !== "literal").map((p) => [p.type, p.value]));
-      const weekday = values.weekday;
-      const minutes = Number(values.hour) * 60 + Number(values.minute);
-      // Conservative weekday MCX window; live quote freshness is also required.
-      return weekday !== "Sat" && weekday !== "Sun" && minutes >= 9 * 60 && minutes <= 23 * 60;
+      // Use the same exchange-calendar-aware MCX session shown in the market status.
+      return commodityMarketSession.isLive;
     };
 
     const scanCashAndCommodity = async () => {
@@ -2057,7 +2051,7 @@ function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketRealizedPnl, marketSession.isLive, paperMarketHydratedUid, pushNeuralEvent, realizedPnl, status?.authenticated, status?.user?.uid]);
+  }, [activeInstruments, closedPaperMarketTrades, currentGroup, marketRealizedPnl, marketSession.isLive, commodityMarketSession.isLive, paperMarketHydratedUid, pushNeuralEvent, realizedPnl, status?.authenticated, status?.user?.uid]);
 
   useEffect(() => {
     if (!status?.authenticated || positions.length === 0) return;
