@@ -1,9 +1,8 @@
 name: Deploy to Cloud Run
 
 on:
-  push:
-    branches:
-      - main
+  # Production deploys require a deliberate manual dispatch; merging code is not deployment approval.
+  # No push trigger: code merges must not deploy production implicitly.
   workflow_dispatch:
 
 permissions:
