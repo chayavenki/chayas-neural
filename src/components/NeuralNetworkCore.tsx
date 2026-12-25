@@ -298,6 +298,11 @@ export function NeuralNetworkCore({
             </svg>
           </div>
           <div className="nc-core-diag">
+            <div><span>ARCHITECTURE</span><b>4→8→1 MLP + BUS</b></div>
+            <div><span>SESSION</span><b className={marketSession.isLive ? "positive" : ""}>{marketSession.phase}</b></div>
+            <div><span>NEXT WINDOW</span><b>{marketSession.nextOpenLabel}</b></div>
+          </div>
+          <div className="nc-core-diag">
             <div><span>LOOP STATUS</span><b className={loopState === "ERROR" ? "nc-state-warn" : loopState === "RUNNING" ? "nc-state-good" : ""}>{loopState}</b></div>
             <div><span>LAST CYCLE</span><b>{lastRun}</b></div>
             <div><span>NEXT SCAN</span><b>{interval[marketGroup]} INTERVAL</b></div>
