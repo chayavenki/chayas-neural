@@ -341,4 +341,39 @@ export function evaluateFiveIndexStrategyCycle({
   };
 }
 
+
+/** Evaluate a bot-owned long option against its persisted, fill-adjusted stop and target. */
+export function evaluateLiveIndexPositionExit({ position, quote, now = Date.now() }) {
+  if (!position || position.status !== "OPEN" || !Number.isSafeInteger(position.quantity) || position.quantity <= 0) {
+    return { action: "HOLD", reason: "Position is not an open bot-owned long position." };
+  }
+  if (!position.contract?.instrumentKey || !position.strategyPlan
+    || !finite(position.stopPrice) || !finite(position.targetPrice)
+    || !finite(position.averageEntryPrice) || position.stopPrice <= 0
+    || position.targetPrice <= position.averageEntryPrice
+    || position.stopPrice >= position.averageEntryPrice) {
+    return { action: "HOLD", reason: "Durable contract or fill-adjusted stop/target metadata is unavailable." };
+  }
+  if (!quote || quote.instrumentKey !== position.contract.instrumentKey
+    || !finite(quote.lastPrice) || quote.lastPrice <= 0
+    || !finite(quote.lastTradeTime) || now - quote.lastTradeTime < 0
+    || now - quote.lastTradeTime > 15_000) {
+    return { action: "HOLD", reason: "A fresh authenticated Upstox option quote is unavailable." };
+  }
+  const unrealizedPnl = (quote.lastPrice - position.averageEntryPrice) * position.quantity;
+  if (quote.lastPrice <= position.stopPrice) {
+    return {
+      action: "EXIT", reasonCode: "STOP_LOSS", reason: "Option premium reached the persisted stop-loss.",
+      quantity: position.quantity, markPrice: quote.lastPrice, unrealizedPnl,
+    };
+  }
+  if (quote.lastPrice >= position.targetPrice) {
+    return {
+      action: "EXIT", reasonCode: "TARGET", reason: "Option premium reached the persisted target.",
+      quantity: position.quantity, markPrice: quote.lastPrice, unrealizedPnl,
+    };
+  }
+  return { action: "HOLD", reason: "Position remains between its persisted stop and target.", markPrice: quote.lastPrice, unrealizedPnl };
+}
+
 export { candleMomentumBias };
