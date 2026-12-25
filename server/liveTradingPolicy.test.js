@@ -8,7 +8,7 @@ const env = {
   LIVE_TRADING_SERVER_WORKER_READY: "true", UPSTOX_STATIC_IP_VERIFIED: "true",
   UPSTOX_EGRESS_STATIC_IP: "203.0.113.10", UPSTOX_REGISTERED_STATIC_IP: "203.0.113.10",
 };
-const instrument = { instrument_key: "NSE_FO|TEST", segment: "NSE_FO", lot_size: 25 };
+const instrument = { instrument_key: "NSE_FO|TEST", segment: "NSE_FO", instrument_type: "CE", lot_size: 25 };
 const quote = { lastPrice: 100, lastTradeTime: now };
 const settings = { enabled: true, mode: "AUTO" };
 
