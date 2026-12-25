@@ -1403,15 +1403,16 @@ async function serveApi(request, response, url) {
     if (entryMatchesQuote && Number.isSafeInteger(quantity) && quantity >= lotSize && quantity % lotSize === 0) {
       if (group === "equity") {
         const stretch = Number.isFinite(body.stretchPotential) ? Math.max(0, Math.min(1, body.stretchPotential)) : 0;
-        let riskPerUnit = Math.max(2, entryPrice * (stretch >= 0.65 ? 0.12 : 0.10));
-        const minRiskPerUnit = Math.max(1.5, entryPrice * 0.08);
+        const roundTick = (value) => Math.max(0.05, Math.round(value * 20) / 20);
+        let riskPerUnit = roundTick(Math.max(2, entryPrice * (stretch >= 0.65 ? 0.12 : 0.10)));
+        const minRiskPerUnit = roundTick(Math.max(1.5, entryPrice * 0.08));
         const allowedRisk = Math.min(5_000, Math.max(0, 15_000 - dailyLossUsed));
-        if (riskPerUnit * lotSize > allowedRisk) riskPerUnit = Math.max(minRiskPerUnit, allowedRisk / lotSize);
+        if (riskPerUnit * lotSize > allowedRisk) riskPerUnit = Math.max(minRiskPerUnit, roundTick(allowedRisk / lotSize));
         const maxLotsByRisk = Math.floor(allowedRisk / (riskPerUnit * lotSize));
         const maxLotsByCapital = Math.floor(availableCapital / (entryPrice * lotSize));
         const maxQuantity = Math.min(maxLotsByRisk, maxLotsByCapital) * lotSize;
-        const stop = Math.max(0.5, entryPrice - riskPerUnit);
-        const actualRiskPerUnit = entryPrice - stop;
+        const stop = roundTick(Math.max(0.5, entryPrice - riskPerUnit));
+        const actualRiskPerUnit = roundTick(entryPrice - stop);
         proposedRisk = actualRiskPerUnit * quantity;
         quantityWithinLimits = quantity <= maxQuantity && actualRiskPerUnit > 0;
       } else {
