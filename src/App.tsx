@@ -30,7 +30,7 @@ import {
   saveModelStateClient,
   type AppUserRecord,
 } from "./firebase";
-import { LiveTickModels, type LiveTickModelSnapshot } from "./models/liveTickModels";
+import { LiveTickModels } from "./models/liveTickModels";
 import {
   MarketAgentCoordinator,
   type AgentAnalysis,
@@ -2825,7 +2825,9 @@ function App() {
               feedStatus={feedStatus}
               authenticated={Boolean(status.authenticated)}
               upstoxConnected={Boolean(status.upstoxConnected)}
-              quoteFresh={Boolean(quote && Date.now() - quote.receivedAt < 60_000)}
+              quoteFresh={currentGroup === "commodity"
+                ? Boolean(selectedCommodityFuture && commodityFutureQuotes[selectedCommodityFuture.instrumentKey] && Date.now() - commodityFutureQuotes[selectedCommodityFuture.instrumentKey].receivedAt < 60_000)
+                : Boolean(quote && Date.now() - quote.receivedAt < 60_000)}
               instrumentCount={activeInstruments.length}
               modelCount={modelSetRef.current.size}
               marketOpenPositionsCount={paperMarketPositions.filter((item) => item.group === currentGroup).length}
