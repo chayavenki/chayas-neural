@@ -37,14 +37,14 @@ test("market calendar fails closed on malformed holiday or exchange timing data"
 });
 
 test("market calendar refreshes when the India calendar year changes", async () => {
-  let now = Date.parse("2026-12-31T18:30:00.000Z");
+  let now = Date.parse("2026-12-31T18:29:00.000Z");
   const years = [];
   const load = createLiveMarketCalendar({
-    broker: { async getMarketHolidays() { years.push(new Date(now).getUTCFullYear()); return []; } },
+    broker: { async getMarketHolidays() { years.push(now); return []; } },
     now: () => now,
   });
   await load({ token: "authenticated-token" });
-  now = Date.parse("2027-01-01T00:00:00.000Z");
+  now = Date.parse("2026-12-31T18:31:00.000Z");
   const result = await load({ token: "authenticated-token" });
   assert.equal(result.year, "2027");
   assert.equal(years.length, 2);
