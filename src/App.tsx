@@ -268,12 +268,15 @@ function App() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
   const [selectedUnderlyingKey, setSelectedUnderlyingKey] = useState("");
+  const [selectedCommodityFutureKey, setSelectedCommodityFutureKey] = useState("");
   const timeframe: Timeframe = "5m";
   const [search, setSearch] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
   const [indexQuotes, setIndexQuotes] = useState<Record<string, Quote>>({});
   const [, setModelSnapshot] = useState<unknown>(null);
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [selectedCommodityFutureCandles, setSelectedCommodityFutureCandles] = useState<Candle[]>([]);
+  const [selectedCommodityFutureAnalysis, setSelectedCommodityFutureAnalysis] = useState<AgentAnalysis | null>(null);
   const [, setHistoryLoading] = useState(false);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>("disconnected");
   const [portfolioFeedStatus, setPortfolioFeedStatus] = useState<FeedStatus>("disconnected");
@@ -338,6 +341,7 @@ function App() {
   const quoteRef = useRef<Quote | null>(null);
   const indexQuoteRef = useRef<Record<string, Quote>>({});
   const candlesRef = useRef<Candle[]>(candles);
+  const selectedCommodityFutureCandlesRef = useRef<Candle[]>(selectedCommodityFutureCandles);
   const indexCandlesRef = useRef(new Map<string, Candle[]>());
   const indexDailyCandlesRef = useRef(new Map<string, Candle[]>());
   const preparedStrategiesRef = useRef<Record<string, PreparedIndexStrategy>>({});
@@ -369,6 +373,7 @@ function App() {
   indexQuoteRef.current = indexQuotes;
   quoteRef.current = quote;
   candlesRef.current = candles;
+  selectedCommodityFutureCandlesRef.current = selectedCommodityFutureCandles;
   const currentGroup: MarketGroup = page === "stocks" ? "stocks" : page === "commodity" ? "commodity" : "equity";
   const activeInstruments = groupInstruments[currentGroup];
   const activePaperTradeBuckets = useMemo(() => {
@@ -397,6 +402,16 @@ function App() {
     [groupInstruments.equity, positions, closedTrades],
   );
   const displayMarketSession = currentGroup === "commodity" ? commodityMarketSession : marketSession;
+  const selectedCommodityFuture = useMemo(
+    () => commodityFutures.find((item) => item.instrumentKey === selectedCommodityFutureKey) ?? commodityFutures[0] ?? null,
+    [commodityFutures, selectedCommodityFutureKey],
+  );
+  useEffect(() => {
+    if (!selectedCommodityFuture) return;
+    if (selectedCommodityFuture.instrumentKey !== selectedCommodityFutureKey) {
+      setSelectedCommodityFutureKey(selectedCommodityFuture.instrumentKey);
+    }
+  }, [selectedCommodityFuture, selectedCommodityFutureKey]);
   const activeInstrument = useMemo(
     () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
     [activeInstruments, selectedKey],
@@ -1281,6 +1296,21 @@ function App() {
   }, [currentGroup, groupInstruments, status?.authenticated, status?.upstoxConnected]);
 
   useEffect(() => {
+    setSelectedCommodityFutureCandles([]);
+    setSelectedCommodityFutureAnalysis(null);
+    if (!status?.authenticated || !selectedCommodityFuture) return;
+    const controller = new AbortController();
+    void api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: selectedCommodityFuture.instrumentKey, timeframe: "5m" })}`, { signal: controller.signal })
+      .then(({ candles: loaded }) => {
+        if (!controller.signal.aborted) setSelectedCommodityFutureCandles(Array.isArray(loaded) ? loaded : []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSelectedCommodityFutureCandles([]);
+      });
+    return () => controller.abort();
+  }, [selectedCommodityFuture?.instrumentKey, status?.authenticated, status?.upstoxConnected]);
+
+  useEffect(() => {
     if (!status?.authenticated || !activeInstrument) {
       setHistoryLoading(false);
       return;
@@ -1324,7 +1354,7 @@ function App() {
       socket.onopen = async () => {
         retryDelay = 1000;
         const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), ...commodityFutures.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
-        const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey, ...(selectedCommodityFuture ? [selectedCommodityFuture.instrumentKey] : [])])];
         try {
           await Promise.all(modelKeys.map((key) => loadTickModel(key)));
           if (disposed || socket.readyState !== WebSocket.OPEN) return;
@@ -1372,6 +1402,7 @@ function App() {
             modelSetRef.current.set(instrumentKey, tickModel);
             const model = tickModel.observe(lastPrice, tickTime);
             const isCoreInstrument = instrumentKey === activeInstrument.instrumentKey
+              || instrumentKey === selectedCommodityFuture?.instrumentKey
               || groupInstruments.equity.some((item) => item.instrumentKey === instrumentKey);
             if (isCoreInstrument) scheduleModelSave(instrumentKey, tickModel);
             if (instrumentKey === activeInstrument.instrumentKey) setModelSnapshot(model);
@@ -1402,7 +1433,9 @@ function App() {
                 coordinator = new MarketAgentCoordinator();
                 agentCoordinatorsRef.current.set(instrumentKey, coordinator);
               }
-              const contextCandles = instrumentKey === activeInstrument.instrumentKey ? candlesRef.current : [];
+              const contextCandles = instrumentKey === activeInstrument.instrumentKey
+                ? candlesRef.current
+                : instrumentKey === selectedCommodityFuture?.instrumentKey ? selectedCommodityFutureCandlesRef.current : [];
               void coordinator.analyze({
                 instrumentKey,
                 price: lastPrice,
@@ -1413,6 +1446,7 @@ function App() {
               }, (analysis) => {
                 agentAnalysesRef.current.set(instrumentKey, analysis);
                 if (instrumentKey === activeInstrument.instrumentKey) setAgentAnalysis(analysis);
+                if (instrumentKey === selectedCommodityFuture?.instrumentKey) setSelectedCommodityFutureAnalysis(analysis);
               });
             }
             if (instrumentKey === activeInstrument.instrumentKey) {
@@ -1457,7 +1491,7 @@ function App() {
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [activeInstrument, activeInstruments, commodityFutures, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
+  }, [activeInstrument, activeInstruments, commodityFutures, groupInstruments.equity, loadTickModel, scheduleModelSave, selectedCommodityFuture?.instrumentKey, status?.authenticated, status?.upstoxConnected]);
 
   useEffect(() => {
     if (!showChain || !activeChainInstrument || !status?.upstoxConnected) return;
@@ -2752,11 +2786,23 @@ function App() {
                     const liveQuote = contract ? commodityFutureQuotes[contract.instrumentKey] : null;
                     const fresh = Boolean(liveQuote && Number.isFinite(liveQuote.lastPrice) && liveQuote.lastPrice > 0
                       && Number.isFinite(liveQuote.receivedAt) && Date.now() - liveQuote.receivedAt <= 60_000);
-                    return <article className="commodity-future-tile" key={product.symbol}>
+                    return <button
+                      type="button"
+                      className={`commodity-future-tile ${selectedCommodityFuture?.instrumentKey === contract?.instrumentKey ? "is-selected" : ""}`}
+                      key={product.symbol}
+                      disabled={!contract}
+                      aria-pressed={Boolean(contract && selectedCommodityFuture?.instrumentKey === contract.instrumentKey)}
+                      onClick={() => {
+                        if (!contract) return;
+                        setSelectedCommodityFutureKey(contract.instrumentKey);
+                        const matchingUnderlying = activeUnderlyingOptions.find((item) => item.symbol.toUpperCase() === product.symbol);
+                        if (matchingUnderlying) setSelectedUnderlyingKey(matchingUnderlying.instrumentKey);
+                      }}
+                    >
                       <div className="commodity-future-title"><b>{product.label}</b><span>{contract ? `FUT · ${contract.expiry ?? "—"}` : "No active contract"}</span></div>
                       <strong>{fresh ? fmtInr(liveQuote?.lastPrice) : commodityFuturesLoading ? "Loading…" : "Not available"}</strong>
                       <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : contract ? "Waiting for live quote" : "No next-expiry contract in feed"}</small>
-                    </article>;
+                    </button>;
                   })}
                 </div>
               </section>
@@ -2779,10 +2825,21 @@ function App() {
               feedStatus={feedStatus}
               authenticated={Boolean(status.authenticated)}
               upstoxConnected={Boolean(status.upstoxConnected)}
-              quoteFresh={Boolean(quote && Date.now() - quote.receivedAt < 60_000)}
+              quoteFresh={currentGroup === "commodity"
+                ? Boolean(selectedCommodityFuture && commodityFutureQuotes[selectedCommodityFuture.instrumentKey] && Date.now() - commodityFutureQuotes[selectedCommodityFuture.instrumentKey].receivedAt < 60_000)
+                : Boolean(quote && Date.now() - quote.receivedAt < 60_000)}
               instrumentCount={activeInstruments.length}
               modelCount={modelSetRef.current.size}
               marketOpenPositionsCount={paperMarketPositions.filter((item) => item.group === currentGroup).length}
+              selectedCommodity={currentGroup === "commodity" && selectedCommodityFuture ? {
+                label: selectedCommodityFuture.name || selectedCommodityFuture.symbol,
+                expiry: selectedCommodityFuture.expiry ?? "—",
+                price: commodityFutureQuotes[selectedCommodityFuture.instrumentKey]?.lastPrice ?? null,
+                netChange: commodityFutureQuotes[selectedCommodityFuture.instrumentKey]?.netChange ?? null,
+                candlesLoaded: selectedCommodityFutureCandles.length,
+                model: modelSetRef.current.get(selectedCommodityFuture.instrumentKey)?.snapshot() ?? null,
+                analysis: selectedCommodityFutureAnalysis,
+              } : null}
             />
 
             {(page === "equity" || page === "stocks" || page === "commodity") && (
