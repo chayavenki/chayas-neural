@@ -158,7 +158,7 @@ export function NeuralNetworkCore({
   const healthMeters = marketGroup === "commodity" && selectedCommodity
     ? [
         { label: "MARKET DATA", value: commodityQuoteFresh ? "FRESH" : "PENDING", detail: `${selectedCommodity.label} · MCX FUT ${selectedCommodity.expiry} · ${feedLabel}`, percent: commodityQuoteFresh ? 100 : 12, tone: "crimson" as const },
-        { label: "UNIVERSE SCAN", value: commodityConsensus?.bias ? commodityConsensus.bias.toUpperCase() : "ANALYZING", detail: commodityConsensus?.detail ?? "Waiting for selected futures agent analysis", percent: commodityConsensus?.status === "READY" ? 100 : strategyPct, tone: "cyan" as const },
+        { label: "UNIVERSE SCAN", value: commodityConsensus?.bias ? commodityConsensus.bias.toUpperCase() : "ANALYZING", detail: commodityConsensus?.detail ?? "Waiting for selected futures agent analysis", percent: commodityConsensus?.status === "ready" ? 100 : strategyPct, tone: "cyan" as const },
         { label: "MODEL COVERAGE", value: commodityNeuralUp !== null && commodityLogisticUp !== null ? `${Math.round(commodityNeuralUp * 100)}% / ${Math.round(commodityLogisticUp * 100)}%` : "WARMING", detail: `Neural / logistic UP · ${commodityObservedTicks} live ticks · ${commodityLabeledSamples} matured labels`, percent: Math.min(100, commodityObservedTicks), tone: "emerald" as const },
         { label: "INSTRUMENT SCOPE", value: `${selectedCommodity.candlesLoaded} CANDLES`, detail: `${selectedCommodity.label} · expiry ${selectedCommodity.expiry}`, percent: Math.min(100, (selectedCommodity.candlesLoaded / 30) * 100), tone: "amber" as const },
       ]
