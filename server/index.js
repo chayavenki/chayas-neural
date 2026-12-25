@@ -44,6 +44,9 @@ const appCookie = "pulseoptimus_app";
 const tokenLifetimeSeconds = 12 * 60 * 60;
 const scryptAsync = promisify(scrypt);
 const masterCacheMs = 24 * 60 * 60 * 1000;
+const candleCache = new Map();
+const candleInflight = new Map();
+const candleCacheTtlMs = { "5m": 30_000, "15m": 60_000, "30m": 120_000, "1h": 5 * 60_000, "4h": 15 * 60_000, "1D": 15 * 60_000, "1M": 60 * 60_000 };
 const oauthStateCookie = "pulseoptimus_oauth_state";
 let instrumentsCache = null;
 let instrumentsCacheTime = 0;
@@ -2379,30 +2382,52 @@ async function serveApi(request, response, url) {
     const toDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     const from = new Date(Date.now() - frame[2] * 24 * 60 * 60 * 1000);
     const fromDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(from);
-    let historicalRows = [];
-    let intradayRows = [];
-    try {
-      [historicalRows, intradayRows] = await Promise.all([
-        fetchUpstoxCandlesRaw(instrumentKey, frame[0], frame[1], toDate, fromDate, token),
-        frame[3] ? fetchUpstoxIntradayCandlesRaw(instrumentKey, frame[0], frame[1], token) : Promise.resolve([]),
-      ]);
-    } catch (error) {
-      if (token && error.status === 401) {
-        [historicalRows, intradayRows] = await Promise.all([
-          fetchUpstoxCandlesRaw(instrumentKey, frame[0], frame[1], toDate, fromDate, ""),
-          frame[3] ? fetchUpstoxIntradayCandlesRaw(instrumentKey, frame[0], frame[1], "") : Promise.resolve([]),
-        ]);
-      } else {
-        throw error;
-      }
+    const cacheKey = `${instrumentKey}:${timeframe}:${toDate}`;
+    const now = Date.now();
+    const cached = candleCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return sendJson(response, 200, { ...cached.payload, cached: true });
     }
-    const candles = normalizeUpstoxCandles([...historicalRows, ...intradayRows], true).slice(-180);
-    return sendJson(response, 200, {
-      candles,
-      source: token ? "Upstox historical candle API" : "Upstox public market candles",
-      timeframe,
-      instrumentKey,
-    });
+    let pending = candleInflight.get(cacheKey);
+    if (!pending) {
+      pending = (async () => {
+        let historicalRows = [];
+        let intradayRows = [];
+        try {
+          historicalRows = await fetchUpstoxCandlesRaw(instrumentKey, frame[0], frame[1], toDate, fromDate, token);
+          if (frame[3]) intradayRows = await fetchUpstoxIntradayCandlesRaw(instrumentKey, frame[0], frame[1], token);
+        } catch (error) {
+          if (token && error.status === 401) {
+            historicalRows = await fetchUpstoxCandlesRaw(instrumentKey, frame[0], frame[1], toDate, fromDate, "");
+            if (frame[3]) intradayRows = await fetchUpstoxIntradayCandlesRaw(instrumentKey, frame[0], frame[1], "");
+          } else {
+            throw error;
+          }
+        }
+        const candles = normalizeUpstoxCandles([...historicalRows, ...intradayRows], true).slice(-180);
+        const payload = {
+          candles,
+          source: token ? "Upstox historical candle API" : "Upstox public market candles",
+          timeframe,
+          instrumentKey,
+        };
+        candleCache.set(cacheKey, { payload, expiresAt: Date.now() + (candleCacheTtlMs[timeframe] ?? 30_000) });
+        if (candleCache.size > 500) {
+          for (const [key, value] of candleCache) {
+            if (value.expiresAt <= Date.now() || candleCache.size > 400) candleCache.delete(key);
+            if (candleCache.size <= 400) break;
+          }
+        }
+        return payload;
+      })();
+      candleInflight.set(cacheKey, pending);
+    }
+    try {
+      const payload = await pending;
+      return sendJson(response, 200, { ...payload, cached: candleCache.get(cacheKey)?.expiresAt > Date.now() });
+    } finally {
+      if (candleInflight.get(cacheKey) === pending) candleInflight.delete(cacheKey);
+    }
   }
   if (url.pathname === "/api/option-chain" && request.method === "GET") {
     if (!hasAppAccess(request, response)) return;
