@@ -98,10 +98,18 @@ export function createLiveIndexStrategyRuntime({
       if (!Number.isFinite(availableCapital) || availableCapital <= 0) {
         return { status: "BLOCKED", reason: "Upstox available margin is missing or invalid.", models };
       }
-      const openPositionSnapshot = await db.collection("liveTradingPositions")
-        .where("uid", "==", uid).limit(100).get();
+      const [openPositionSnapshot, intentSnapshot] = await Promise.all([
+        db.collection("liveTradingPositions").where("uid", "==", uid).limit(100).get(),
+        db.collection("liveOrderIntents").where("uid", "==", uid).limit(200).get(),
+      ]);
       const openPositions = openPositionSnapshot.docs.filter((doc) =>
         ["OPEN", "EXIT_PENDING", "PENDING_ENTRY"].includes(doc.data()?.status));
+      const pendingEntryIntents = intentSnapshot.docs.filter((doc) => {
+        const intent = doc.data() ?? {};
+        return intent.transactionType === "BUY"
+          && !["FILLED", "CANCELLED", "REJECTED"].includes(intent.status)
+          && intent.reconciliationTerminal !== true;
+      });
       const instrumentMaster = await fetchInstrumentMaster();
       await assertLease();
 
@@ -129,8 +137,13 @@ export function createLiveIndexStrategyRuntime({
         : {};
       await assertLease();
 
-      const cycle = openPositions.length >= maxOpenPositions
-        ? { status: "POSITION_ALREADY_OPEN", selected: [], candidates: [], rejected: [{ reason: "A bot-owned live position is already open." }] }
+      const cycle = openPositions.length >= maxOpenPositions || pendingEntryIntents.length > 0
+        ? {
+          status: "POSITION_ALREADY_OPEN", selected: [], candidates: [],
+          rejected: [{ reason: openPositions.length
+            ? "A bot-owned live position is already open."
+            : "A bot entry order is still unresolved; no additional entry may be generated." }],
+        }
         : evaluateFiveIndexStrategyCycle({
           snapshots: marketData.snapshots,
           models,
