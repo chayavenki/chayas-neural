@@ -98,3 +98,65 @@ test("funds adapter rejects an incomplete V3 available-to-trade response", async
   const broker = createUpstoxLiveBroker({ fetchImpl });
   await assert.rejects(() => broker.getFunds(TOKEN), /available_to_trade.total/);
 });
+
+
+test("broker adapter retrieves actual Upstox trade charges for a validated segment and date range", async () => {
+  const { fetchImpl, calls } = mockFetch(async () => ({
+    status: 200,
+    payload: { status: "success", data: { charges_breakdown: {
+      total: 34.5, brokerage: 20, taxes: { gst: 3.6, stt: 5 },
+      charges: { transaction: 5.9, clearing: 0, sebi_turnover: 0 },
+    } } },
+  }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  const result = await broker.getTradeCharges(TOKEN, {
+    fromDate: "26-12-2026", toDate: "26-12-2026", segment: "FO", financialYear: "2627",
+  });
+  assert.equal(result.total, 34.5);
+  assert.equal(result.segment, "FO");
+  const url = new URL(calls[0].url);
+  assert.equal(url.pathname, "/v2/trade/profit-loss/charges");
+  assert.equal(url.searchParams.get("segment"), "FO");
+  assert.equal(url.searchParams.get("financial_year"), "2627");
+});
+
+test("charges adapter fails closed for invalid input or missing broker total", async () => {
+  const { fetchImpl } = mockFetch(async () => ({ status: 200, payload: { data: { charges_breakdown: {} } } }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  await assert.rejects(() => broker.getTradeCharges(TOKEN, {
+    fromDate: "2026-12-26", toDate: "26-12-2026", segment: "FO", financialYear: "2627",
+  }), /Valid dd-mm-yyyy/);
+  await assert.rejects(() => broker.getTradeCharges(TOKEN, {
+    fromDate: "26-12-2026", toDate: "26-12-2026", segment: "FO", financialYear: "2627",
+  }), /charges_breakdown.total/);
+});
+
+
+test("session charges query only segments represented in today's broker trades", async () => {
+  const { fetchImpl, calls } = mockFetch(async () => ({
+    status: 200, payload: { data: { charges_breakdown: { total: 21.5 } } },
+  }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  const charges = await broker.getSessionCharges(TOKEN, {
+    trades: [
+      { instrument_token: "NSE_FO|OPT1" },
+      { instrument_token: "BSE_FO|OPT2" },
+      { instrument_token: "MCX_FO|FUT1" },
+    ],
+    fromDate: "26-12-2026", toDate: "26-12-2026", financialYear: "2627",
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(charges.FO.total, 21.5);
+  assert.equal(charges.COM.total, 21.5);
+  assert.equal(charges.EQ.total, 0);
+  assert.equal(charges.CD.total, 0);
+});
+
+test("session charges fail closed when any trade has an unknown instrument segment", async () => {
+  const { fetchImpl } = mockFetch(async () => ({ status: 200, payload: { data: { charges_breakdown: { total: 0 } } } }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  await assert.rejects(() => broker.getSessionCharges(TOKEN, {
+    trades: [{ instrument_token: "UNKNOWN|X" }],
+    fromDate: "26-12-2026", toDate: "26-12-2026", financialYear: "2627",
+  }), /unsupported instrument segment/);
+});

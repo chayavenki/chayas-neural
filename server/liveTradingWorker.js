@@ -13,6 +13,72 @@ export function indiaSessionDateKey(now = Date.now()) {
   }).format(new Date(now));
 }
 
+const PNL_CHARGE_SEGMENTS = ["EQ", "FO", "COM", "CD"];
+
+export function formatUpstoxSessionDate(sessionDate) {
+  if (typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+    throw new TypeError("A valid YYYY-MM-DD India session date is required.");
+  }
+  const [year, month, day] = sessionDate.split("-");
+  return `${day}-${month}-${year}`;
+}
+
+export function indiaFinancialYearKey(sessionDate) {
+  if (typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+    throw new TypeError("A valid YYYY-MM-DD India session date is required.");
+  }
+  const [yearText, monthText] = sessionDate.split("-");
+  const year = Number(yearText);
+  const startYear = Number(monthText) >= 4 ? year : year - 1;
+  return `${String(startYear).slice(-2)}${String(startYear + 1).slice(-2)}`;
+}
+
+export function buildBrokerSessionPnlLedger({
+  brokerPositions, brokerOrders, brokerTrades, chargesBySegment, sessionDate, generatedAt = Date.now(),
+}) {
+  if (!Array.isArray(brokerPositions) || !Array.isArray(brokerOrders) || !Array.isArray(brokerTrades)
+    || !chargesBySegment || typeof chargesBySegment !== "object"
+    || typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+    throw new TypeError("Complete broker snapshots, charges by segment, and India session date are required.");
+  }
+  const orderIds = new Set(brokerOrders.map((order) => order?.order_id).filter((id) => typeof id === "string" && id));
+  const fillIds = new Set();
+  const fills = brokerTrades.map((trade) => {
+    if (!trade || typeof trade.trade_id !== "string" || !trade.trade_id || fillIds.has(trade.trade_id)
+      || !orderIds.has(trade.order_id) || !Number.isSafeInteger(Number(trade.quantity)) || Number(trade.quantity) <= 0
+      || !Number.isFinite(Number(trade.average_price)) || Number(trade.average_price) <= 0
+      || !["BUY", "SELL"].includes(String(trade.transaction_type).toUpperCase())) {
+      throw new Error("Broker trade book is incomplete, duplicated, or not linked to the order book.");
+    }
+    fillIds.add(trade.trade_id);
+    return { fillId: trade.trade_id, orderId: trade.order_id, realizedPnl: 0, charges: 0 };
+  });
+  let realizedPnl = 0;
+  for (const position of brokerPositions) {
+    const realized = Number(position?.realised);
+    const unrealized = Number(position?.unrealised);
+    if (!Number.isFinite(realized) || !Number.isFinite(unrealized)) {
+      throw new Error("Broker positions are missing finite realized/unrealized P&L fields.");
+    }
+    realizedPnl += realized;
+  }
+  const normalizedCharges = {};
+  let totalCharges = 0;
+  for (const segment of PNL_CHARGE_SEGMENTS) {
+    const total = Number(chargesBySegment[segment]?.total);
+    if (!Number.isFinite(total) || total < 0) {
+      throw new Error(`Broker charges for segment ${segment} are unavailable or invalid.`);
+    }
+    normalizedCharges[segment] = total;
+    totalCharges += total;
+  }
+  return {
+    sessionDate, reconciled: true, fills, realizedPnl,
+    charges: { total: totalCharges, bySegment: normalizedCharges },
+    brokerTradeCount: fills.length, generatedAt, source: "upstox_positions_trade_book_and_trade_charges",
+  };
+}
+
 export function calculateVerifiedSessionPnl({ ledger, brokerPositions, brokerOrders, brokerTrades, sessionDate }) {
   if (!ledger || ledger.sessionDate !== sessionDate || ledger.reconciled !== true
     || !Array.isArray(ledger.fills) || !Array.isArray(brokerPositions)
@@ -20,16 +86,16 @@ export function calculateVerifiedSessionPnl({ ledger, brokerPositions, brokerOrd
     return { verified: false, pnl: null, reason: "Session ledger or broker reconciliation is incomplete." };
   }
   const fillIds = new Set();
-  let realized = 0;
-  let charges = 0;
+  let fillRealized = 0;
+  let fillCharges = 0;
   for (const fill of ledger.fills) {
     if (!fill || typeof fill.fillId !== "string" || fillIds.has(fill.fillId)
       || !Number.isFinite(fill.realizedPnl) || !Number.isFinite(fill.charges)) {
       return { verified: false, pnl: null, reason: "Fill ledger contains missing, duplicate, or invalid accounting data." };
     }
     fillIds.add(fill.fillId);
-    realized += fill.realizedPnl;
-    charges += fill.charges;
+    fillRealized += fill.realizedPnl;
+    fillCharges += fill.charges;
   }
   const orderIds = new Set(brokerOrders.map((order) => order?.order_id).filter(Boolean));
   const brokerFillIds = new Set();
@@ -44,17 +110,34 @@ export function calculateVerifiedSessionPnl({ ledger, brokerPositions, brokerOrd
     brokerFillIds.add(trade.trade_id);
   }
   if (fillIds.size !== brokerFillIds.size || [...fillIds].some((id) => !brokerFillIds.has(id))) {
-    return { verified: false, pnl: null, reason: "Local fill ledger does not reconcile to the broker order book." };
+    return { verified: false, pnl: null, reason: "Local fill ledger does not reconcile to the broker trade book." };
   }
   let unrealized = 0;
+  let brokerRealized = 0;
   for (const position of brokerPositions) {
-    const value = Number(position.unrealised ?? position.unrealized ?? 0);
-    if (!Number.isFinite(value)) return { verified: false, pnl: null, reason: "Broker unrealized P&L is invalid." };
-    unrealized += value;
+    const openPnl = Number(position?.unrealised);
+    const closedPnl = Number(position?.realised);
+    if (!Number.isFinite(openPnl) || !Number.isFinite(closedPnl)) {
+      return { verified: false, pnl: null, reason: "Broker position P&L fields are missing or invalid." };
+    }
+    unrealized += openPnl;
+    brokerRealized += closedPnl;
   }
-  const brokerRealized = brokerPositions.reduce((sum, position) => sum + Number(position.realised ?? position.realized ?? 0), 0);
-  if (!Number.isFinite(brokerRealized) || Math.abs(brokerRealized - realized) > 1) {
-    return { verified: false, pnl: null, reason: "Broker realized P&L does not reconcile to the fill ledger." };
+  if (!Number.isFinite(brokerRealized)) return { verified: false, pnl: null, reason: "Broker realized P&L is invalid." };
+  const aggregateLedger = Number.isFinite(ledger.realizedPnl) && ledger.charges
+    && Number.isFinite(ledger.charges.total) && ledger.charges.total >= 0;
+  const realized = aggregateLedger ? ledger.realizedPnl : fillRealized;
+  const charges = aggregateLedger ? ledger.charges.total : fillCharges;
+  if (aggregateLedger) {
+    const bySegment = ledger.charges.bySegment;
+    if (!bySegment || !PNL_CHARGE_SEGMENTS.every((segment) =>
+      Number.isFinite(bySegment[segment]) && bySegment[segment] >= 0)
+      || Math.abs(PNL_CHARGE_SEGMENTS.reduce((sum, segment) => sum + bySegment[segment], 0) - charges) > 0.01) {
+      return { verified: false, pnl: null, reason: "Broker segment charge totals are incomplete or inconsistent." };
+    }
+  }
+  if (Math.abs(brokerRealized - realized) > 1) {
+    return { verified: false, pnl: null, reason: "Broker realized P&L does not reconcile to the persisted session ledger." };
   }
   return { verified: true, pnl: realized + unrealized - charges, realized, unrealized, charges };
 }

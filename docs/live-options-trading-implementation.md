@@ -33,6 +33,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 - Added tests for weighted-average partial entries, duplicate event idempotency, partial exit accounting, closure, and invalid transitions.
 - This is a persistence primitive, not yet wired to the Upstox order reconciler or worker. The app must not claim a position is filled until broker trade-book evidence is reconciled and persisted through this writer.
 
+- Added the documented Upstox trade-charges endpoint adapter (GET /v2/trade/profit-loss/charges) and session aggregation across every segment represented in the day's broker trade book. The session ledger now uses broker position realised/unrealised values, verifies every trade-book ID against the order book, and requires a complete charge total for each traded segment before calculating net P&L. The live order route refreshes this data from Upstox and persists the verified daily snapshot; missing/unsupported segments or charges keep the P&L gate closed.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
