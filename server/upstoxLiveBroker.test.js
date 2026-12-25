@@ -171,3 +171,48 @@ test("charges adapter rejects a null broker total instead of interpreting it as 
     fromDate: "26-12-2026", toDate: "26-12-2026", segment: "FO", financialYear: "2627",
   }), /charges_breakdown.total/);
 });
+
+
+test("broker adapter fetches batch index quotes and preserves authenticated freshness fields", async () => {
+  const { fetchImpl, calls } = mockFetch(async () => ({
+    status: 200,
+    payload: { data: {
+      "NSE_INDEX:Nifty 50": { instrument_token: "NSE_INDEX|Nifty 50", last_price: 25000, prev_close_price: 24900, net_change: 100, last_trade_time: 1_800_000_000 },
+      "BSE_INDEX:SENSEX": { instrument_token: "BSE_INDEX|SENSEX", last_price: 80000, prev_close_price: 79900, net_change: 100, last_trade_time: 1_800_000_000 },
+    } },
+  }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  const quotes = await broker.getMarketQuotes(TOKEN, ["NSE_INDEX|Nifty 50", "BSE_INDEX|SENSEX"]);
+  assert.equal(Object.keys(quotes).length, 2);
+  assert.equal(quotes["NSE_INDEX|Nifty 50"].lastPrice, 25000);
+  assert.equal(quotes["BSE_INDEX|SENSEX"].lastTradeTime, 1_800_000_000_000);
+  assert.match(calls[0].url, /v3\/market-quote\/quotes/);
+});
+
+test("broker adapter fetches authenticated intraday and historical candles", async () => {
+  const { fetchImpl, calls } = mockFetch(async (url) => ({
+    status: 200,
+    payload: { data: { candles: [[
+      "2026-12-26T09:15:00+05:30", 100, 105, 99, 104, 5000, 10000,
+    ]] } },
+  }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  const intraday = await broker.getIntradayCandles(TOKEN, "NSE_INDEX|Nifty 50");
+  const daily = await broker.getHistoricalCandles(TOKEN, "NSE_INDEX|Nifty 50", {
+    fromDate: "2026-12-01", toDate: "2026-12-26",
+  });
+  assert.equal(intraday.length, 1);
+  assert.equal(daily.length, 1);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].url, /historical-candle\/intraday/);
+  assert.match(calls[1].url, /historical-candle\/NSE_INDEX%7CNifty%2050\/days\/1/);
+});
+
+test("broker candle adapter rejects invalid date ranges and malformed responses", async () => {
+  const { fetchImpl } = mockFetch(async () => ({ status: 200, payload: { data: {} } }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  await assert.rejects(() => broker.getHistoricalCandles(TOKEN, "NSE_INDEX|Nifty 50", {
+    fromDate: "01-12-2026", toDate: "2026-12-26",
+  }), /Valid instrument/);
+  await assert.rejects(() => broker.getIntradayCandles(TOKEN, "NSE_INDEX|Nifty 50"), /malformed/);
+});
