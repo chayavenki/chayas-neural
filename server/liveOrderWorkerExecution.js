@@ -73,6 +73,8 @@ export async function executeGuardedLiveIndexCandidate({
     || !["CE", "PE"].includes(candidate.contract.optionType)
     || !Number.isSafeInteger(candidate.contract.lotSize) || candidate.contract.lotSize <= 0
     || !candidate.optionQuote || !candidate.tradePlan
+    || !Number.isFinite(Number(candidate.tradePlan.riskPerUnit)) || Number(candidate.tradePlan.riskPerUnit) <= 0
+    || !Number.isFinite(Number(candidate.tradePlan.targetR)) || Number(candidate.tradePlan.targetR) <= 0
     || !Array.isArray(positions) || dailyPnlVerified !== true || !Number.isFinite(dailyPnl)) {
     return { status: "BLOCKED", orderSent: false, reason: "Authenticated live authorization, candidate, broker snapshots, or risk data are incomplete." };
   }
@@ -120,6 +122,21 @@ export async function executeGuardedLiveIndexCandidate({
     instrumentKey: instrument.instrument_key, transactionType, orderType, product, quantity,
     tag: ids.brokerTag, brokerTag: ids.brokerTag,
     positionId: ids.positionId, positionEffect: "ENTRY",
+    contract: {
+      instrumentKey: candidate.contract.instrumentKey,
+      underlyingKey: candidate.contract.underlyingKey,
+      tradingSymbol: candidate.contract.tradingSymbol,
+      strikePrice: candidate.contract.strikePrice,
+      expiry: candidate.contract.expiry,
+      optionType: candidate.contract.optionType,
+      segment: candidate.contract.segment,
+      exchange: candidate.contract.exchange,
+      lotSize: candidate.contract.lotSize,
+    },
+    strategyPlan: {
+      riskPerUnit: Number(candidate.tradePlan.riskPerUnit),
+      targetR: Number(candidate.tradePlan.targetR),
+    },
     cycleId, sessionDate, indexSymbol: candidate.symbol,
     status: "SUBMITTING", sessionExpiresAt: authorization.sessionExpiresAt,
     createdAt: currentTime, updatedAt: currentTime,

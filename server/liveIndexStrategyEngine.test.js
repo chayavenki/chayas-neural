@@ -6,6 +6,7 @@ import {
   prepareHistoricalIndexStrategy,
   qualifyFiveIndexOptionCandidate,
   evaluateFiveIndexStrategyCycle,
+  evaluateLiveIndexPositionExit,
 } from "./liveIndexStrategyEngine.js";
 
 function candles(count, start, step, intervalMs) {
@@ -163,4 +164,51 @@ test("five-index strategy cycle never emits a candidate without an option quote 
   assert.equal(result.status, "HOLD");
   assert.equal(result.selected.length, 0);
   assert.equal(result.rejected.length, 5);
+});
+
+
+test("position exit evaluator triggers persisted stop and target only on fresh matching option quotes", () => {
+  const now = 1_800_000_000_000;
+  const position = {
+    status: "OPEN", quantity: 25, averageEntryPrice: 100,
+    stopPrice: 90, targetPrice: 130,
+    strategyPlan: { riskPerUnit: 10, targetR: 3 },
+    contract: { instrumentKey: "NSE_FO|OPT1" },
+  };
+  const baseQuote = { instrumentKey: "NSE_FO|OPT1", lastTradeTime: now - 1000 };
+  const stop = evaluateLiveIndexPositionExit({
+    position, quote: { ...baseQuote, lastPrice: 89 }, now,
+  });
+  assert.equal(stop.action, "EXIT");
+  assert.equal(stop.reasonCode, "STOP_LOSS");
+  assert.equal(stop.quantity, 25);
+  const target = evaluateLiveIndexPositionExit({
+    position, quote: { ...baseQuote, lastPrice: 131 }, now,
+  });
+  assert.equal(target.action, "EXIT");
+  assert.equal(target.reasonCode, "TARGET");
+  const inside = evaluateLiveIndexPositionExit({
+    position, quote: { ...baseQuote, lastPrice: 110 }, now,
+  });
+  assert.equal(inside.action, "HOLD");
+});
+
+test("position exit evaluator fails closed on stale, mismatched or missing position metadata", () => {
+  const now = 1_800_000_000_000;
+  const position = {
+    status: "OPEN", quantity: 25, averageEntryPrice: 100,
+    stopPrice: 90, targetPrice: 130,
+    strategyPlan: { riskPerUnit: 10, targetR: 3 },
+    contract: { instrumentKey: "NSE_FO|OPT1" },
+  };
+  assert.equal(evaluateLiveIndexPositionExit({
+    position, quote: { instrumentKey: "NSE_FO|OPT1", lastPrice: 80, lastTradeTime: now - 30_000 }, now,
+  }).action, "HOLD");
+  assert.equal(evaluateLiveIndexPositionExit({
+    position, quote: { instrumentKey: "NSE_FO|OPT2", lastPrice: 80, lastTradeTime: now - 1000 }, now,
+  }).action, "HOLD");
+  assert.equal(evaluateLiveIndexPositionExit({
+    position: { ...position, status: "EXIT_PENDING" },
+    quote: { instrumentKey: "NSE_FO|OPT1", lastPrice: 80, lastTradeTime: now - 1000 }, now,
+  }).action, "HOLD");
 });

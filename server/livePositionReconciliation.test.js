@@ -47,6 +47,8 @@ test("reconciled entry fills persist once and duplicate broker trades are idempo
   const intent = {
     positionId: "position-1", positionEffect: "ENTRY", transactionType: "BUY",
     requestId: "entry-request-1", quantity: 10,
+    contract: { instrumentKey: "NSE_FO|OPT1", segment: "NSE_FO", optionType: "CE", lotSize: 25 },
+    strategyPlan: { riskPerUnit: 10, targetR: 3 },
   };
   const reconciliation = {
     status: "FILLED", terminal: true,
@@ -66,6 +68,9 @@ test("reconciled entry fills persist once and duplicate broker trades are idempo
   const position = db.docs.get("liveTradingPositions/user-1__position-1");
   assert.equal(position.quantity, 10);
   assert.equal(position.averageEntryPrice, 106);
+  assert.equal(position.stopPrice, 96);
+  assert.equal(position.targetPrice, 136);
+  assert.equal(position.contract.instrumentKey, "NSE_FO|OPT1");
   assert.equal(first.applied.length, 2);
   assert.ok(second.applied.every((item) => item.duplicate));
 });

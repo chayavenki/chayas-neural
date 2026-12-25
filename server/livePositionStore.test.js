@@ -83,3 +83,42 @@ test("cancelling the unfilled remainder of an exit reopens the remaining positio
   assert.equal(p.quantity, 6);
   assert.equal(p.pendingExitQuantity, 0);
 });
+
+
+test("entry fills persist the option contract and recompute stop/target from actual weighted fill price", () => {
+  const contract = {
+    instrumentKey: "NSE_FO|OPT1", underlyingKey: "NSE_INDEX|Nifty 50",
+    optionType: "CE", segment: "NSE_FO", lotSize: 25,
+  };
+  const strategyPlan = { riskPerUnit: 10, targetR: 3 };
+  let position = reduceLivePosition(null, {
+    ...entry("entry-0001", 10, 100), contract, strategyPlan,
+  }).position;
+  assert.equal(position.stopPrice, 90);
+  assert.equal(position.targetPrice, 130);
+  position = reduceLivePosition(position, {
+    ...entry("entry-0002", 5, 120), contract, strategyPlan,
+  }).position;
+  assert.equal(position.averageEntryPrice, 106.66666666666667);
+  assert.equal(position.stopPrice, 96.65);
+  assert.equal(position.targetPrice, 136.65);
+  assert.equal(position.contract.instrumentKey, "NSE_FO|OPT1");
+});
+
+test("entry fills cannot replace the original contract or risk plan", () => {
+  let position = reduceLivePosition(null, {
+    ...entry("entry-0001", 10, 100),
+    contract: { instrumentKey: "NSE_FO|OPT1" },
+    strategyPlan: { riskPerUnit: 10, targetR: 3 },
+  }).position;
+  assert.throws(() => reduceLivePosition(position, {
+    ...entry("entry-0002", 5, 100),
+    contract: { instrumentKey: "NSE_FO|OPT2" },
+    strategyPlan: { riskPerUnit: 10, targetR: 3 },
+  }), /cannot change its option contract/);
+  assert.throws(() => reduceLivePosition(position, {
+    ...entry("entry-0003", 5, 100),
+    contract: { instrumentKey: "NSE_FO|OPT1" },
+    strategyPlan: { riskPerUnit: 12, targetR: 3 },
+  }), /original risk plan cannot be replaced/);
+});
