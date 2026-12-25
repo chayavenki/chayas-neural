@@ -114,7 +114,8 @@ export function createLiveIndexStrategyRuntime({
       await assertLease();
 
       const optionContracts = [];
-      for (const index of FIVE_INDEXES) {
+      if (openPositions.length < maxOpenPositions && pendingEntryIntents.length === 0) {
+        for (const index of FIVE_INDEXES) {
         const snapshot = marketData.snapshots[index.symbol];
         const preparedStrategy = snapshot
           ? prepareHistoricalIndexStrategy({
@@ -131,6 +132,7 @@ export function createLiveIndexStrategyRuntime({
           spot: snapshot.quote.lastPrice, now: cycleNow,
         });
         if (contract) optionContracts.push(contract);
+        }
       }
       const optionQuotes = optionContracts.length
         ? await broker.getMarketQuotes(token, [...new Set(optionContracts.map((item) => item.instrumentKey))])
