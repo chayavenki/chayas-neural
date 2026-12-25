@@ -7,7 +7,7 @@ test("server tick models mature labels and publish neural/logistic probabilities
   let snapshot;
   const start = 1_800_000_000_000;
   for (let index = 0; index < 140; index += 1) {
-    snapshot = model.observe(25_000 + index * 0.1, start + index * 1_000);
+    snapshot = model.observe(25_000 + index * 0.1, start + index * 5_000);
   }
   assert.ok(snapshot.labeledSamples >= 100);
   assert.ok(snapshot.neuralUpProbability >= 0 && snapshot.neuralUpProbability <= 1);
