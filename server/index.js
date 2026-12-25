@@ -12,7 +12,7 @@ import { createMarketStreamManager } from "./marketStreams.js";
 import { createPortfolioStreamManager } from "./portfolioStreams.js";
 import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
-import { evaluateStrategyGates } from "./strategyGateEngine.js";
+import { evaluateStrategyGates, rankOptionCandidates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
 import {
   fetchPublicQuotesForInstruments,
@@ -1280,6 +1280,58 @@ function parseQuote(instrumentKey, data) {
 }
 
 async function serveApi(request, response, url) {
+  if (url.pathname === "/api/strategy/rank" && request.method === "POST") {
+    const session = getAppSession(request);
+    if (!session) return sendJson(response, 401, { error: "Sign in before ranking option candidates." });
+    const body = await readJsonBody(request, 32 * 1024);
+    const group = body?.group;
+    const keys = Array.isArray(body?.instrumentKeys)
+      ? [...new Set(body.instrumentKeys.filter((key) => typeof key === "string").map((key) => key.trim()).filter(Boolean))]
+      : [];
+    if (!["stocks", "commodity"].includes(group) || keys.length === 0 || keys.length > 400) {
+      return sendJson(response, 400, { error: "Provide a stock or commodity group and between 1 and 400 instrument keys." });
+    }
+    const rows = await getAuthorizedInstruments(keys);
+    if (rows.length !== keys.length) {
+      return sendJson(response, 400, { error: "One or more candidate instruments are not in the current Upstox instrument master." });
+    }
+    const token = resolveSessionUpstoxToken(request, response, session);
+    if (!token) return sendJson(response, 401, { error: "Connect Upstox to rank options using provider OI and volume." });
+    const allowedRows = rows.filter((row) => {
+      const segment = String(row.segment ?? "").toUpperCase();
+      const type = String(row.instrument_type ?? "").toUpperCase();
+      return ["CE", "PE"].includes(type)
+        && (group === "commodity" ? segment === "MCX_FO" : ["NSE_FO", "BSE_FO"].includes(segment));
+    });
+    const instruments = allowedRows.map((row) => normalizeInstrument(row, group));
+    const quotes = {};
+    try {
+      for (let offset = 0; offset < allowedRows.length; offset += 100) {
+        const batch = allowedRows.slice(offset, offset + 100).map((row) => row.instrument_key);
+        if (!batch.length) continue;
+        const query = new URLSearchParams({ instrument_key: batch.join(",") });
+        const result = await upstoxJson(`/v3/market-quote/quotes?${query}`, token);
+        const requestedByKey = new Map(batch.map((key) => [key.replace(/:/g, "|"), key]));
+        for (const [responseKey, value] of Object.entries(result?.data ?? {})) {
+          const matched = matchRequestedInstrumentKey(requestedByKey, responseKey, value);
+          if (!matched) continue;
+          const parsed = parseQuote(matched, value);
+          if (parsed) quotes[matched] = parsed;
+        }
+      }
+    } catch (error) {
+      return sendJson(response, 502, { error: error.message || "Could not retrieve provider option quotes for ranking." });
+    }
+    const ranked = rankOptionCandidates(instruments, quotes, group, 10);
+    return sendJson(response, 200, {
+      quotes,
+      candidateKeys: ranked.map((item) => item.instrumentKey),
+      rankings: ranked,
+      source: "Upstox provider OI and volume · backend ranked",
+      evaluatedAt: Date.now(),
+    });
+  }
+
   if (url.pathname === "/api/strategy/evaluate" && request.method === "POST") {
     const session = getAppSession(request);
     if (!session) return sendJson(response, 401, { error: "Sign in before evaluating a strategy." });
