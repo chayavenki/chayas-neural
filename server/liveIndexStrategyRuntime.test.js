@@ -18,11 +18,19 @@ function memoryFirestore(initial = {}) {
             },
           };
         },
-        where() {
+        where(field, operator, value) {
           return {
-            limit() {
+            limit(maximum) {
               return {
-                async get() { return { docs: [] }; },
+                async get() {
+                  const prefix = `${name}/`;
+                  const rows = [...docs.entries()].filter(([path, item]) =>
+                    path.startsWith(prefix) && path.split("/").length === 2
+                    && (operator !== "==" || item?.[field] === value)).slice(0, maximum);
+                  return { docs: rows.map(([path, data]) => ({
+                    id: path.slice(prefix.length), data: () => data,
+                  })) };
+                },
               };
             },
           };
@@ -116,4 +124,47 @@ test("live index runtime stops before broker reads when market session is closed
   });
   assert.equal(result.status, "MARKET_CLOSED");
   assert.equal(brokerCalls, 0);
+});
+
+
+test("live index runtime blocks a second candidate while a bot BUY intent is unresolved", async () => {
+  const now = Date.parse("2026-12-28T10:00:00+05:30");
+  const db = memoryFirestore({
+    "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 2, expiresAt: now + 60_000 },
+    "liveOrderIntents/pending-entry": {
+      uid: "user-1", transactionType: "BUY", status: "SUBMITTED",
+      requestId: "request-pending", quantity: 25,
+    },
+  });
+  const fiveMinuteRows = rows(60, 5 * 60_000, now);
+  const dailyRows = rows(25, 24 * 60 * 60_000, now);
+  const broker = {
+    async getMarketQuotes(_token, keys) {
+      return Object.fromEntries(keys.map((key) => [key, {
+        instrumentKey: key, lastPrice: 25_000, previousClose: 24_900,
+        lastTradeTime: now - 1000, receivedAt: now, volume: 100_000,
+      }]));
+    },
+    async getIntradayCandles() { return fiveMinuteRows.slice(-3); },
+    async getHistoricalCandles(_token, _key, options) {
+      return options.unit === "minutes" ? fiveMinuteRows : dailyRows;
+    },
+    async getPositions() { return []; },
+    async getOrderBook() { return []; },
+    async getTradeBook() { return []; },
+    async getFunds() { return { equity: { available_margin: 50_000 } }; },
+    async getSessionCharges() {
+      return { EQ: { total: 0 }, FO: { total: 0 }, COM: { total: 0 }, CD: { total: 0 } };
+    },
+  };
+  const runtime = createLiveIndexStrategyRuntime({
+    db, broker, fetchInstrumentMaster: async () => [], now: () => now,
+  });
+  const result = await runtime({
+    uid: "user-1", workerId: "worker-1", fencingToken: 2,
+    token: "authenticated-upstox-token-long-enough", assertLease: async () => {},
+  });
+  assert.equal(result.status, "POSITION_ALREADY_OPEN");
+  assert.equal(result.selected.length, 0);
+  assert.match(result.rejected[0].reason, /entry order is still unresolved/);
 });
