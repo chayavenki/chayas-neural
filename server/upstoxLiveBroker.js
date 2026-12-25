@@ -108,7 +108,7 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
     const query = new URLSearchParams({ from_date: fromDate, to_date: toDate, segment, financial_year: financialYear });
     const result = await requestJson(fetchImpl, `${API_BASE}/v2/trade/profit-loss/charges?${query}`, token);
     const breakdown = normalizeObject(result.data?.charges_breakdown);
-    const total = Number(breakdown.total);
+    const total = breakdown.total == null ? Number.NaN : Number(breakdown.total);
     if (!Number.isFinite(total) || total < 0) {
       throw new Error("Upstox charges response is missing a valid charges_breakdown.total; daily P&L must fail closed.");
     }

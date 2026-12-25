@@ -55,8 +55,8 @@ export function buildBrokerSessionPnlLedger({
   });
   let realizedPnl = 0;
   for (const position of brokerPositions) {
-    const realized = Number(position?.realised);
-    const unrealized = Number(position?.unrealised);
+    const realized = position?.realised == null ? Number.NaN : Number(position.realised);
+    const unrealized = position?.unrealised == null ? Number.NaN : Number(position.unrealised);
     if (!Number.isFinite(realized) || !Number.isFinite(unrealized)) {
       throw new Error("Broker positions are missing finite realized/unrealized P&L fields.");
     }
@@ -65,7 +65,8 @@ export function buildBrokerSessionPnlLedger({
   const normalizedCharges = {};
   let totalCharges = 0;
   for (const segment of PNL_CHARGE_SEGMENTS) {
-    const total = Number(chargesBySegment[segment]?.total);
+    const rawTotal = chargesBySegment[segment]?.total;
+    const total = rawTotal == null ? Number.NaN : Number(rawTotal);
     if (!Number.isFinite(total) || total < 0) {
       throw new Error(`Broker charges for segment ${segment} are unavailable or invalid.`);
     }
@@ -115,8 +116,8 @@ export function calculateVerifiedSessionPnl({ ledger, brokerPositions, brokerOrd
   let unrealized = 0;
   let brokerRealized = 0;
   for (const position of brokerPositions) {
-    const openPnl = Number(position?.unrealised);
-    const closedPnl = Number(position?.realised);
+    const openPnl = position?.unrealised == null ? Number.NaN : Number(position.unrealised);
+    const closedPnl = position?.realised == null ? Number.NaN : Number(position.realised);
     if (!Number.isFinite(openPnl) || !Number.isFinite(closedPnl)) {
       return { verified: false, pnl: null, reason: "Broker position P&L fields are missing or invalid." };
     }
@@ -126,6 +127,9 @@ export function calculateVerifiedSessionPnl({ ledger, brokerPositions, brokerOrd
   if (!Number.isFinite(brokerRealized)) return { verified: false, pnl: null, reason: "Broker realized P&L is invalid." };
   const aggregateLedger = Number.isFinite(ledger.realizedPnl) && ledger.charges
     && Number.isFinite(ledger.charges.total) && ledger.charges.total >= 0;
+  if (ledger.source === "upstox_positions_trade_book_and_trade_charges" && !aggregateLedger) {
+    return { verified: false, pnl: null, reason: "Broker-derived session ledger is missing its aggregate realized P&L or charges total." };
+  }
   const realized = aggregateLedger ? ledger.realizedPnl : fillRealized;
   const charges = aggregateLedger ? ledger.charges.total : fillCharges;
   if (aggregateLedger) {

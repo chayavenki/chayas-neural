@@ -162,3 +162,12 @@ test("session charges fail closed when any trade has an unknown instrument segme
     fromDate: "26-12-2026", toDate: "26-12-2026", financialYear: "2627",
   }), /unsupported instrument segment/);
 });
+
+
+test("charges adapter rejects a null broker total instead of interpreting it as zero", async () => {
+  const { fetchImpl } = mockFetch(async () => ({ status: 200, payload: { data: { charges_breakdown: { total: null } } } }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  await assert.rejects(() => broker.getTradeCharges(TOKEN, {
+    fromDate: "26-12-2026", toDate: "26-12-2026", segment: "FO", financialYear: "2627",
+  }), /charges_breakdown.total/);
+});
