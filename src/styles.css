@@ -1463,3 +1463,42 @@ html[data-theme="light"] .chain-option-value>small,html[data-theme="light"] .cha
   .chain-option-value>b{font-size:10px}
   .chain-option-value>small{font-size:7px}
 }
+
+
+/* Two equal Quantum Core panels: health image + data, then the endless-loop visual. */
+.neural-core-workspace{width:100%;margin:14px 0}
+.neural-core-halves{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch}
+.neural-health-half,.endless-loop-half{min-width:0;padding:16px;display:flex;flex-direction:column}
+.neural-health-half .neural-system-header,.endless-loop-half .neural-system-header{min-height:76px}
+.health-core-visual{height:245px;min-height:245px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.health-core-visual .nc-quantum-svg{width:min(100%,360px);height:100%;max-height:245px}
+.neural-health-data{display:grid;gap:10px;margin-top:8px}
+.neural-health-data-card{min-width:0;padding:10px 11px;border:1px solid rgba(148,163,184,.16);border-radius:8px;background:rgba(15,23,42,.42)}
+.neural-health-data-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px}
+.neural-health-data-head span,.neural-health-summary span{font:700 8px 'DM Mono',monospace;letter-spacing:.6px;color:#8b9bb0}
+.neural-health-data-head b{font:600 9px 'DM Mono',monospace;color:#dce7f3;text-align:right;overflow-wrap:anywhere}
+.neural-health-data-track{height:6px;border-radius:8px;background:#1e293b;overflow:hidden}
+.neural-health-data-track i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,#0ea5e9,#34d399);transition:width .25s ease}
+.neural-health-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:2px}
+.neural-health-summary>div{display:flex;flex-direction:column;gap:5px;min-width:0;padding:10px;border:1px solid rgba(148,163,184,.14);border-radius:8px}
+.neural-health-summary b{font:700 11px 'DM Mono',monospace;color:#e5edf7;overflow-wrap:anywhere}
+.neural-health-summary small{font-size:8px;line-height:1.45;color:#91a0b4}
+.endless-loop-art{display:flex;flex-direction:column;flex:1;min-width:0;padding:10px 4px 0}
+.endless-loop-status{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid rgba(56,189,248,.2);border-radius:8px;background:rgba(8,47,73,.18)}
+.endless-loop-status>b{font:700 9px 'DM Mono',monospace;letter-spacing:.7px;color:#67e8f9}
+.endless-loop-svg{display:block;width:100%;max-height:265px;margin:8px auto 0;overflow:visible}
+.endless-loop-orbit{transform-origin:260px 112px;animation:ncOrbitSpin 24s linear infinite}
+.endless-loop-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:2px}
+.endless-loop-steps>div{display:grid;grid-template-columns:25px 1fr;gap:3px 7px;align-items:center;min-width:0;padding:9px;border:1px solid rgba(56,189,248,.16);border-radius:8px;background:rgba(15,23,42,.38)}
+.endless-loop-steps>div>span{grid-row:span 2;display:grid;place-items:center;width:24px;height:24px;border:1px solid #155e75;border-radius:50%;color:#7dd3fc;font:700 8px 'DM Mono',monospace}
+.endless-loop-steps b{font-size:9px;color:#e2eaf4}
+.endless-loop-steps small{font-size:8px;line-height:1.4;color:#91a0b4;overflow-wrap:anywhere}
+.endless-loop-footer{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:auto;padding:12px 2px 2px;border-top:1px solid rgba(148,163,184,.14)}
+.endless-loop-footer span{display:flex;flex-direction:column;gap:4px;font:700 7px 'DM Mono',monospace;color:#8b9bb0;letter-spacing:.5px}
+.endless-loop-footer b{font-size:9px;color:#dce7f3;letter-spacing:0}
+html[data-theme='light'] .neural-health-data-card,html[data-theme='light'] .neural-health-summary>div,html[data-theme='light'] .endless-loop-steps>div{background:#f7f9fc;border-color:#dce4ee}
+html[data-theme='light'] .neural-health-data-head b,html[data-theme='light'] .neural-health-summary b,html[data-theme='light'] .endless-loop-steps b,html[data-theme='light'] .endless-loop-footer b{color:#172337}
+html[data-theme='light'] .endless-loop-status{background:#edf6ff;border-color:#c8def2}
+html[data-theme='light'] .endless-loop-status>b{color:#155e9b}
+@media(max-width:900px){.neural-core-halves{grid-template-columns:1fr}.neural-health-half .neural-system-header,.endless-loop-half .neural-system-header{min-height:0}}
+@media(max-width:520px){.neural-health-half,.endless-loop-half{padding:11px}.health-core-visual{height:220px;min-height:220px}.neural-health-summary{grid-template-columns:1fr 1fr}.endless-loop-steps{grid-template-columns:1fr}.endless-loop-svg{max-height:220px}.endless-loop-footer{display:grid;grid-template-columns:1fr 1fr}.neural-health-data-head{align-items:flex-start;flex-direction:column;gap:4px}.neural-health-data-head b{text-align:left}}

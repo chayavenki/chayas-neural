@@ -3099,7 +3099,7 @@ function App() {
             )}
           </div>
         )}
-        <footer className="footer"><span>Chayas · Autonomous India Markets Engine</span><span>{liveUpstoxTrading && status.upstoxConnected ? "Live Upstox Algo Active" : "Auto Paper Options (1:3+)"}</span></footer>
+        <footer className="footer"><span>ENDLESS LOOP · {currentGroup === "stocks" ? "STOCK OPTIONS" : currentGroup === "commodity" ? "COMMODITY OPTIONS" : "INDEX OPTIONS"}</span><span>{liveUpstoxTrading && status.upstoxConnected ? "Live Upstox Algo Active" : "Auto Paper Options (1:3+)"}</span></footer>
       </main>
       {showChain && activeChainInstrument && <OptionChainModal instrument={activeChainInstrument} price={chainRows.find((row) => Number.isFinite(row.underlyingSpotPrice))?.underlyingSpotPrice ?? (currentGroup === "equity" ? price : null)} rows={chainRows} expiries={chainExpiries} loading={chainLoading} error={chainError} expiry={chainExpiry} onExpiryChange={setChainExpiry} onClose={() => setShowChain(false)} />}
       {showConnect && <ConnectModal status={status} refreshing={refreshingAccount} requestingAccess={requestingUpstoxAccess} oauthConnecting={oauthConnecting} oauthError={oauthError} onRequestAccess={() => void requestUpstoxAccess()} onRefresh={() => void refreshStatus(true, false)} onClose={() => { setOauthError(""); setShowConnect(false); }} onConnect={() => void connectUpstoxOAuth()} />}
