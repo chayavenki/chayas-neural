@@ -1292,8 +1292,9 @@ async function serveApi(request, response, url) {
       || !instrumentKey || !candleKey) {
       return sendJson(response, 400, { error: "A valid market group, direction, option instrument and candle instrument are required." });
     }
-    const authorized = await getAuthorizedKeys([instrumentKey, candleKey]);
-    if (authorized.length !== new Set([instrumentKey, candleKey]).size) {
+    const requiredKeys = [...new Set([instrumentKey, candleKey])];
+    const authorized = await getAuthorizedKeys(requiredKeys);
+    if (authorized.length !== requiredKeys.length) {
       return sendJson(response, 400, { error: "The strategy instruments are not present in the current Upstox instrument master." });
     }
     const token = resolveSessionUpstoxToken(request, response, session);
@@ -1334,6 +1335,7 @@ async function serveApi(request, response, url) {
       group,
       side,
       quote,
+      underlyingPrice: body.underlyingPrice,
       candles: intradayFresh ? intradayCache.payload.candles : [],
       dailyCandles: dailyFresh ? dailyCache.payload.candles : [],
       model: body.model,
