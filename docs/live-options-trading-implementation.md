@@ -51,6 +51,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Added a pure five-index strategy-cycle orchestrator that runs all five server signals, resolves each nearest-expiry ATM option, sizes a bounded one-lot plan, applies the final ICT/OI/daily/model qualification, and ranks qualified candidates by confidence under the open-position cap. It blocks the cycle unless broker P&L is verified and available margin is valid. It returns candidate data only; it does not submit orders and is not yet invoked by the background worker.
 
+- Added a per-UID, per-index model-state writer that restores each server neural/logistic model, observes only fresh quote ticks, and persists updated weights/history inside a Firestore transaction that verifies the current worker owner and fencing token. It detects concurrent state changes and refuses stale writes. The model now persists the last observed quote timestamp/price so the same provider tick is not counted again after a process restart.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
