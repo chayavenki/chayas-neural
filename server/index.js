@@ -11,6 +11,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { createMarketStreamManager } from "./marketStreams.js";
 import { createPortfolioStreamManager } from "./portfolioStreams.js";
 import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
+import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
 import {
   fetchPublicQuotesForInstruments,
@@ -1278,6 +1279,15 @@ function parseQuote(instrumentKey, data) {
 }
 
 async function serveApi(request, response, url) {
+  if (url.pathname === "/api/ml/predict" && request.method === "POST") {
+    const session = getAppSession(request);
+    if (!session) return sendJson(response, 401, { error: "Sign in to access experimental model forecasts." });
+    const body = await readJsonBody(request, 250_000);
+    if (!body || typeof body !== "object") return sendJson(response, 400, { error: "A forecast request body is required." });
+    const result = buildHybridBaselineForecast(body);
+    return sendJson(response, result.status === "unavailable" ? 422 : 200, result);
+  }
+
   if (url.pathname === "/api/health" && request.method === "GET") {
     return sendJson(response, 200, { ok: true, service: "chayas" });
   }
