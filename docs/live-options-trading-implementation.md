@@ -47,6 +47,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Connected the server index signal to the existing strict server option-qualification gates. A candidate must now also pass fresh underlying/option quotes, increasing provider OI and volume, completed-candle ICT/SMC structure, completed daily trend, neural/logistic agreement, and bounded risk inputs. This qualification stage still needs live contract resolution and the final evaluateLiveOrder check in the worker.
 
+- Added a contract resolver for the five index underlyings that filters the Upstox instrument master to active NSE/BSE FO CE/PE contracts, selects the nearest expiry first, then the closest strike to the live index spot, and validates lot size and contract identity. It returns no contract for malformed, expired, wrong-segment or wrong-underlying rows. The resolver is not yet called by the worker.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
