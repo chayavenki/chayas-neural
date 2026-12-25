@@ -95,8 +95,10 @@ test("authorized-session processor verifies identity and reconciles broker fills
     "liveOrderIntents/intent-1": intent,
   });
   let leaseAssertions = 0;
+  let strategyCalls = 0;
   const process = createAuthorizedSessionReconciliationProcessor({
     db, broker, loadToken: async () => ({ token: "valid-upstox-token-long-enough", userId: "upstox-1", expiresAt: 4000 }),
+    runStrategyCycle: async ({ token }) => { strategyCalls += 1; assert.equal(token, "valid-upstox-token-long-enough"); return { status: "HOLD" }; },
     now: () => 1000, logger: { error() {} },
   });
   const result = await process({
@@ -104,6 +106,8 @@ test("authorized-session processor verifies identity and reconciles broker fills
     assertLease: async () => { leaseAssertions += 1; },
   });
   assert.equal(result.status, "RECONCILED");
+  assert.equal(result.strategyCycle.status, "HOLD");
+  assert.equal(strategyCalls, 1);
   assert.equal(result.reconciledIntents, 1);
   assert.equal(leaseAssertions, 2);
   assert.equal(db.docs.get("liveTradingPositions/user-1__position-1").quantity, 10);
@@ -139,4 +143,24 @@ test("authorized-session processor revokes app sessions after expiry", async () 
   });
   assert.equal(result.status, "REVOKED");
   assert.equal(db.docs.get(`brokerSettings/${settingsId}`).liveAlgoEnabled, false);
+});
+
+
+test("exit-only authorization does not evaluate new index entry candidates", async () => {
+  const settingsId = "settings-exit-only";
+  const exitOnly = { ...settings, liveAlgoEnabled: false, liveExitEnabled: true };
+  const db = memoryFirestore({ [`brokerSettings/${settingsId}`]: exitOnly });
+  let strategyCalls = 0;
+  const process = createAuthorizedSessionReconciliationProcessor({
+    db, broker, loadToken: async () => ({ token: "valid-upstox-token-long-enough", userId: "upstox-1", expiresAt: 4000 }),
+    runStrategyCycle: async () => { strategyCalls += 1; return { status: "SHOULD_NOT_RUN" }; },
+    now: () => 1000, logger: { error() {} },
+  });
+  const result = await process({
+    uid: "user-1", authorization: exitOnly, settingsId, workerId: "worker-1", fencingToken: 3,
+    assertLease: async () => {},
+  });
+  assert.equal(result.status, "RECONCILED");
+  assert.equal(result.strategyCycle, null);
+  assert.equal(strategyCalls, 0);
 });

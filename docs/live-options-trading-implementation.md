@@ -53,6 +53,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Added a per-UID, per-index model-state writer that restores each server neural/logistic model, observes only fresh quote ticks, and persists updated weights/history inside a Firestore transaction that verifies the current worker owner and fencing token. It detects concurrent state changes and refuses stale writes. The model now persists the last observed quote timestamp/price so the same provider tick is not counted again after a process restart.
 
+- Added an opt-in five-index strategy runtime behind LIVE_TRADING_STRATEGY_CYCLE_ENABLED=false. For entry-authorized sessions it fetches authenticated five-index data (with 60-second candle caching), updates fenced per-account tick models, refreshes broker positions/orders/trades/funds/segment charges, verifies session P&L, checks bot-owned open positions, resolves option contracts/quotes, and persists an auditable candidate cycle plus P&L snapshot. The worker is rate-bounded to two concurrent accounts and a five-second cycle interval. This runtime only evaluates/persists candidates; it does not call evaluateLiveOrder or place orders.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.

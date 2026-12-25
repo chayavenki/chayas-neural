@@ -56,3 +56,32 @@ test("five-index market pipeline marks missing index quotes as WAITING_DATA", as
 test("five-index market pipeline rejects missing authenticated market-data dependencies", async () => {
   await assert.rejects(() => fetchFiveIndexMarketData({ broker: {}, token }), /authenticated Upstox broker/);
 });
+
+
+test("five-index collector refreshes quotes but reuses candle history within the cache window", async () => {
+  let quoteCalls = 0;
+  let candleCalls = 0;
+  const base = now;
+  const broker = {
+    async getMarketQuotes(_token, keys) {
+      quoteCalls += 1;
+      return Object.fromEntries(keys.map((key) => [key, {
+        instrumentKey: key, lastPrice: 25000, lastTradeTime: base - 1000,
+      }]));
+    },
+    async getIntradayCandles() { candleCalls += 1; return candleRows(60, 5 * 60_000, base); },
+    async getHistoricalCandles(_token, _key, options) {
+      candleCalls += 1;
+      return options.unit === "minutes"
+        ? candleRows(60, 5 * 60_000, base)
+        : candleRows(25, 24 * 60 * 60_000, Date.parse("2026-12-25T10:00:00+05:30"));
+    },
+  };
+  const cache = new Map();
+  await fetchFiveIndexMarketData({ broker, token, now: base, candleCache: cache });
+  await fetchFiveIndexMarketData({ broker, token, now: base + 1000, candleCache: cache });
+  assert.equal(quoteCalls, 2);
+  assert.equal(candleCalls, 15);
+  await fetchFiveIndexMarketData({ broker, token, now: base + 61_000, candleCache: cache });
+  assert.equal(candleCalls, 30);
+});

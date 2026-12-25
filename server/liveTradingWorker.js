@@ -154,9 +154,11 @@ export function createLiveTradingWorker({
   intervalMs = 2_000,
   leaseMs = DEFAULT_LEASE_MS,
   heartbeatMs = DEFAULT_HEARTBEAT_MS,
+  maxConcurrentSessions = 2,
   now = () => Date.now(),
 }) {
-  if (!db || typeof processAuthorizedSession !== "function") {
+  if (!db || typeof processAuthorizedSession !== "function"
+    || !Number.isSafeInteger(maxConcurrentSessions) || maxConcurrentSessions < 1) {
     throw new TypeError("A Firestore-compatible db and processAuthorizedSession callback are required.");
   }
   let timer = null;
@@ -240,9 +242,13 @@ export function createLiveTradingWorker({
       ]);
       const sessions = new Map();
       for (const doc of [...entrySnapshot.docs, ...exitSnapshot.docs]) sessions.set(doc.id, doc);
-      await Promise.all([...sessions.values()].map((doc) =>
-        processUid(doc.data()?.uid ?? doc.id, doc.data(), doc.id)
-          .catch((error) => logger.error("Live trading worker session failed:", error.message))));
+      const documents = [...sessions.values()];
+      for (let index = 0; index < documents.length; index += maxConcurrentSessions) {
+        const batch = documents.slice(index, index + maxConcurrentSessions);
+        await Promise.all(batch.map((doc) =>
+          processUid(doc.data()?.uid ?? doc.id, doc.data(), doc.id)
+            .catch((error) => logger.error("Live trading worker session failed:", error.message))));
+      }
     } catch (error) {
       logger.error("Live trading worker scan failed:", error.message);
     } finally {
