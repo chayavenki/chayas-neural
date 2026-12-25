@@ -2925,7 +2925,6 @@ async function serveApi(request, response, url) {
     const orderType = sanitizeShortString(body?.orderType, 16).toUpperCase() || "MARKET";
     const product = sanitizeShortString(body?.product, 4).toUpperCase() || "I";
     const quantity = Number(body?.quantity);
-    const price = Number(body?.price) || 0;
     if (!["BUY", "SELL"].includes(transactionType)) {
       return sendJson(response, 400, { error: "transactionType must be BUY or SELL." });
     }
@@ -2961,7 +2960,7 @@ async function serveApi(request, response, url) {
       pnlResult = calculateVerifiedSessionPnl({ ledger: ledgerDoc.exists ? ledgerDoc.data() : null, brokerPositions, brokerOrders, sessionDate });
     } catch { pnlResult = { verified: false, pnl: null }; }
     const policyDecision = evaluateLiveOrder({
-      settings: { enabled: entryAuthorized, mode: entryAuthorized ? 'AUTO' : 'MANAGED_EXIT' },
+      settings: { enabled: entryAuthorized || exitAuthorized, mode: 'AUTO' },
       readiness: liveTradingReadiness(process.env, true), instrument: inst, quote: brokerQuote,
       funds: brokerFunds, positions: brokerPositions, dailyPnl: pnlResult.pnl,
       dailyPnlVerified: pnlResult.verified, transactionType, orderType, product, quantity, env: process.env,
@@ -2990,13 +2989,11 @@ async function serveApi(request, response, url) {
       return sendJson(response, 202, { requestId, orderId: saved.orderId ?? null, status: saved.status === "SUBMITTED" ? "submitted" : saved.status === "REJECTED" ? "rejected" : "unknown", message: "This intent was already attempted and will not be resubmitted. Reconcile with Upstox." });
     }
     let result = null;
-    let lastErr = null;
     try {
       const placed = await upstoxLiveBroker.placeMarketOrder(token, payload);
       result = { data: { order_id: placed.orderId }, raw: placed.raw };
     } catch (error) {
-      lastErr = error;
-      const classification = classifyUpstoxSubmission({ status: error.status ?? 0, payload: error.payload ?? null, error });
+      const classification = classifyUpstoxSubmission({ httpStatus: error.status ?? 0, payload: error.payload ?? null });
       if (classification.status === 'REJECTED') {
         await intentRef.set({ status: 'REJECTED', statusMessage: classification.message, updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => undefined);
         return sendJson(response, 422, { requestId, status: 'rejected', error: classification.message, orderSent: false });
