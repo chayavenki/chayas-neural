@@ -40,7 +40,7 @@ test("broker adapter exposes funds, positions, order book, and order detail read
     return { status: 200, payload: { data: { status: "complete", average_price: 100 } } };
   });
   const broker = createUpstoxLiveBroker({ fetchImpl });
-  assert.equal((await broker.getFunds(TOKEN)).data.equity.available_margin, 50000);
+  assert.equal((await broker.getFunds(TOKEN)).equity.available_margin, 50000);
   assert.equal((await broker.getPositions(TOKEN))[0].net_quantity, 25);
   assert.equal((await broker.getOrderBook(TOKEN))[0].order_id, "ord-1");
   assert.equal((await broker.getOrderDetails(TOKEN, "ord-1")).data.average_price, 100);
