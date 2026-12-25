@@ -40,12 +40,10 @@ export function reconcileLiveOrderIntent({ intent, brokerOrders, brokerTrades })
   const seenTradeIds = new Set();
   const fills = [];
   for (const trade of orderTrades) {
-    const tradeInstrument = trade.instrument_token ?? trade.instrument_key;
     const quantity = Number(trade.quantity);
     const price = Number(trade.average_price);
     const tradeId = trade.trade_id;
     if (typeof tradeId !== "string" || !tradeId || seenTradeIds.has(tradeId)
-      || tradeInstrument !== intent.instrumentKey
       || String(trade.transaction_type ?? "").toUpperCase() !== intent.transactionType
       || !Number.isSafeInteger(quantity) || quantity <= 0 || !finitePositive(price)) {
       return unknown("Broker trade fills are malformed, duplicated, or inconsistent with the intent.");
