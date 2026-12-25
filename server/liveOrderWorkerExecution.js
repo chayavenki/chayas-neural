@@ -219,6 +219,10 @@ export async function executeGuardedLiveIndexExit({
     || !position.contract?.instrumentKey || !["NSE_FO", "BSE_FO"].includes(position.contract.segment)
     || !["CE", "PE"].includes(position.contract.optionType)
     || !Number.isSafeInteger(position.contract.lotSize) || position.contract.lotSize <= 0
+    || quote?.instrumentKey !== position.contract.instrumentKey
+    || !Number.isFinite(quote?.lastPrice) || quote.lastPrice <= 0
+    || !Number.isFinite(quote?.lastTradeTime) || currentTime - quote.lastTradeTime < 0
+    || currentTime - quote.lastTradeTime > 15_000
     || !Array.isArray(brokerPositions)) {
     return { status: "BLOCKED", orderSent: false, reason: "Session exit authorization, bot-owned position, contract or broker position data is incomplete." };
   }
@@ -263,7 +267,7 @@ export async function executeGuardedLiveIndexExit({
     tag: ids.brokerTag, brokerTag: ids.brokerTag,
     positionId: position.positionId, positionEffect: "EXIT",
     contract: position.contract, exitReason: position.exitReason ?? "PROTECTIVE_EXIT",
-    cycleId, sessionDate, status: "SUBMITTING",
+    cycleId, sessionDate, sessionExpiresAt: authorization.sessionExpiresAt, status: "SUBMITTING",
     createdAt: currentTime, updatedAt: currentTime, workerId, fencingToken,
   };
   const event = {
