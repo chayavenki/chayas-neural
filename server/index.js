@@ -1466,7 +1466,6 @@ async function serveApi(request, response, url) {
         quantityWithinLimits = quantity <= maxQuantity;
       }
     }
-    const userId = createHash("sha256").update(session.uid).digest("hex");
     const modelInstrumentId = createHash("sha256").update(candleKey).digest("hex");
     const modelDocument = await firestore().collection("users").doc(session.uid)
       .collection("models").doc(modelInstrumentId).get().catch(() => null);
