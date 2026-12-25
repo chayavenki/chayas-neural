@@ -33,8 +33,8 @@ function isPersistedState(value) {
     && typeof value.instrumentKey === "string"
     && Number.isSafeInteger(value.observedTicks) && value.observedTicks >= 0
     && Number.isSafeInteger(value.labeledSamples) && value.labeledSamples >= 0
-    && (value.lastTickAt === null || Number.isFinite(value.lastTickAt))
-    && (value.lastTickPrice === null || (Number.isFinite(value.lastTickPrice) && value.lastTickPrice > 0))
+    && (value.lastTickAt == null || Number.isFinite(value.lastTickAt))
+    && (value.lastTickPrice == null || (Number.isFinite(value.lastTickPrice) && value.lastTickPrice > 0))
     && Array.isArray(value.firstLayer) && value.firstLayer.length === HIDDEN_UNITS
     && value.firstLayer.every((weights) => finiteArray(weights, 4))
     && finiteArray(value.firstBias, HIDDEN_UNITS)
@@ -161,7 +161,7 @@ export class LiveTickModels {
     this.observedTicks = value.observedTicks;
     this.labeledSamples = value.labeledSamples;
     this.lastTickAt = value.lastTickAt;
-    this.lastObservedTick = value.lastTickAt !== null && value.lastTickPrice !== null
+    this.lastObservedTick = Number.isFinite(value.lastTickAt) && Number.isFinite(value.lastTickPrice)
       ? { time: value.lastTickAt, price: value.lastTickPrice } : null;
   }
 
