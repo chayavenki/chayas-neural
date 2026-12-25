@@ -3182,7 +3182,14 @@ function NavButton({ active, icon, label, onClick }: { active: boolean; icon: st
   return <button className={`nav-button ${active ? "active" : ""}`} onClick={onClick}><span>{icon}</span>{label}{active && <i />}</button>;
 }
 
-function MiniSparkline({ values }: { values: number[] }) {\n  if (values.length < 2) return <svg className="market-sparkline" viewBox="0 0 100 30" aria-hidden="true" />;\n  const min = Math.min(...values); const max = Math.max(...values); const range = Math.max(max - min, 1e-6);\n  const points = values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(1)},${(28 - (value - min) / range * 22).toFixed(1)}`).join(" ");\n  return <svg className="market-sparkline" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points={points} fill="none" stroke={values[values.length - 1] >= values[0] ? "#43c69a" : "#e87986"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;\n}\n\nfunction InstrumentCard({ item, active, onClick, quote }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null }) {
+function MiniSparkline({ values }: { values: number[] }) {
+  if (values.length < 2) return <svg className="market-sparkline" viewBox="0 0 100 30" aria-hidden="true" />;
+  const min = Math.min(...values); const max = Math.max(...values); const range = Math.max(max - min, 1e-6);
+  const points = values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(1)},${(28 - (value - min) / range * 22).toFixed(1)}`).join(" ");
+  return <svg className="market-sparkline" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points={points} fill="none" stroke={values[values.length - 1] >= values[0] ? "#43c69a" : "#e87986"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
+
+function InstrumentCard({ item, active, onClick, quote }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null }) {
   return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
 }
 
@@ -3522,6 +3529,20 @@ function OptionChainModal({
   onExpiryChange: (expiry: string) => void;
   onClose: () => void;
 }) {
+  const [selectedOption, setSelectedOption] = useState<{ key: string; label: string } | null>(null);
+  const [optionCandles, setOptionCandles] = useState<Candle[]>([]);
+  const [optionHistoryLoading, setOptionHistoryLoading] = useState(false);
+  useEffect(() => {
+    if (!selectedOption) { setOptionCandles([]); return; }
+    const controller = new AbortController();
+    setOptionHistoryLoading(true);
+    const params = new URLSearchParams({ instrumentKey: selectedOption.key, timeframe: "5m" });
+    void api<{ candles: Candle[] }>(`/api/candles?${params}`, { signal: controller.signal }).then((result) => {
+      if (!controller.signal.aborted) setOptionCandles(Array.isArray(result.candles) ? result.candles.slice(-48) : []);
+    }).catch(() => { if (!controller.signal.aborted) setOptionCandles([]); }).finally(() => { if (!controller.signal.aborted) setOptionHistoryLoading(false); });
+    return () => controller.abort();
+  }, [selectedOption?.key]);
+  const optionPoints = optionCandles.length < 2 ? "" : (() => { const values = optionCandles.map((item) => item.close); const min = Math.min(...values); const range = Math.max(Math.max(...values) - min, 1e-6); return values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(1)},${(90 - (value - min) / range * 80).toFixed(1)}`).join(" "); })();
   const sortedRows = [...rows].sort((left, right) => left.strike - right.strike);
   const nearestIndex = price !== null && sortedRows.length
     ? sortedRows.reduce((nearest, row, index) => Math.abs(row.strike - price) < Math.abs(sortedRows[nearest].strike - price) ? index : nearest, 0)
@@ -3535,7 +3556,9 @@ function OptionChainModal({
     <div className="modal-head"><div><h2 id="chain-title">{instrument.symbol} option chain</h2><p>Calls on the left · puts on the right · nearest 21 strikes around ATM.</p></div><button className="icon-button" onClick={onClose} aria-label="Close option chain">×</button></div>
     <div className="chain-controls"><label>Expiry<select value={expiry} onChange={(event) => onExpiryChange(event.target.value)}>{expiries.map((date) => <option value={date} key={date}>{date}</option>)}</select></label><span>Spot <b>{price === null ? "—" : `₹${fmtPrice(price)}`}</b></span><span>{rows.length} strikes</span></div>
     {error && <div className="page-error">{error}</div>}
-    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels chain-three"><span>CALLS · LTP / OI / IV</span><span>STRIKE</span><span>PUTS · LTP / OI / IV</span></div>{visibleRows.map((row) => <div className={`chain-row chain-three ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><OptionLegCell leg={row.call} format={value} /><b>{fmtPrice(row.strike)}</b><OptionLegCell leg={row.put} format={value} /></div>)}</div>}
+    {selectedOption && <section className="option-history-panel"><div className="option-history-head"><b>{selectedOption.label} · 5-minute price history</b><span>{optionCandles.length ? `₹${fmtPrice(optionCandles[optionCandles.length - 1].close)}` : optionHistoryLoading ? "Loading…" : "History unavailable"}</span></div>{optionHistoryLoading ? <div className="chart-empty">Loading selected option candles…</div> : optionCandles.length < 2 ? <div className="chart-empty">Not enough historical candles are available for this contract yet.</div> : <svg className="option-history-chart" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${selectedOption.label} historical option prices`}><polyline points={optionPoints} fill="none" stroke="#8db1ff" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /></svg>}</section>}
+
+    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels chain-three"><span>CALLS · LTP / OI / IV</span><span>STRIKE</span><span>PUTS · LTP / OI / IV</span></div>{visibleRows.map((row) => <div className={`chain-row chain-three ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><button type="button" className="chain-contract-select" title="Show call price history" onClick={() => row.call && setSelectedOption({ key: row.call.instrumentKey, label: `${instrument.symbol} ${fmtPrice(row.strike)} CE` })}><OptionLegCell leg={row.call} format={value} /></button><b>{fmtPrice(row.strike)}</b><button type="button" className="chain-contract-select" title="Show put price history" onClick={() => row.put && setSelectedOption({ key: row.put.instrumentKey, label: `${instrument.symbol} ${fmtPrice(row.strike)} PE` })}><OptionLegCell leg={row.put} format={value} /></button></div>)}</div>}
     {!loading && !error && visibleRows.length === 0 && <div className="chart-empty">No option strikes are available for this underlying and expiry.</div>}
     <div className="modal-foot">Market data only. Greeks, bid/ask depth and IV are shown when Upstox provides them; this is not a trade recommendation.</div>
   </section></div>;
