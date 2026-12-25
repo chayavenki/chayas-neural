@@ -1267,6 +1267,11 @@ function matchRequestedInstrumentKey(requestedByKey, responseKey, quote) {
 function parseQuote(instrumentKey, data) {
   const lastPrice = Number(data.last_price);
   if (!Number.isFinite(lastPrice)) return null;
+  const rawTradeTime = data.last_trade_time ?? data.last_trade_time_ms;
+  const numericTradeTime = Number(rawTradeTime);
+  const parsedTradeTime = Number.isFinite(numericTradeTime) && numericTradeTime > 0
+    ? (numericTradeTime < 1e12 ? numericTradeTime * 1000 : numericTradeTime)
+    : Date.parse(String(rawTradeTime ?? ""));
   return {
     instrumentKey,
     lastPrice,
@@ -1277,7 +1282,7 @@ function parseQuote(instrumentKey, data) {
     previousOpenInterest: Number.isFinite(Number(data.previous_oi ?? data.prev_oi)) ? Number(data.previous_oi ?? data.prev_oi) : null,
     high: Number.isFinite(Number(data.ohlc?.high)) ? Number(data.ohlc.high) : null,
     low: Number.isFinite(Number(data.ohlc?.low)) ? Number(data.ohlc.low) : null,
-    lastTradeTime: Number.isFinite(Number(data.last_trade_time)) ? Number(data.last_trade_time) : null,
+    lastTradeTime: Number.isFinite(parsedTradeTime) ? parsedTradeTime : null,
     receivedAt: Date.now(),
   };
 }
@@ -3014,7 +3019,8 @@ async function serveApi(request, response, url) {
     };
     orderUpdates.unshift(record);
     if (orderUpdates.length > maxOrderUpdates) orderUpdates.length = maxOrderUpdates;
-    return sendJson(response, 200, {
+    return sendJson(response, 202, {
+      requestId,
       orderId,
       status: "submitted",
       instrumentKey,
