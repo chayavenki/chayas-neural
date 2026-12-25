@@ -39,7 +39,7 @@ LIVE_TRADING_EXIT_CYCLE_ENABLED=false
 LIVE_TRADING_ORDER_EXECUTION_ENABLED=false
 ```
 
-In addition, `server/liveTradingPolicy.js` has a source-level `SERVER_WORKER_IMPLEMENTED = false` lock. Environment variables cannot override it. The worker's code being present is not evidence that a production deployment, static egress IP, Upstox algo registration, broker account binding, or operational recovery has been validated.
+The source-level `SERVER_WORKER_IMPLEMENTED = false` lock has been removed. The worker readiness gate remains explicit: `LIVE_TRADING_SERVER_WORKER_READY` must be set to `true` only after deployment and independent validation. Removing the source lock does not mark the worker ready, change any environment defaults, bypass strategy qualification, or authorize live orders.
 
 ## Remaining before real orders can be authorized
 
@@ -48,7 +48,7 @@ In addition, `server/liveTradingPolicy.js` has a source-level `SERVER_WORKER_IMP
 3. Verify the exact live API response shapes and account semantics against the connected Upstox account, including positions, order status/quantity fields, trade-book coverage, charges by segment, and static-IP masking behavior.
 4. Run the full `npm test`, `npm run lint`, and `npm run build` suite in CI; fix all failures. Run staging integration tests with mocked Upstox and Firestore for process crashes before/after submit, token revocation, worker failover, stale fencing, duplicate intents, ambiguous broker outcomes, partial fills, rejected/cancelled exits, and session loss.
 5. Exercise the full server worker in a non-production/sandbox environment with order execution disabled first, then perform a separately approved controlled broker validation. Verify restart recovery and operator alerts before considering any real-money enablement.
-6. Only after documented review and explicit deployment approval should the source readiness lock and production environment flags be changed. Do not turn on entry automation merely because strategy candidates are being produced.
+6. Only after documented review and explicit deployment approval should the production readiness and execution environment flags be changed. Do not turn on entry automation merely because strategy candidates are being produced.
 
 ## Operational safety
 
