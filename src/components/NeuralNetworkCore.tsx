@@ -149,18 +149,31 @@ export function NeuralNetworkCore({
     : selectedLoop.universeCount > 0 ? (selectedLoop.candidateCount / selectedLoop.universeCount) * 100 : 0;
   const comboPct = combosTested > 0 ? (combosPassed / combosTested) * 100 : 0;
   const modelPct = Math.min(100, (totalLabeledTicks / 150) * 100);
-  const healthMeters = marketGroup === "equity"
+  const commodityNeuralUp = selectedCommodity?.model?.neuralUpProbability ?? null;
+  const commodityLogisticUp = selectedCommodity?.model?.logisticUpProbability ?? null;
+  const commodityObservedTicks = selectedCommodity?.model?.observedTicks ?? 0;
+  const commodityLabeledSamples = selectedCommodity?.model?.labeledSamples ?? 0;
+  const commodityConsensus = selectedCommodity?.analysis?.consensus;
+  const commodityQuoteFresh = Boolean(selectedCommodity?.price && selectedCommodity.price > 0 && quoteFresh);
+  const healthMeters = marketGroup === "commodity" && selectedCommodity
     ? [
-        { label: "HISTORICAL COVERAGE", value: `${Math.round(historyPct)}%`, detail: `${candlesLoadedCount} of ${totalIndexCount} indices loaded · 5m + 1D`, percent: historyPct, tone: "crimson" as const },
-        { label: "STRATEGIES READY", value: `${readyStrategies.length}/${strategyList.length}`, detail: `${waitingStrategies} waiting · ${unqualifiedStrategies} without a qualified setup`, percent: strategyPct, tone: "cyan" as const },
-        { label: "COMBO PASS RATE", value: combosTested ? `${Math.round(comboPct)}%` : "—", detail: `${combosPassed} of ${combosTested} tested combinations passed`, percent: comboPct, tone: "emerald" as const },
-        { label: "NEURAL TICK MATURITY", value: `${totalLabeledTicks} TICKS`, detail: `${modelCount} models · online labels toward 150-tick benchmark`, percent: modelPct, tone: "amber" as const },
+        { label: "MARKET DATA", value: commodityQuoteFresh ? "FRESH" : "PENDING", detail: `${selectedCommodity.label} · MCX FUT ${selectedCommodity.expiry} · ${feedLabel}`, percent: commodityQuoteFresh ? 100 : 12, tone: "crimson" as const },
+        { label: "UNIVERSE SCAN", value: commodityConsensus?.bias ? commodityConsensus.bias.toUpperCase() : "ANALYZING", detail: commodityConsensus?.detail ?? "Waiting for selected futures agent analysis", percent: commodityConsensus?.status === "READY" ? 100 : strategyPct, tone: "cyan" as const },
+        { label: "MODEL COVERAGE", value: commodityNeuralUp !== null && commodityLogisticUp !== null ? `${Math.round(commodityNeuralUp * 100)}% / ${Math.round(commodityLogisticUp * 100)}%` : "WARMING", detail: `Neural / logistic UP · ${commodityObservedTicks} live ticks · ${commodityLabeledSamples} matured labels`, percent: Math.min(100, commodityObservedTicks), tone: "emerald" as const },
+        { label: "INSTRUMENT SCOPE", value: `${selectedCommodity.candlesLoaded} CANDLES`, detail: `${selectedCommodity.label} · expiry ${selectedCommodity.expiry}`, percent: Math.min(100, (selectedCommodity.candlesLoaded / 30) * 100), tone: "amber" as const },
       ]
-    : [
-        { label: "MARKET DATA", value: feedGood ? "FRESH" : "PENDING", detail: feedLabel, percent: feedGood ? 100 : 12, tone: "crimson" as const },
-        { label: "UNIVERSE SCAN", value: `${selectedLoop.candidateCount} CANDIDATES`, detail: `${selectedLoop.universeCount} scanned in current market scope`, percent: strategyPct, tone: "cyan" as const },
-        { label: "MODEL COVERAGE", value: `${modelCount} MODELS`, detail: `${totalLabeledTicks} labeled ticks available to the model layer`, percent: modelPct, tone: "emerald" as const },
-        { label: "INSTRUMENT SCOPE", value: `${instrumentCount} INSTRUMENTS`, detail: `${selectedLoop.universeCount} currently included in this loop`, percent: historyPct, tone: "amber" as const },
+    : marketGroup === "equity"
+      ? [
+          { label: "HISTORICAL COVERAGE", value: `${Math.round(historyPct)}%`, detail: `${candlesLoadedCount} of ${totalIndexCount} indices loaded · 5m + 1D`, percent: historyPct, tone: "crimson" as const },
+          { label: "STRATEGIES READY", value: `${readyStrategies.length}/${strategyList.length}`, detail: `${waitingStrategies} waiting · ${unqualifiedStrategies} without a qualified setup`, percent: strategyPct, tone: "cyan" as const },
+          { label: "COMBO PASS RATE", value: combosTested ? `${Math.round(comboPct)}%` : "—", detail: `${combosPassed} of ${combosTested} tested combinations passed`, percent: comboPct, tone: "emerald" as const },
+          { label: "NEURAL TICK MATURITY", value: `${totalLabeledTicks} TICKS`, detail: `${modelCount} models · online labels toward 150-tick benchmark`, percent: modelPct, tone: "amber" as const },
+        ]
+      : [
+          { label: "MARKET DATA", value: feedGood ? "FRESH" : "PENDING", detail: feedLabel, percent: feedGood ? 100 : 12, tone: "crimson" as const },
+          { label: "UNIVERSE SCAN", value: `${selectedLoop.candidateCount} CANDIDATES`, detail: `${selectedLoop.universeCount} scanned in current market scope`, percent: strategyPct, tone: "cyan" as const },
+          { label: "MODEL COVERAGE", value: `${modelCount} MODELS`, detail: `${totalLabeledTicks} labeled ticks available to the model layer`, percent: modelPct, tone: "emerald" as const },
+          { label: "INSTRUMENT SCOPE", value: `${instrumentCount} INSTRUMENTS`, detail: `${selectedLoop.universeCount} currently included in this loop`, percent: historyPct, tone: "amber" as const },
       ];
   const pipelineStages = [
     { title: "MARKET DATA", detail: feedGood ? "Quote feed available" : "Awaiting fresh data" },
@@ -291,41 +304,6 @@ export function NeuralNetworkCore({
           </div>
         </section>
       </div>
-
-      {marketGroup === "commodity" && selectedCommodity && (
-        <section className="nc-commodity-focus" aria-label={`Selected MCX futures analysis for ${selectedCommodity.label}`}>
-          <div className="nc-commodity-focus-head">
-            <div>
-              <span>SELECTED FUTURES · QUANTUM ANALYSIS</span>
-              <b>{selectedCommodity.label}</b>
-              <small>MCX FUT · {selectedCommodity.expiry} · {selectedCommodity.candlesLoaded} provider 5m candles</small>
-            </div>
-            <div className="nc-commodity-focus-price">
-              <b>{selectedCommodity.price === null ? "—" : `₹${selectedCommodity.price.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</b>
-              <small className={selectedCommodity.netChange === null ? "" : selectedCommodity.netChange >= 0 ? "positive" : "negative"}>
-                {selectedCommodity.netChange === null ? "Awaiting quote change" : `${selectedCommodity.netChange >= 0 ? "▲" : "▼"} ₹${Math.abs(selectedCommodity.netChange).toFixed(2)}`}
-              </small>
-            </div>
-          </div>
-          <div className="nc-commodity-focus-metrics">
-            <div><span>NEURAL MODEL</span><b>{selectedCommodity.model?.neuralUpProbability === null || !selectedCommodity.model ? "WARMING" : `${(selectedCommodity.model.neuralUpProbability * 100).toFixed(1)}% UP`}</b><small>{selectedCommodity.model?.labeledSamples ?? 0}/100 matured labels</small></div>
-            <div><span>LOGISTIC MODEL</span><b>{selectedCommodity.model?.logisticUpProbability === null || !selectedCommodity.model ? "WARMING" : `${(selectedCommodity.model.logisticUpProbability * 100).toFixed(1)}% UP`}</b><small>{selectedCommodity.model?.observedTicks ?? 0} live ticks observed</small></div>
-            <div><span>AGENT CONSENSUS</span><b>{selectedCommodity.analysis?.consensus.bias.toUpperCase() ?? "PENDING"}</b><small>{selectedCommodity.analysis?.consensus.status ?? "Waiting for live analysis"}</small></div>
-          </div>
-          <p>{selectedCommodity.analysis?.consensus.detail ?? "Waiting for fresh MCX ticks and provider candles to calculate trend, structure, OI, volume and model consensus."}</p>
-          {selectedCommodity.analysis && (
-            <div className="nc-commodity-agents">
-              {selectedCommodity.analysis.agents.map((agent) => (
-                <div key={agent.id}>
-                  <span>{agent.name.toUpperCase()}</span>
-                  <b className={agent.bias === "bullish" ? "positive" : agent.bias === "bearish" ? "negative" : ""}>{agent.status === "ready" ? agent.bias.toUpperCase() : agent.status.toUpperCase()}</b>
-                </div>
-              ))}
-            </div>
-          )}
-          <small className="nc-commodity-readonly">Analysis only · Upstox market data is read-only · no futures orders are submitted.</small>
-        </section>
-      )}
 
       <footer className="nc-bottom-bar">
         <div className="nc-pipeline-heading"><span>ENDLESS LOOP · {groupLabel}</span><small>READ-ONLY DATA · PAPER POSITION MONITORING</small></div>
