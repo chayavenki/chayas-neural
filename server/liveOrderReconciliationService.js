@@ -66,6 +66,7 @@ export async function reconcileAndPersistLiveOrderIntent({
       tx.set(intentRef, {
         ...intentSnap.data(),
         status: reconciliation.status,
+        reconciliationTerminal: reconciliation.terminal === true,
         filledQuantity: reconciliation.filledQuantity,
         averagePrice: reconciliation.averagePrice,
         reconciledAt: now(),
