@@ -1699,3 +1699,71 @@ html[data-theme="light"] .neural-core-hud .nc-lane-pill{background:rgba(248,251,
   .commodity-future-tile { min-height: 72px; padding: 8px; }
   .commodity-future-tile strong { font-size: 13px; }
 }
+
+
+/* Selected MCX futures focus and live Quantum Core analysis */
+.commodity-future-tile {
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+.commodity-future-tile:hover:not(:disabled),
+.commodity-future-tile:focus-visible {
+  border-color: rgba(56,189,248,.72);
+  outline: none;
+}
+.commodity-future-tile.is-selected {
+  border-color: rgba(56,189,248,.9);
+  box-shadow: inset 0 0 0 1px rgba(56,189,248,.3), 0 0 16px rgba(14,165,233,.12);
+}
+.commodity-future-tile:disabled { cursor: not-allowed; opacity: .58; }
+.nc-commodity-focus {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid rgba(56,189,248,.22);
+  border-radius: 6px;
+  background: linear-gradient(110deg,rgba(8,47,73,.34),rgba(15,23,42,.42));
+}
+.nc-commodity-focus-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.nc-commodity-focus-head>div:first-child { display: grid; gap: 3px; min-width: 0; }
+.nc-commodity-focus-head span,
+.nc-commodity-focus-metrics span,
+.nc-commodity-agents span {
+  font: 700 7px "DM Mono",monospace;
+  letter-spacing: .65px;
+  color: #7dd3fc;
+}
+.nc-commodity-focus-head b { font: 700 12px "DM Mono",monospace; color: #e2e8f0; }
+.nc-commodity-focus-head small,
+.nc-commodity-focus-metrics small { font-size: 8px; color: #8495aa; }
+.nc-commodity-focus-price { display: grid; justify-items: end; gap: 3px; white-space: nowrap; }
+.nc-commodity-focus-price b { font: 700 13px "DM Mono",monospace; }
+.nc-commodity-focus-price small { font: 600 8px "DM Mono",monospace; }
+.nc-commodity-focus-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.nc-commodity-focus-metrics>div,
+.nc-commodity-agents>div { display: grid; gap: 3px; min-width: 0; padding: 7px; border: 1px solid rgba(148,163,184,.13); border-radius: 4px; background: rgba(2,6,23,.25); }
+.nc-commodity-focus-metrics b,
+.nc-commodity-agents b { font: 700 8px "DM Mono",monospace; color: #e2e8f0; overflow-wrap: anywhere; }
+.nc-commodity-focus p { margin: 0; font-size: 8px; line-height: 1.5; color: #9aabc0; }
+.nc-commodity-agents { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.nc-commodity-readonly { font-size: 7px; color: #718198; }
+html[data-theme="light"] .nc-commodity-focus { background: linear-gradient(110deg,rgba(224,242,254,.8),rgba(248,250,252,.92)); border-color: #bfdbfe; }
+html[data-theme="light"] .nc-commodity-focus-head b,
+html[data-theme="light"] .nc-commodity-focus-metrics b,
+html[data-theme="light"] .nc-commodity-agents b { color: #172337; }
+@media(max-width:600px) {
+  .nc-commodity-focus-head { flex-direction: column; }
+  .nc-commodity-focus-price { justify-items: start; }
+  .nc-commodity-focus-metrics { grid-template-columns: 1fr 1fr; }
+  .nc-commodity-agents { grid-template-columns: 1fr 1fr; }
+}
