@@ -1776,3 +1776,13 @@ html[data-theme="light"] .nc-commodity-agents b { color: #172337; }
 
 /* Strategy and signal detail within the Quantum Core health panel. */
 .nc-strategy-signals{min-width:0}.nc-strategy-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:9px 0 0;padding:0;list-style:none}.nc-strategy-list li{display:grid;gap:3px;min-width:0;padding:7px;border:1px solid rgba(148,163,184,.14);border-radius:4px;background:rgba(2,6,23,.2)}.nc-strategy-list li b{font:700 7px "DM Mono",monospace;letter-spacing:.35px;color:#7dd3fc}.nc-strategy-list li small{font-size:8px;line-height:1.4;color:#91a1b5}@media(max-width:600px){.nc-strategy-list{grid-template-columns:1fr}}
+
+
+/* Overview history card: keep its title/count comfortably inset from the panel edge. */
+.history-panel { box-sizing: border-box; padding: 16px; overflow: hidden; }
+.history-panel > .panel-head { margin: 0 0 14px; padding: 0 2px; align-items: center; }
+.history-panel > .history-review-note { padding: 0 2px; }
+.option-chart-controls { display: flex; align-items: center; gap: 12px; }
+.option-chart-controls label, .chain-controls label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted, #8491a2); font-size: 10px; }
+.option-chart-controls select, .chain-controls select { background: #0e151e; color: var(--text, #e4e9f0); border: 1px solid var(--stroke, #202c3a); border-radius: 5px; padding: 5px 7px; font: inherit; }
+@media (max-width: 600px) { .history-panel { padding: 12px; } .option-chart-controls { gap: 7px; flex-wrap: wrap; justify-content: flex-end; } }
