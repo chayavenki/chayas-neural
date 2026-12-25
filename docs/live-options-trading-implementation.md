@@ -26,6 +26,13 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 - The live policy requires independently verified India-session realized plus unrealized P&L; broker open-position P&L alone is not accepted as a daily loss ledger.
 - Upstox quote timestamps are normalized from either epoch seconds/milliseconds or date strings before freshness checks.
 
+## Additional durable position-lifecycle foundation
+
+- Added a deterministic position-event reducer for actual entry/exit fills, weighted average entry price, partial exits, realized P&L from broker fill prices, idempotent event IDs, and strict over-exit/late-entry rejection.
+- Added a Firestore transaction writer that checks the current worker lease owner, fencing token, and lease expiry before applying a position event. It writes the position snapshot and immutable event record atomically and returns duplicate events without applying them twice.
+- Added tests for weighted-average partial entries, duplicate event idempotency, partial exit accounting, closure, and invalid transitions.
+- This is a persistence primitive, not yet wired to the Upstox order reconciler or worker. The app must not claim a position is filled until broker trade-book evidence is reconciled and persisted through this writer.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
