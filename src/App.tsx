@@ -2569,7 +2569,7 @@ function App() {
               </div>
 
               <div className="live-algo-step-divider" aria-hidden="true" />
-              <div className="live-algo-step-info" role="status" aria-live="polite">
+              <div className="live-algo-step-info live-algo-portfolio-status" role="status" aria-live="polite">
                 <span className="live-algo-step-num">↗</span>
                 <div>
                   <b>Upstox order &amp; portfolio push: {status.upstoxConnected ? portfolioFeedStatus : "disconnected"}</b>
