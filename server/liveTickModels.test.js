@@ -26,7 +26,10 @@ test("server tick model state can be exported and restored for the same instrume
   restored.restoreState(state);
   assert.equal(restored.snapshot().labeledSamples, model.snapshot().labeledSamples);
   assert.equal(restored.exportState().sampleHistory.length, state.sampleHistory.length);
-  const next = restored.observe(25_014.1, start + 140_000);
+  let next;
+  for (let index = 140; index <= 156; index += 1) {
+    next = restored.observe(25_000 + index * 0.1, start + index * 1_000);
+  }
   assert.ok(next.neuralUpProbability >= 0 && next.neuralUpProbability <= 1);
 });
 
