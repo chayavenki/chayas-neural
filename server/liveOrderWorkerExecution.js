@@ -87,6 +87,7 @@ export async function executeGuardedLiveIndexCandidate({
   db, broker, uid, workerId, fencingToken, token, authorization, cycleId, sessionDate,
   candidate, funds, positions, dailyPnl, dailyPnlVerified, executeEnabled = false,
   env = process.env, now = () => Date.now(), assertLease,
+  marketHolidays = [], marketCalendarVerified = false,
   readinessEvaluator = liveTradingReadiness, policyEvaluator = evaluateLiveOrder,
 }) {
   if (!executeEnabled) return { status: "DISABLED", orderSent: false, reason: "Worker order execution is disabled." };
@@ -98,7 +99,7 @@ export async function executeGuardedLiveIndexCandidate({
     || Number(authorization.sessionExpiresAt) <= currentTime
     || typeof cycleId !== "string" || !cycleId
     || typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)
-    || typeof assertLease !== "function"
+    || typeof assertLease !== "function" || marketCalendarVerified !== true || !Array.isArray(marketHolidays)
     || !candidate || typeof candidate.symbol !== "string" || !candidate.symbol
     || !["BUY_CE", "BUY_PE"].includes(candidate.decision?.action)
     || !candidate.contract || typeof candidate.contract.instrumentKey !== "string"
@@ -136,6 +137,7 @@ export async function executeGuardedLiveIndexCandidate({
     readiness: effectiveReadiness, instrument, quote: candidate.optionQuote,
     funds, positions, dailyPnl, dailyPnlVerified,
     transactionType, orderType, product, quantity, now: currentTime, env,
+    marketHolidays, marketCalendarVerified,
   });
   if (!policyDecision.ok) return { status: "BLOCKED", orderSent: false, reason: policyDecision.reason };
   await assertLease();
@@ -237,6 +239,7 @@ export async function executeGuardedLiveIndexExit({
   db, broker, uid, workerId, fencingToken, token, authorization, cycleId, sessionDate,
   position, quote, funds, brokerPositions, dailyPnl = null, dailyPnlVerified = false,
   executeEnabled = false, env = process.env, now = () => Date.now(), assertLease,
+  marketHolidays = [], marketCalendarVerified = false,
   readinessEvaluator = liveTradingReadiness, policyEvaluator = evaluateLiveOrder,
 }) {
   if (!executeEnabled) return { status: "DISABLED", orderSent: false, reason: "Worker order execution is disabled." };
@@ -248,7 +251,7 @@ export async function executeGuardedLiveIndexExit({
     || Number(authorization.sessionExpiresAt) <= currentTime
     || typeof cycleId !== "string" || !cycleId
     || typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)
-    || typeof assertLease !== "function"
+    || typeof assertLease !== "function" || marketCalendarVerified !== true || !Array.isArray(marketHolidays)
     || !position || position.status !== "OPEN"
     || typeof position.positionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(position.positionId)
     || !Number.isSafeInteger(position.quantity) || position.quantity <= 0
@@ -284,6 +287,7 @@ export async function executeGuardedLiveIndexExit({
     dailyPnl, dailyPnlVerified,
     transactionType: "SELL", orderType: "MARKET", product: "I",
     quantity: position.quantity, now: currentTime, env,
+    marketHolidays, marketCalendarVerified,
   });
   if (!policyDecision.ok) return { status: "BLOCKED", orderSent: false, reason: policyDecision.reason };
   await assertLease();
