@@ -26,8 +26,10 @@ test("market session uses India Standard Time and weekdays", () => {
 });
 
 test("BUY requires a fresh quote, funds, broker positions and one-lot limits", () => {
-  const common = { settings, readiness: { ready: true }, instrument, quote, funds: { equity: { available_margin: 10000 } }, positions: [], dailyPnl: 0, dailyPnlVerified: true, transactionType: "BUY", orderType: "MARKET", product: "I", quantity: 25, now, env };
+  const common = { settings, readiness: { ready: true }, instrument, quote, funds: { equity: { available_margin: 10000 } }, positions: [], dailyPnl: 0, dailyPnlVerified: true, transactionType: "BUY", orderType: "MARKET", product: "I", quantity: 25, now, env, marketHolidays: [], marketCalendarVerified: true };
   assert.equal(evaluateLiveOrder(common).ok, true);
+  assert.equal(evaluateLiveOrder({ ...common, marketCalendarVerified: false }).ok, false);
+  assert.equal(evaluateLiveOrder({ ...common, marketHolidays: [{ date: "2026-12-28", holiday_type: "TRADING_HOLIDAY", closed_exchanges: ["NFO"], open_exchanges: [] }] }).ok, false);
   assert.equal(evaluateLiveOrder({ ...common, quote: { ...quote, lastTradeTime: now - 30000 } }).ok, false);
   assert.equal(evaluateLiveOrder({ ...common, quantity: 50 }).ok, false);
   assert.equal(evaluateLiveOrder({ ...common, funds: { equity: { available_margin: 100 } } }).ok, false);
@@ -41,4 +43,22 @@ test("SELL is limited to verified long quantity", () => {
   assert.equal(evaluateLiveOrder(common).ok, true);
   assert.equal(evaluateLiveOrder({ ...common, quantity: 50 }).ok, false);
   assert.equal(evaluateLiveOrder({ ...common, dailyPnlVerified: false, dailyPnl: null }).ok, true, "verified broker long quantity and a fresh quote must still allow a risk-reducing exit");
+});
+
+
+test("market calendar blocks exchange holidays and honors special trading sessions", () => {
+  const monday = Date.parse("2026-12-28T05:00:00.000Z");
+  const holiday = [{
+    date: "2026-12-28", holiday_type: "TRADING_HOLIDAY",
+    closed_exchanges: ["NFO", "BFO"], open_exchanges: [],
+  }];
+  assert.equal(marketSessionOpen(monday, "NSE_FO", holiday), false);
+  const saturday = Date.parse("2026-12-26T05:00:00.000Z");
+  const special = [{
+    date: "2026-12-26", holiday_type: "SPECIAL_TIMING", closed_exchanges: ["BFO"],
+    open_exchanges: [{ exchange: "NFO", start_time: saturday - 60_000, end_time: saturday + 60 * 60_000 }],
+  }];
+  assert.equal(marketSessionOpen(saturday, "NSE_FO", special), true);
+  assert.equal(marketSessionOpen(saturday, "BSE_FO", special), false);
+  assert.equal(marketSessionOpen(saturday + 2 * 60 * 60_000, "NSE_FO", special), false);
 });
