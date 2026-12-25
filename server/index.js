@@ -14,7 +14,7 @@ import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
 import { evaluateLiveOrder, liveTradingReadiness } from "./liveTradingPolicy.js";
 import { createUpstoxLiveBroker } from "./upstoxLiveBroker.js";
-import { calculateVerifiedSessionPnl } from "./liveTradingWorker.js";
+import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, formatUpstoxSessionDate, indiaFinancialYearKey } from "./liveTradingWorker.js";
 import { buildUpstoxV3MarketOrder, classifyUpstoxSubmission, liveOrderFingerprint, liveOrderIntentId, normalizeLiveOrderRequestId } from "./liveOrderExecution.js";
 import { evaluateStrategyGates, rankOptionCandidates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
@@ -2957,9 +2957,29 @@ async function serveApi(request, response, url) {
     const sessionDate = indiaDateKey(Date.now());
     let pnlResult = { verified: false, pnl: null };
     try {
-      const ledgerDoc = await firestore().collection('liveTradingPnl').doc(`${session.uid}_${sessionDate}`).get();
-      pnlResult = calculateVerifiedSessionPnl({ ledger: ledgerDoc.exists ? ledgerDoc.data() : null, brokerPositions, brokerOrders, brokerTrades, sessionDate });
-    } catch { pnlResult = { verified: false, pnl: null }; }
+      const upstoxDate = formatUpstoxSessionDate(sessionDate);
+      const chargesBySegment = await upstoxLiveBroker.getSessionCharges(token, {
+        trades: brokerTrades,
+        fromDate: upstoxDate,
+        toDate: upstoxDate,
+        financialYear: indiaFinancialYearKey(sessionDate),
+      });
+      const ledger = buildBrokerSessionPnlLedger({
+        brokerPositions, brokerOrders, brokerTrades, chargesBySegment, sessionDate,
+      });
+      pnlResult = calculateVerifiedSessionPnl({
+        ledger, brokerPositions, brokerOrders, brokerTrades, sessionDate,
+      });
+      if (!pnlResult.verified) throw new Error(pnlResult.reason || "Broker P&L reconciliation failed.");
+      await firestore().collection("liveTradingPnl").doc(`${session.uid}_${sessionDate}`).set({
+        ...ledger,
+        uid: session.uid,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    } catch (error) {
+      console.warn("Could not verify the complete Upstox session P&L and charges:", error.message);
+      pnlResult = { verified: false, pnl: null };
+    }
     const policyDecision = evaluateLiveOrder({
       settings: { enabled: entryAuthorized || exitAuthorized, mode: 'AUTO' },
       readiness: liveTradingReadiness(process.env, true), instrument: inst, quote: brokerQuote,
