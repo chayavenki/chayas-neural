@@ -118,7 +118,7 @@ test("broker session ledger requires complete charges for all Upstox segments an
   const ledger = buildBrokerSessionPnlLedger({
     sessionDate: "2026-12-26",
     brokerPositions: [{ realised: 500, unrealised: 100 }],
-    brokerOrders: [{ order_id: "ord-1" }],
+    brokerOrders: [{ order_id: "ord-1", filled_quantity: 25 }],
     brokerTrades: [{ trade_id: "fill-1", order_id: "ord-1", quantity: 25, average_price: 100, transaction_type: "BUY" }],
     chargesBySegment: { EQ: { total: 0 }, FO: { total: 20 }, COM: { total: 0 }, CD: { total: 0 } },
     generatedAt: 1234,
@@ -128,7 +128,7 @@ test("broker session ledger requires complete charges for all Upstox segments an
   assert.equal(ledger.fills[0].fillId, "fill-1");
   const result = calculateVerifiedSessionPnl({
     ledger, brokerPositions: [{ realised: 500, unrealised: 100 }],
-    brokerOrders: [{ order_id: "ord-1" }],
+    brokerOrders: [{ order_id: "ord-1", filled_quantity: 25 }],
     brokerTrades: [{ trade_id: "fill-1", order_id: "ord-1", quantity: 25, average_price: 100, transaction_type: "BUY" }],
     sessionDate: "2026-12-26",
   });
@@ -188,4 +188,34 @@ test("broker-derived session ledger rejects null position P&L fields", () => {
     brokerOrders: [], brokerTrades: [],
     chargesBySegment: { EQ: { total: 0 }, FO: { total: 0 }, COM: { total: 0 }, CD: { total: 0 } },
   }), /realized\/unrealized P&L/);
+});
+
+
+test("broker-derived P&L ledger rejects order filled quantities that disagree with trade-book fills", () => {
+  const base = {
+    sessionDate: "2026-12-26",
+    brokerPositions: [{ realised: 0, unrealised: 0 }],
+    brokerOrders: [{ order_id: "ord-1", filled_quantity: 25 }],
+    brokerTrades: [{ trade_id: "fill-1", order_id: "ord-1", quantity: 20, average_price: 100, transaction_type: "BUY" }],
+    chargesBySegment: { EQ: { total: 0 }, FO: { total: 0 }, COM: { total: 0 }, CD: { total: 0 } },
+  };
+  assert.throws(() => buildBrokerSessionPnlLedger(base), /filled quantities do not reconcile/);
+});
+
+test("verified broker-derived P&L rechecks order fill quantities on every snapshot", () => {
+  const ledger = buildBrokerSessionPnlLedger({
+    sessionDate: "2026-12-26",
+    brokerPositions: [{ realised: 0, unrealised: 0 }],
+    brokerOrders: [{ order_id: "ord-1", filled_quantity: 25 }],
+    brokerTrades: [{ trade_id: "fill-1", order_id: "ord-1", quantity: 25, average_price: 100, transaction_type: "BUY" }],
+    chargesBySegment: { EQ: { total: 0 }, FO: { total: 0 }, COM: { total: 0 }, CD: { total: 0 } },
+  });
+  const result = calculateVerifiedSessionPnl({
+    ledger, brokerPositions: [{ realised: 0, unrealised: 0 }],
+    brokerOrders: [{ order_id: "ord-1", filled_quantity: 25 }],
+    brokerTrades: [{ trade_id: "fill-1", order_id: "ord-1", quantity: 20, average_price: 100, transaction_type: "BUY" }],
+    sessionDate: "2026-12-26",
+  });
+  assert.equal(result.verified, false);
+  assert.match(result.reason, /filled quantities do not reconcile/);
 });

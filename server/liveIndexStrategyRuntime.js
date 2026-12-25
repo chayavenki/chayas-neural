@@ -125,11 +125,13 @@ export function createLiveIndexStrategyRuntime({
           && !["FILLED", "CANCELLED", "REJECTED"].includes(intent.status)
           && intent.reconciliationTerminal !== true;
       });
+      const pendingBrokerOrders = brokerOrders.filter((order) =>
+        !["complete", "cancelled", "rejected"].includes(String(order?.status ?? "").trim().toLowerCase()));
       const instrumentMaster = await fetchInstrumentMaster();
       await assertLease();
 
       const optionContracts = [];
-      if (openPositions.length < maxOpenPositions && pendingEntryIntents.length === 0) {
+      if (openPositions.length < maxOpenPositions && pendingEntryIntents.length === 0 && pendingBrokerOrders.length === 0) {
         for (const index of FIVE_INDEXES) {
         const snapshot = marketData.snapshots[index.symbol];
         const preparedStrategy = snapshot
@@ -154,21 +156,20 @@ export function createLiveIndexStrategyRuntime({
         : {};
       await assertLease();
 
-      const cycle = openPositions.length >= maxOpenPositions || pendingEntryIntents.length > 0
-        ? {
-          status: "POSITION_ALREADY_OPEN", selected: [], candidates: [],
-          rejected: [{ reason: openPositions.length
-            ? "A bot-owned live position is already open."
-            : "A bot entry order is still unresolved; no additional entry may be generated." }],
-        }
-        : evaluateFiveIndexStrategyCycle({
-          snapshots: marketData.snapshots,
-          models,
-          instrumentMaster,
-          optionQuotes,
-          risk: { pnlVerified: true, dailyPnl: pnl.pnl, availableCapital },
-          now: cycleNow, maxOpenPositions, maxLots, maxOrderValue, maxDailyLoss,
-        });
+      const cycle = openPositions.length >= maxOpenPositions
+        ? { status: "POSITION_ALREADY_OPEN", selected: [], candidates: [], rejected: [{ reason: "A bot-owned live position is already open." }] }
+        : pendingEntryIntents.length > 0
+          ? { status: "ORDER_PENDING", selected: [], candidates: [], rejected: [{ reason: "A bot entry order is still unresolved; no additional entry may be generated." }] }
+          : pendingBrokerOrders.length > 0
+            ? { status: "BROKER_ORDER_PENDING", selected: [], candidates: [], rejected: [{ reason: "An Upstox broker order remains open or in an unknown state; no additional entry may be generated." }] }
+            : evaluateFiveIndexStrategyCycle({
+              snapshots: marketData.snapshots,
+              models,
+              instrumentMaster,
+              optionQuotes,
+              risk: { pnlVerified: true, dailyPnl: pnl.pnl, availableCapital },
+              now: cycleNow, maxOpenPositions, maxLots, maxOrderValue, maxDailyLoss,
+            });
       ledger.availableCapital = availableCapital;
       const bucket = Math.floor(cycleNow / 5_000);
       const cycleId = strategyCycleDocumentId(uid, marketData.sessionDate, bucket);

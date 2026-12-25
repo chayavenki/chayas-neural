@@ -33,6 +33,32 @@ export function indiaFinancialYearKey(sessionDate) {
   return `${String(startYear).slice(-2)}${String(startYear + 1).slice(-2)}`;
 }
 
+function brokerOrderFillQuantitiesReconcile(brokerOrders, brokerTrades) {
+  if (!Array.isArray(brokerOrders) || !Array.isArray(brokerTrades)) return false;
+  const orderIds = new Set();
+  const quantitiesByOrder = new Map();
+  for (const order of brokerOrders) {
+    const orderId = order?.order_id;
+    const filledRaw = order?.filled_quantity;
+    const filled = filledRaw == null ? Number.NaN : Number(filledRaw);
+    if (typeof orderId !== "string" || !orderId || orderIds.has(orderId)
+      || !Number.isSafeInteger(filled) || filled < 0) return false;
+    orderIds.add(orderId);
+    quantitiesByOrder.set(orderId, 0);
+  }
+  for (const trade of brokerTrades) {
+    const orderId = trade?.order_id;
+    const quantity = Number(trade?.quantity);
+    if (!orderIds.has(orderId) || !Number.isSafeInteger(quantity) || quantity <= 0) return false;
+    quantitiesByOrder.set(orderId, quantitiesByOrder.get(orderId) + quantity);
+  }
+  for (const orderId of orderIds) {
+    const order = brokerOrders.find((item) => item.order_id === orderId);
+    if (quantitiesByOrder.get(orderId) !== Number(order.filled_quantity)) return false;
+  }
+  return true;
+}
+
 export function buildBrokerSessionPnlLedger({
   brokerPositions, brokerOrders, brokerTrades, chargesBySegment, sessionDate, generatedAt = Date.now(),
 }) {
@@ -40,6 +66,9 @@ export function buildBrokerSessionPnlLedger({
     || !chargesBySegment || typeof chargesBySegment !== "object"
     || typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
     throw new TypeError("Complete broker snapshots, charges by segment, and India session date are required.");
+  }
+  if (!brokerOrderFillQuantitiesReconcile(brokerOrders, brokerTrades)) {
+    throw new Error("Broker order filled quantities do not reconcile to unique trade-book fills.");
   }
   const orderIds = new Set(brokerOrders.map((order) => order?.order_id).filter((id) => typeof id === "string" && id));
   const fillIds = new Set();
@@ -97,6 +126,10 @@ export function calculateVerifiedSessionPnl({ ledger, brokerPositions, brokerOrd
     fillIds.add(fill.fillId);
     fillRealized += fill.realizedPnl;
     fillCharges += fill.charges;
+  }
+  if (ledger.source === "upstox_positions_trade_book_and_trade_charges"
+    && !brokerOrderFillQuantitiesReconcile(brokerOrders, brokerTrades)) {
+    return { verified: false, pnl: null, reason: "Broker order filled quantities do not reconcile to unique trade-book fills." };
   }
   const orderIds = new Set(brokerOrders.map((order) => order?.order_id).filter(Boolean));
   const brokerFillIds = new Set();
