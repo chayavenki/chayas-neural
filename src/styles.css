@@ -1375,3 +1375,49 @@ html[data-theme="light"] .nc-svg-meter-value{fill:#334155}
 @media(max-width:650px){.paper-wallet-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
 
 .paper-history-list{max-height:460px;overflow-y:auto;overscroll-behavior:contain;padding-right:4px}
+
+
+/* Align the Live Algo connection panel into three equal, readable columns. */
+.live-algo-expanded-body{
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  align-items:stretch;
+  gap:16px;
+}
+.live-algo-expanded-body>.live-algo-step-divider{display:none}
+.live-algo-expanded-body>.live-algo-step{
+  min-width:0;
+  height:100%;
+  box-sizing:border-box;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:flex-start;
+  gap:12px;
+  padding:14px;
+  border:1px solid rgba(148,163,184,.16);
+  border-radius:8px;
+  background:rgba(15,23,36,.58);
+}
+.live-algo-expanded-body>.live-algo-step>.live-algo-step-info{width:100%}
+.live-algo-expanded-body .live-algo-step-info>div{min-width:0;flex:1}
+.live-algo-expanded-body .live-algo-step-info small{line-height:1.55;overflow-wrap:anywhere}
+.live-algo-portfolio-status{
+  box-sizing:border-box;
+  min-width:0;
+  width:100%;
+  padding:14px;
+  border:1px solid rgba(148,163,184,.16);
+  border-radius:8px;
+  background:rgba(15,23,36,.58);
+}
+.live-algo-portfolio-status>div{min-width:0;flex:1}
+.live-algo-expanded-body .live-algo-step>.primary-button,
+.live-algo-expanded-body .live-algo-step>.secondary-button,
+.live-algo-expanded-body .live-algo-step>.live-algo-inline-toggle{margin-top:auto}
+@media(max-width:1024px){
+  .live-algo-expanded-body{grid-template-columns:minmax(0,1fr);gap:10px}
+  .live-algo-expanded-body>.live-algo-step{height:auto;flex-direction:row;align-items:center}
+}
+@media(max-width:600px){
+  .live-algo-expanded-body{padding:12px}
+  .live-algo-expanded-body>.live-algo-step{flex-direction:column;align-items:flex-start}
+}
