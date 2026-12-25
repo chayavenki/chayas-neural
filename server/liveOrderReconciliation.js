@@ -25,7 +25,7 @@ export function reconcileLiveOrderIntent({ intent, brokerOrders, brokerTrades })
   const status = String(order.status ?? "").trim().toLowerCase();
   const terminalStatus = ["complete", "cancelled", "rejected"].includes(status);
   const quantitiesConsistent = terminalStatus
-    ? pendingQuantity === 0
+    ? pendingQuantity === 0 || filledQuantity + pendingQuantity === intent.quantity
     : filledQuantity + pendingQuantity === intent.quantity;
   if (brokerInstrument !== intent.instrumentKey
     || String(order.transaction_type ?? "").toUpperCase() !== intent.transactionType
