@@ -2739,7 +2739,7 @@ function App() {
 
             {page === "equity" && (
               <section className="instrument-strip" aria-label="Index instruments">
-                {activeInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
+                {activeInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} trail={quoteTrails[item.instrumentKey] ?? []} />)}
                 {catalogLoading && <span className="empty-search">Loading indices…</span>}
                 {!catalogLoading && activeInstruments.length === 0 && <span className="empty-search">No index instruments found.</span>}
               </section>
@@ -3189,8 +3189,8 @@ function MiniSparkline({ values }: { values: number[] }) {
   return <svg className="market-sparkline" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points={points} fill="none" stroke={values[values.length - 1] >= values[0] ? "#43c69a" : "#e87986"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 
-function InstrumentCard({ item, active, onClick, quote }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null }) {
-  return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
+function InstrumentCard({ item, active, onClick, quote, trail }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null; trail: number[] }) {
+  return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small><MiniSparkline values={trail} /></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
