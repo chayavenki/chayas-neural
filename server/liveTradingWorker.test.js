@@ -168,3 +168,24 @@ test("Upstox session dates and Indian financial year boundaries are formatted co
   assert.equal(indiaFinancialYearKey("2026-03-31"), "2526");
   assert.equal(indiaFinancialYearKey("2026-04-01"), "2627");
 });
+
+
+test("broker-derived session ledger rejects null charges and cannot fall back to zero legacy charges", () => {
+  const ledger = buildBrokerSessionPnlLedger({
+    sessionDate: "2026-12-26", brokerPositions: [], brokerOrders: [], brokerTrades: [],
+    chargesBySegment: { EQ: { total: 0 }, FO: { total: 1 }, COM: { total: 0 }, CD: { total: 0 } },
+  });
+  ledger.charges.total = null;
+  const result = calculateVerifiedSessionPnl({
+    ledger, brokerPositions: [], brokerOrders: [], brokerTrades: [], sessionDate: "2026-12-26",
+  });
+  assert.equal(result.verified, false);
+});
+
+test("broker-derived session ledger rejects null position P&L fields", () => {
+  assert.throws(() => buildBrokerSessionPnlLedger({
+    sessionDate: "2026-12-26", brokerPositions: [{ realised: null, unrealised: 0 }],
+    brokerOrders: [], brokerTrades: [],
+    chargesBySegment: { EQ: { total: 0 }, FO: { total: 0 }, COM: { total: 0 }, CD: { total: 0 } },
+  }), /realized\/unrealized P&L/);
+});
