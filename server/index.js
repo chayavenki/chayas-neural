@@ -381,12 +381,14 @@ async function initiateUpstoxAccessRequest(session, request, { force = false } =
   }
 }
 
+const normalizeIndexAlias = (value) => String(value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
 const indexAliases = [
-  { symbol: "NIFTY", name: "Nifty 50" },
-  { symbol: "SENSEX", name: "BSE SENSEX" },
-  { symbol: "BANKNIFTY", name: "Nifty Bank" },
-  { symbol: "MIDCPNIFTY", name: "NIFTY MID SELECT" },
-  { symbol: "FINNIFTY", name: "Nifty Fin Service" },
+  { symbol: "NIFTY", symbols: ["NIFTY"], names: ["NIFTY 50"] },
+  { symbol: "SENSEX", symbols: ["SENSEX"], names: ["BSE SENSEX", "S&P BSE SENSEX"] },
+  { symbol: "BANKNIFTY", symbols: ["BANKNIFTY", "NIFTY BANK", "BANK NIFTY"], names: ["NIFTY BANK", "NIFTY BANK INDEX"] },
+  { symbol: "MIDCPNIFTY", symbols: ["MIDCPNIFTY", "NIFTY MID SELECT", "NIFTY MIDCAP SELECT"], names: ["NIFTY MID SELECT", "NIFTY MIDCAP SELECT"] },
+  { symbol: "FINNIFTY", symbols: ["FINNIFTY", "NIFTY FIN SERVICE", "NIFTY FINANCIAL SERVICES"], names: ["NIFTY FIN SERVICE", "NIFTY FINANCIAL SERVICES"] },
 ];
 
 const feedSchema = `
@@ -918,9 +920,11 @@ async function getInstrumentCatalog(group, query = "") {
   const now = Date.now();
   if (group === "equity") {
     return indexAliases.map((alias) => {
-      const item = rows.find((row) => row.instrument_type === "INDEX"
-        && (row.trading_symbol?.toUpperCase() === alias.symbol
-          || row.name?.toLowerCase() === alias.name.toLowerCase()));
+      const symbolCandidates = new Set(alias.symbols.map(normalizeIndexAlias));
+      const nameCandidates = new Set(alias.names.map(normalizeIndexAlias));
+      const item = rows.find((row) => String(row.instrument_type ?? "").toUpperCase() === "INDEX"
+        && (symbolCandidates.has(normalizeIndexAlias(row.trading_symbol))
+          || nameCandidates.has(normalizeIndexAlias(row.name))));
       return item ? normalizeInstrument(item, "equity") : null;
     }).filter(Boolean);
   }
