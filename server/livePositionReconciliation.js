@@ -37,6 +37,8 @@ export async function persistReconciledOrderFills({
       brokerTradeId: fill.tradeId,
       quantity: fill.quantity,
       averagePrice: fill.price,
+      contract: intent.contract ?? null,
+      strategyPlan: intent.strategyPlan ?? null,
       occurredAt: now(),
     };
     const result = await persistLivePositionEvent({
