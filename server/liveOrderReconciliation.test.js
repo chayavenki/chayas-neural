@@ -18,10 +18,10 @@ test("missing broker order remains UNKNOWN and is never treated as rejected", ()
   assert.equal(result.terminal, false);
 });
 
-test("partial fills use broker trade IDs and weighted average execution price", () => {
+test("partial fills use broker trade IDs and weighted average execution price even when trade API returns its numeric instrument token", () => {
   const result = reconcileLiveOrderIntent({
     intent, brokerOrders: [order({ filled_quantity: 30, pending_quantity: 20 })],
-    brokerTrades: [trade("t1", 10, 100), trade("t2", 20, 103)],
+    brokerTrades: [trade("t1", 10, 100, { instrument_token: "151064324" }), trade("t2", 20, 103, { instrument_token: "151064324" })],
   });
   assert.equal(result.status, "PARTIALLY_FILLED");
   assert.equal(result.filledQuantity, 30);
