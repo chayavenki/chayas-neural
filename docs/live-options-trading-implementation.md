@@ -55,7 +55,7 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Added an opt-in five-index strategy runtime behind LIVE_TRADING_STRATEGY_CYCLE_ENABLED=false. For entry-authorized sessions it fetches authenticated five-index data (with 60-second candle caching), updates fenced per-account tick models, refreshes broker positions/orders/trades/funds/segment charges, verifies session P&L, checks bot-owned open positions, resolves option contracts/quotes, and persists an auditable candidate cycle plus P&L snapshot. The worker is rate-bounded to two concurrent accounts and a five-second cycle interval. This runtime only evaluates/persists candidates; it does not call evaluateLiveOrder or place orders.
 
-- Added a guarded worker-side Upstox V3 order executor. It re-runs live policy checks against the session authorization, current quote/funds/positions and verified P&L, requires explicit Upstox compliance/static-IP environment approval, persists a deterministic bot-owned BUY intent before submission, uses a unique broker tag for recovery, and never retries ambiguous submissions. The runtime calls it only behind LIVE_TRADING_ORDER_EXECUTION_ENABLED=false. The hard SERVER_WORKER_IMPLEMENTED source lock still rejects every real order until the complete worker is validated.
+- Added a guarded worker-side Upstox V3 order executor behind LIVE_TRADING_ORDER_EXECUTION_ENABLED=false. It revalidates live policy, persists deterministic bot-owned intents before broker submission, uses unique broker tags for ambiguous recovery, and never retries uncertain submissions. The hard SERVER_WORKER_IMPLEMENTED lock remains false.
 
 ## Still required before live readiness can ever be enabled
 
