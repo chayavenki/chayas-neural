@@ -14,7 +14,8 @@ import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
 import { evaluateLiveOrder, liveTradingReadiness } from "./liveTradingPolicy.js";
 import { createUpstoxLiveBroker } from "./upstoxLiveBroker.js";
-import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, formatUpstoxSessionDate, indiaFinancialYearKey } from "./liveTradingWorker.js";
+import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, createLiveTradingWorker, formatUpstoxSessionDate, indiaFinancialYearKey } from "./liveTradingWorker.js";
+import { createAuthorizedSessionReconciliationProcessor } from "./liveSessionReconciliationWorker.js";
 import { buildUpstoxV3MarketOrder, classifyUpstoxSubmission, liveOrderFingerprint, liveOrderIntentId, normalizeLiveOrderRequestId } from "./liveOrderExecution.js";
 import { evaluateStrategyGates, rankOptionCandidates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
@@ -3354,18 +3355,44 @@ const heartbeat = setInterval(() => {
   }
 }, 25_000);
 
+let liveReconciliationWorker = null;
+
 server.listen(port, "0.0.0.0", () => {
   console.log(`Chayas server listening on 0.0.0.0:${port}`);
+  if (process.env.LIVE_TRADING_RECONCILIATION_WORKER_ENABLED === "true") {
+    try {
+      const db = firestore();
+      const processAuthorizedSession = createAuthorizedSessionReconciliationProcessor({
+        db,
+        broker: upstoxLiveBroker,
+        loadToken: (uid) => loadEncryptedUpstoxToken(db, uid, signingSecret()),
+      });
+      liveReconciliationWorker = createLiveTradingWorker({
+        db,
+        processAuthorizedSession,
+        logger: console,
+        intervalMs: 2_000,
+        leaseMs: 30_000,
+        heartbeatMs: 5_000,
+      });
+      liveReconciliationWorker.start();
+      console.log("Upstox authorized-session reconciliation worker started (reconciliation only; no new orders).");
+    } catch (error) {
+      console.error("Could not start Upstox session reconciliation worker:", error.message);
+    }
+  }
 });
 
-function shutdown() {
+async function shutdown() {
   clearInterval(heartbeat);
   marketStreamManager.stopAll();
   portfolioStreamManager.stopAll();
   webSocketServer.close();
-  if (viteDevServer) void viteDevServer.close();
+  if (liveReconciliationWorker) await liveReconciliationWorker.stop().catch((error) =>
+    console.error("Could not stop live reconciliation worker cleanly:", error.message));
+  if (viteDevServer) await viteDevServer.close();
   server.close(() => process.exit(0));
 }
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+process.on("SIGINT", () => { void shutdown(); });
+process.on("SIGTERM", () => { void shutdown(); });
