@@ -61,11 +61,19 @@ export async function executeGuardedLiveIndexCandidate({
   if (!db || !broker || typeof broker.placeMarketOrder !== "function" || !uid || !workerId
     || !Number.isSafeInteger(fencingToken) || typeof token !== "string" || token.length < 20
     || authorization?.uid !== uid || authorization?.liveAlgoEnabled !== true
-    || Number(authorization?.sessionExpiresAt) <= currentTime
+    || !Number.isFinite(Number(authorization?.sessionExpiresAt))
+    || Number(authorization.sessionExpiresAt) <= currentTime
     || typeof cycleId !== "string" || !cycleId
-    || !candidate || !["BUY_CE", "BUY_PE"].includes(candidate.decision?.action)
-    || !candidate.contract || !candidate.optionQuote || !candidate.tradePlan
-    || !Array.isArray(positions) || !dailyPnlVerified || !Number.isFinite(dailyPnl)) {
+    || typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)
+    || typeof assertLease !== "function"
+    || !candidate || typeof candidate.symbol !== "string" || !candidate.symbol
+    || !["BUY_CE", "BUY_PE"].includes(candidate.decision?.action)
+    || !candidate.contract || typeof candidate.contract.instrumentKey !== "string"
+    || !["NSE_FO", "BSE_FO"].includes(candidate.contract.segment)
+    || !["CE", "PE"].includes(candidate.contract.optionType)
+    || !Number.isSafeInteger(candidate.contract.lotSize) || candidate.contract.lotSize <= 0
+    || !candidate.optionQuote || !candidate.tradePlan
+    || !Array.isArray(positions) || dailyPnlVerified !== true || !Number.isFinite(dailyPnl)) {
     return { status: "BLOCKED", orderSent: false, reason: "Authenticated live authorization, candidate, broker snapshots, or risk data are incomplete." };
   }
   const instrument = {
