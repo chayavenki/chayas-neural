@@ -62,7 +62,8 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
 
   async function getFunds(token) {
     requireToken(token);
-    return requestJson(fetchImpl, `${API_BASE}/v2/user/get-funds-and-margin?segment=SEC`, token);
+    const result = await requestJson(fetchImpl, `${API_BASE}/v2/user/get-funds-and-margin?segment=SEC`, token);
+    return normalizeObject(result.data);
   }
 
   async function getPositions(token) {
