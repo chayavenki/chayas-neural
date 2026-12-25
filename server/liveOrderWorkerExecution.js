@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { evaluateLiveOrder, liveTradingReadiness } from "./liveTradingPolicy.js";
-import { persistLiveExitIntentAndRequest } from "./livePositionStore.js";
+import { persistLiveExitIntentAndRequest, persistLivePositionEvent } from "./livePositionStore.js";
 import {
   buildUpstoxV3MarketOrder, classifyUpstoxSubmission, liveOrderFingerprint, liveOrderIntentId,
 } from "./liveOrderExecution.js";
@@ -351,6 +351,19 @@ export async function executeGuardedLiveIndexExit({
     ? { status: "REJECTED", statusMessage: classification.message }
     : { status: "UNKNOWN", statusMessage: classification.message || "Exit submission outcome is ambiguous; reconcile by unique broker tag." };
   await persistIntentUpdate({ db, uid, workerId, fencingToken, intentRef, update, now: now() });
+  if (classification.status === "REJECTED") {
+    // A definite broker rejection means no SELL was accepted. Release the
+    // durable EXIT_PENDING reservation so a later protective cycle can retry.
+    await persistLivePositionEvent({
+      db, uid, positionId: position.positionId, workerId, fencingToken, now,
+      event: {
+        type: "EXIT_CANCELLED",
+        eventId: `exit-cancel:${ids.requestId}`,
+        reason: classification.message || "Upstox rejected the protective exit order.",
+        occurredAt: now(),
+      },
+    });
+  }
   return {
     status: classification.status,
     orderSent: classification.status === "REJECTED" ? false : null,

@@ -287,3 +287,45 @@ test("worker order submission blocks when Upstox registered static IP differs fr
   assert.equal(brokerCalls, 0);
   assert.equal([...db.docs.keys()].some((path) => path.startsWith("liveOrderIntents/")), false);
 });
+
+
+test("definite Upstox SELL rejection releases EXIT_PENDING position for a later protective cycle", async () => {
+  const position = {
+    uid: "user-1", positionId: "position-rejected", status: "OPEN", quantity: 25,
+    averageEntryPrice: 100, stopPrice: 90, targetPrice: 130,
+    contract: {
+      instrumentKey: "NSE_FO|OPT1", underlyingKey: "NSE_INDEX|Nifty 50",
+      optionType: "CE", segment: "NSE_FO", lotSize: 25,
+    },
+    strategyPlan: { riskPerUnit: 10, targetR: 3 },
+  };
+  const db = memoryFirestore({
+    "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 3, expiresAt: now + 30_000 },
+    "liveTradingPositions/user-1__position-rejected": position,
+  });
+  const broker = {
+    async getStaticIp() { return { status: "success", data: { primary_ip: env.UPSTOX_REGISTERED_STATIC_IP } }; },
+    async placeMarketOrder() {
+      const error = new Error("RMS rejected order");
+      error.status = 400;
+      error.payload = { errors: [{ message: "RMS rejected order" }] };
+      throw error;
+    },
+  };
+  const result = await executeGuardedLiveIndexExit({
+    db, broker, uid: "user-1", workerId: "worker-1", fencingToken: 3,
+    token: "authenticated-upstox-token-long-enough",
+    authorization: { uid: "user-1", liveExitEnabled: true, sessionExpiresAt: now + 60_000 },
+    cycleId: "exit-cycle-rejected", sessionDate: "2026-12-28",
+    position: { ...position, exitReason: "STOP_LOSS" },
+    quote: { instrumentKey: "NSE_FO|OPT1", lastPrice: 80, lastTradeTime: now - 1000 },
+    brokerPositions: [{ instrument_token: "NSE_FO|OPT1", net_quantity: 25 }],
+    executeEnabled: true, env, now: () => now, assertLease: async () => {},
+    readinessEvaluator: () => ({ ready: true, reasons: [] }),
+    policyEvaluator: () => ({ ok: true }),
+  });
+  assert.equal(result.status, "REJECTED");
+  assert.equal(db.docs.get("liveTradingPositions/user-1__position-rejected").status, "OPEN");
+  assert.equal(db.docs.get("liveTradingPositions/user-1__position-rejected").pendingExitQuantity, 0);
+  assert.equal(db.docs.get("liveOrderIntents/" + Object.keys(Object.fromEntries(db.docs)).find((key) => key.startsWith("liveOrderIntents/")).split("/")[1]).status, "REJECTED");
+});
