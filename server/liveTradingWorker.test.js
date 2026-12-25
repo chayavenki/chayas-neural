@@ -38,3 +38,75 @@ test("P&L reconciliation rejects broker trade IDs that do not match the persiste
   assert.equal(result.verified, false);
   assert.equal(result.pnl, null);
 });
+
+
+function createWorkerTestDb(uid) {
+  const documents = new Map();
+  let transactionQueue = Promise.resolve();
+  return {
+    collection(name) {
+      if (name === "brokerSettings") {
+        return {
+          where() {
+            return {
+              limit() {
+                return {
+                  async get() {
+                    return { docs: [{ id: uid, data: () => ({ uid, liveAlgoEnabled: true }) }] };
+                  },
+                };
+              },
+            };
+          },
+        };
+      }
+      return {
+        doc(id) { return { path: `${name}/${id}` }; },
+      };
+    },
+    runTransaction(callback) {
+      const run = transactionQueue.then(async () => {
+        const writes = new Map();
+        const tx = {
+          async get(ref) {
+            const value = documents.get(ref.path);
+            return { exists: value !== undefined, data: () => value };
+          },
+          set(ref, value) { writes.set(ref.path, structuredClone(value)); },
+        };
+        const result = await callback(tx);
+        for (const [path, value] of writes) documents.set(path, value);
+        return result;
+      });
+      transactionQueue = run.catch(() => {});
+      return run;
+    },
+  };
+}
+
+test("worker lease is not re-entrant across instances with the same worker ID", async () => {
+  const db = createWorkerTestDb("account_1");
+  let enteredFirstCycle;
+  const firstCycleEntered = new Promise((resolve) => { enteredFirstCycle = resolve; });
+  let releaseFirstCycle;
+  const firstCycleGate = new Promise((resolve) => { releaseFirstCycle = resolve; });
+  let callbackCount = 0;
+  const processAuthorizedSession = async () => {
+    callbackCount += 1;
+    if (callbackCount === 1) {
+      enteredFirstCycle();
+      await firstCycleGate;
+    }
+  };
+  const options = { db, processAuthorizedSession, workerId: "shared-worker-id", intervalMs: 60_000, heartbeatMs: 60_000 };
+  const first = createLiveTradingWorker(options);
+  const second = createLiveTradingWorker(options);
+  first.start();
+  await firstCycleEntered;
+  second.start();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(callbackCount, 1, "second instance must not enter an already leased account");
+  releaseFirstCycle();
+  await first.stop();
+  await second.stop();
+});

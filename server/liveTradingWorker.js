@@ -82,7 +82,9 @@ export function createLiveTradingWorker({
       const snapshot = await tx.get(ref);
       const current = snapshot.exists ? snapshot.data() : {};
       const time = now();
-      if (current.owner && current.expiresAt > time && current.owner !== workerId) return null;
+      // A lease is exclusive even when two worker instances share a configured ID.
+      // Re-entrant claims could otherwise advance the fencing token underneath an active cycle.
+      if (current.owner && current.expiresAt > time) return null;
       const fencingToken = Number(current.fencingToken || 0) + 1;
       const lease = { owner: workerId, fencingToken, acquiredAt: time, heartbeatAt: time, expiresAt: time + leaseMs };
       tx.set(ref, lease);
