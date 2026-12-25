@@ -26,7 +26,7 @@ export interface NeuralNetworkCoreProps {
   instrumentCount: number;
   modelCount: number;
   marketOpenPositionsCount: number;
-  selectedCommodity: {
+  selectedCommodity?: {
     label: string;
     expiry: string;
     price: number | null;
@@ -88,7 +88,7 @@ export function NeuralNetworkCore({
   instrumentCount,
   modelCount,
   marketOpenPositionsCount,
-  selectedCommodity,
+  selectedCommodity = null,
 }: NeuralNetworkCoreProps) {
   const strategyList = Object.values(strategies);
   const readyStrategies = strategyList.filter((strategy) => strategy.status === "READY");
