@@ -628,6 +628,7 @@ function App() {
     setQuote(null);
     setIndexQuotes({});
     setQuoteTrails({});
+    setRankedStockUnderlyingKeys([]);
     setCandles([]);
     setPositions([]);
     setClosedTrades([]);
