@@ -1418,16 +1418,19 @@ async function serveApi(request, response, url) {
     const intradayFresh = Boolean(intradayCache?.expiresAt > Date.now() && Array.isArray(intradayCache.payload?.candles));
     const dailyFresh = Boolean(dailyCache?.expiresAt > Date.now() && Array.isArray(dailyCache.payload?.candles));
     const paperDoc = await firestore().collection("paperTrading").doc(session.uid).get().catch(() => null);
+    const paperStateAvailable = paperDoc !== null;
     const saved = paperDoc?.exists ? paperDoc.data() ?? {} : {};
     const indexPositions = Array.isArray(saved.positions) ? saved.positions.filter((p) => p?.mode === "PAPER") : [];
     const marketPositions = Array.isArray(saved.marketPositions) ? saved.marketPositions : [];
     const deployedIndex = indexPositions.reduce((sum, p) => sum + (Number(p.entry) || 0) * (Number(p.quantity) || 0), 0);
     const deployedMarket = marketPositions.reduce((sum, p) => sum + (Number(p.entry) || 0) * (Number(p.quantity) || 0) * (p.group === "commodity" ? 0.2 : 1), 0);
     const realizedPnl = (Number(saved.realizedPnl) || 0) + (Number(saved.marketRealizedPnl) || 0);
-    const availableCapital = Math.max(0, 500_000 + realizedPnl - deployedIndex - deployedMarket);
+    const availableCapital = paperStateAvailable
+      ? Math.max(0, 500_000 + realizedPnl - deployedIndex - deployedMarket)
+      : 0;
     const openRisk = [...indexPositions, ...marketPositions].reduce((sum, p) => sum + Math.max(0, Number(p.risk) || 0), 0);
     const realizedLoss = Math.max(0, Number(saved.realizedLoss) || 0, -(Number(saved.marketRealizedPnl) || 0));
-    const dailyLossUsed = realizedLoss + openRisk;
+    const dailyLossUsed = paperStateAvailable ? realizedLoss + openRisk : 15_000;
     const quantity = body.quantity;
     const entryPrice = body.entryPrice;
     const lotSize = Math.max(1, Math.floor(Number(optionRow.lot_size) || 1));
