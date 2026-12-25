@@ -23,12 +23,16 @@ export function reconcileLiveOrderIntent({ intent, brokerOrders, brokerTrades })
   const filledQuantity = Number(order.filled_quantity);
   const pendingQuantity = Number(order.pending_quantity);
   const status = String(order.status ?? "").trim().toLowerCase();
+  const terminalStatus = ["complete", "cancelled", "rejected"].includes(status);
+  const quantitiesConsistent = terminalStatus
+    ? pendingQuantity === 0
+    : filledQuantity + pendingQuantity === intent.quantity;
   if (brokerInstrument !== intent.instrumentKey
     || String(order.transaction_type ?? "").toUpperCase() !== intent.transactionType
     || requestedQuantity !== intent.quantity
     || !Number.isSafeInteger(filledQuantity) || filledQuantity < 0 || filledQuantity > intent.quantity
     || !Number.isSafeInteger(pendingQuantity) || pendingQuantity < 0
-    || filledQuantity + pendingQuantity !== intent.quantity) {
+    || !quantitiesConsistent) {
     return unknown("Broker order details do not match the saved intent.");
   }
 
@@ -56,7 +60,7 @@ export function reconcileLiveOrderIntent({ intent, brokerOrders, brokerTrades })
   }
   const weightedValue = fills.reduce((sum, fill) => sum + fill.quantity * fill.price, 0);
   const averagePrice = tradeFilledQuantity ? weightedValue / tradeFilledQuantity : 0;
-  const terminal = ["complete", "cancelled", "rejected"].includes(status);
+  const terminal = terminalStatus;
   if (status === "complete" && (filledQuantity !== intent.quantity || pendingQuantity !== 0)) {
     return unknown("Broker marks the order complete but the quantities are inconsistent.");
   }
