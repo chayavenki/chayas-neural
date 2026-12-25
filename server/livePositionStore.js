@@ -42,6 +42,26 @@ export function reduceLivePosition(position, event) {
     next.quantity = Number(current.quantity ?? 0) + quantity;
     next.entryNotional = Number(current.entryNotional ?? 0) + quantity * Number(event.averagePrice);
     next.averageEntryPrice = next.entryNotional / next.entryQuantity;
+    if (event.contract) {
+      if (current.contract && current.contract.instrumentKey !== event.contract.instrumentKey) {
+        throw new Error("A bot-owned position cannot change its option contract.");
+      }
+      next.contract = { ...event.contract };
+    }
+    if (event.strategyPlan) {
+      const riskPerUnit = Number(event.strategyPlan.riskPerUnit);
+      const targetR = Number(event.strategyPlan.targetR);
+      if (!finitePositive(riskPerUnit) || !finitePositive(targetR)) {
+        throw new Error("Entry strategy plan requires positive per-unit risk and target R.");
+      }
+      if (current.strategyPlan && (Number(current.strategyPlan.riskPerUnit) !== riskPerUnit
+        || Number(current.strategyPlan.targetR) !== targetR)) {
+        throw new Error("A position's original risk plan cannot be replaced by a later fill.");
+      }
+      next.strategyPlan = { riskPerUnit, targetR };
+      next.stopPrice = Math.max(0.05, Math.round((next.averageEntryPrice - riskPerUnit) * 20) / 20);
+      next.targetPrice = Math.max(0.05, Math.round((next.averageEntryPrice + riskPerUnit * targetR) * 20) / 20);
+    }
     next.status = "OPEN";
     next.lastEntryTradeId = event.brokerTradeId;
     next.appliedBrokerTradeIds.push(event.brokerTradeId);
