@@ -2942,22 +2942,23 @@ async function serveApi(request, response, url) {
       return sendJson(response, 400, { error: "Only NSE/BSE index option contracts are eligible for guarded live execution." });
     }
     // Read all execution-critical values from the authenticated broker immediately before submission.
-    let brokerQuote, brokerFunds, brokerPositions, brokerOrders;
+    let brokerQuote, brokerFunds, brokerPositions, brokerOrders, brokerTrades;
     try {
-      [brokerQuote, brokerFunds, brokerPositions, brokerOrders] = await Promise.all([
+      [brokerQuote, brokerFunds, brokerPositions, brokerOrders, brokerTrades] = await Promise.all([
         upstoxLiveBroker.getOptionQuote(token, instrumentKey),
         upstoxLiveBroker.getFunds(token),
         upstoxLiveBroker.getPositions(token),
         upstoxLiveBroker.getOrderBook(token),
+        upstoxLiveBroker.getTradeBook(token),
       ]);
     } catch (error) {
-      return sendJson(response, error.status === 401 ? 401 : 503, { error: 'Could not verify fresh Upstox quote, funds, positions, and order book. No order was sent.' });
+      return sendJson(response, error.status === 401 ? 401 : 503, { error: 'Could not verify fresh Upstox quote, funds, positions, order book, and trade book. No order was sent.' });
     }
     const sessionDate = indiaDateKey(Date.now());
     let pnlResult = { verified: false, pnl: null };
     try {
       const ledgerDoc = await firestore().collection('liveTradingPnl').doc(`${session.uid}_${sessionDate}`).get();
-      pnlResult = calculateVerifiedSessionPnl({ ledger: ledgerDoc.exists ? ledgerDoc.data() : null, brokerPositions, brokerOrders, sessionDate });
+      pnlResult = calculateVerifiedSessionPnl({ ledger: ledgerDoc.exists ? ledgerDoc.data() : null, brokerPositions, brokerOrders, brokerTrades, sessionDate });
     } catch { pnlResult = { verified: false, pnl: null }; }
     const policyDecision = evaluateLiveOrder({
       settings: { enabled: entryAuthorized || exitAuthorized, mode: 'AUTO' },
