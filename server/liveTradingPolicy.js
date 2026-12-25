@@ -1,3 +1,8 @@
+// Hard fail-closed until a durable server-side strategy worker is implemented,
+// deployed, and independently verified. An environment flag alone must never
+// be able to assert that implementation exists.
+const SERVER_WORKER_IMPLEMENTED = false;
+
 const DEFAULTS = Object.freeze({
   maxLots: 1,
   maxOrderValue: 10000,
@@ -15,7 +20,7 @@ function positiveNumber(value, fallback) {
 export function liveTradingReadiness(env = {}, upstoxConnected = false) {
   const reasons = [];
   if (env.LIVE_TRADING_ENABLED !== "true") reasons.push("LIVE_TRADING_ENABLED must be true in server secrets.");
-  if (env.LIVE_TRADING_SERVER_WORKER_READY !== "true") reasons.push("The durable server-side strategy and execution worker has not been deployed and validated.");
+  if (!SERVER_WORKER_IMPLEMENTED || env.LIVE_TRADING_SERVER_WORKER_READY !== "true") reasons.push("The durable server-side strategy and execution worker has not been implemented, deployed, and validated.");
   if (env.LIVE_TRADING_AUTOMATION_ENABLED !== "true") reasons.push("LIVE_TRADING_AUTOMATION_ENABLED must be true after the server worker is validated.");
   if (env.UPSTOX_STATIC_IP_VERIFIED !== "true") reasons.push("Verify the registered Upstox static IP before enabling order placement.");
   const egressIp = String(env.UPSTOX_EGRESS_STATIC_IP ?? "").trim();
