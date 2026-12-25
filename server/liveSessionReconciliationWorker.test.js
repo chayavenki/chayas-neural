@@ -96,9 +96,11 @@ test("authorized-session processor verifies identity and reconciles broker fills
   });
   let leaseAssertions = 0;
   let strategyCalls = 0;
+  const callbackOrder = [];
   const process = createAuthorizedSessionReconciliationProcessor({
     db, broker, loadToken: async () => ({ token: "valid-upstox-token-long-enough", userId: "upstox-1", expiresAt: 4000 }),
-    runStrategyCycle: async ({ token }) => { strategyCalls += 1; assert.equal(token, "valid-upstox-token-long-enough"); return { status: "HOLD" }; },
+    runExitCycle: async () => { callbackOrder.push("exit"); return { status: "EXIT_HOLD" }; },
+    runStrategyCycle: async ({ token }) => { strategyCalls += 1; callbackOrder.push("strategy"); assert.equal(token, "valid-upstox-token-long-enough"); return { status: "HOLD" }; },
     now: () => 1000, logger: { error() {} },
   });
   const result = await process({
@@ -107,6 +109,8 @@ test("authorized-session processor verifies identity and reconciles broker fills
   });
   assert.equal(result.status, "RECONCILED");
   assert.equal(result.strategyCycle.status, "HOLD");
+  assert.equal(result.exitCycle.status, "EXIT_HOLD");
+  assert.deepEqual(callbackOrder, ["exit", "strategy"]);
   assert.equal(strategyCalls, 1);
   assert.equal(result.reconciledIntents, 1);
   assert.equal(leaseAssertions, 2);
@@ -151,8 +155,10 @@ test("exit-only authorization does not evaluate new index entry candidates", asy
   const exitOnly = { ...settings, liveAlgoEnabled: false, liveExitEnabled: true };
   const db = memoryFirestore({ [`brokerSettings/${settingsId}`]: exitOnly });
   let strategyCalls = 0;
+  let exitCalls = 0;
   const process = createAuthorizedSessionReconciliationProcessor({
     db, broker, loadToken: async () => ({ token: "valid-upstox-token-long-enough", userId: "upstox-1", expiresAt: 4000 }),
+    runExitCycle: async () => { exitCalls += 1; return { status: "EXIT_HOLD" }; },
     runStrategyCycle: async () => { strategyCalls += 1; return { status: "SHOULD_NOT_RUN" }; },
     now: () => 1000, logger: { error() {} },
   });
@@ -162,6 +168,8 @@ test("exit-only authorization does not evaluate new index entry candidates", asy
   });
   assert.equal(result.status, "RECONCILED");
   assert.equal(result.strategyCycle, null);
+  assert.equal(result.exitCycle.status, "EXIT_HOLD");
+  assert.equal(exitCalls, 1);
   assert.equal(strategyCalls, 0);
 });
 

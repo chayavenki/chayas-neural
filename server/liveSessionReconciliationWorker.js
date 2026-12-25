@@ -24,7 +24,7 @@ async function revokeAuthorization({ db, settingsId, expectedExpiry, reason, now
  * reconciles submitted orders only. It deliberately never creates new orders.
  */
 export function createAuthorizedSessionReconciliationProcessor({
-  db, broker, loadToken, runStrategyCycle = null, logger = console, now = () => Date.now(),
+  db, broker, loadToken, runStrategyCycle = null, runExitCycle = null, logger = console, now = () => Date.now(),
 }) {
   if (!db || !broker || typeof loadToken !== "function") {
     throw new TypeError("Firestore, Upstox broker adapter, and token loader are required.");
@@ -117,6 +117,11 @@ export function createAuthorizedSessionReconciliationProcessor({
       else if (result.status === "UNMAPPED_POSITION") unmappedFills += 1;
       else reconciledIntents += 1;
     }
+    let exitCycle = null;
+    if (authorization.liveExitEnabled === true && typeof runExitCycle === "function") {
+      await assertLease();
+      exitCycle = await runExitCycle({ uid, workerId, fencingToken, token: tokenRecord.token, authorization, assertLease });
+    }
     let strategyCycle = null;
     if (authorization.liveAlgoEnabled === true && typeof runStrategyCycle === "function") {
       await assertLease();
@@ -124,6 +129,7 @@ export function createAuthorizedSessionReconciliationProcessor({
     }
     return {
       status: "RECONCILED",
+      exitCycle,
       strategyCycle,
       reconciledIntents,
       unknownIntents,

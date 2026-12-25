@@ -17,6 +17,7 @@ import { createUpstoxLiveBroker } from "./upstoxLiveBroker.js";
 import { buildBrokerSessionPnlLedger, calculateVerifiedSessionPnl, createLiveTradingWorker, formatUpstoxSessionDate, indiaFinancialYearKey } from "./liveTradingWorker.js";
 import { createAuthorizedSessionReconciliationProcessor } from "./liveSessionReconciliationWorker.js";
 import { createLiveIndexStrategyRuntime } from "./liveIndexStrategyRuntime.js";
+import { createLiveIndexExitRuntime } from "./liveIndexExitRuntime.js";
 import { buildUpstoxV3MarketOrder, classifyUpstoxSubmission, liveOrderFingerprint, liveOrderIntentId, normalizeLiveOrderRequestId } from "./liveOrderExecution.js";
 import { evaluateStrategyGates, rankOptionCandidates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
@@ -3362,9 +3363,14 @@ server.listen(port, "0.0.0.0", () => {
   console.log(`Chayas server listening on 0.0.0.0:${port}`);
   const reconciliationWorkerEnabled = process.env.LIVE_TRADING_RECONCILIATION_WORKER_ENABLED === "true";
   const strategyCycleEnabled = process.env.LIVE_TRADING_STRATEGY_CYCLE_ENABLED === "true";
-  if (reconciliationWorkerEnabled || strategyCycleEnabled) {
+  const exitCycleEnabled = process.env.LIVE_TRADING_EXIT_CYCLE_ENABLED === "true";
+  if (reconciliationWorkerEnabled || strategyCycleEnabled || exitCycleEnabled) {
     try {
       const db = firestore();
+      const runExitCycle = exitCycleEnabled ? createLiveIndexExitRuntime({
+        db, broker: upstoxLiveBroker,
+        executeLiveOrders: process.env.LIVE_TRADING_ORDER_EXECUTION_ENABLED === "true",
+      }) : null;
       const runStrategyCycle = strategyCycleEnabled ? createLiveIndexStrategyRuntime({
         db,
         broker: upstoxLiveBroker,
@@ -3380,6 +3386,7 @@ server.listen(port, "0.0.0.0", () => {
         broker: upstoxLiveBroker,
         loadToken: (uid) => loadEncryptedUpstoxToken(db, uid, signingSecret()),
         runStrategyCycle,
+        runExitCycle,
       });
       liveReconciliationWorker = createLiveTradingWorker({
         db,
@@ -3391,9 +3398,7 @@ server.listen(port, "0.0.0.0", () => {
         maxConcurrentSessions: 2,
       });
       liveReconciliationWorker.start();
-      console.log(strategyCycleEnabled
-        ? "Upstox authorized-session worker started (reconciliation and candidate evaluation only; no new orders)."
-        : "Upstox authorized-session reconciliation worker started (no new orders).");
+      console.log("Upstox authorized-session worker started (reconciliation, protective-exit monitoring, and/or candidate evaluation according to opt-in flags).");
     } catch (error) {
       console.error("Could not start Upstox session reconciliation worker:", error.message);
     }

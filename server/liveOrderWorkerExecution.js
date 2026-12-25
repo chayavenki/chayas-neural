@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { evaluateLiveOrder, liveTradingReadiness } from "./liveTradingPolicy.js";
+import { persistLiveExitIntentAndRequest } from "./livePositionStore.js";
 import {
   buildUpstoxV3MarketOrder, classifyUpstoxSubmission, liveOrderFingerprint, liveOrderIntentId,
 } from "./liveOrderExecution.js";
@@ -191,6 +192,129 @@ export async function executeGuardedLiveIndexCandidate({
     orderSent: classification.status === "REJECTED" ? false : null,
     submissionAttempted: true,
     requestId: ids.requestId, reason: classification.message,
+  };
+}
+
+
+/** Submit a risk-reducing SELL only for a verified, bot-owned long position. */
+export async function executeGuardedLiveIndexExit({
+  db, broker, uid, workerId, fencingToken, token, authorization, cycleId, sessionDate,
+  position, quote, funds, brokerPositions, dailyPnl = null, dailyPnlVerified = false,
+  executeEnabled = false, env = process.env, now = () => Date.now(), assertLease,
+  readinessEvaluator = liveTradingReadiness, policyEvaluator = evaluateLiveOrder,
+}) {
+  if (!executeEnabled) return { status: "DISABLED", orderSent: false, reason: "Worker order execution is disabled." };
+  const currentTime = now();
+  if (!db || !broker || typeof broker.placeMarketOrder !== "function" || !uid || !workerId
+    || !Number.isSafeInteger(fencingToken) || typeof token !== "string" || token.length < 20
+    || authorization?.uid !== uid || authorization?.liveExitEnabled !== true
+    || !Number.isFinite(Number(authorization?.sessionExpiresAt))
+    || Number(authorization.sessionExpiresAt) <= currentTime
+    || typeof cycleId !== "string" || !cycleId
+    || typeof sessionDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)
+    || typeof assertLease !== "function"
+    || !position || position.status !== "OPEN"
+    || typeof position.positionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(position.positionId)
+    || !Number.isSafeInteger(position.quantity) || position.quantity <= 0
+    || !position.contract?.instrumentKey || !["NSE_FO", "BSE_FO"].includes(position.contract.segment)
+    || !["CE", "PE"].includes(position.contract.optionType)
+    || !Number.isSafeInteger(position.contract.lotSize) || position.contract.lotSize <= 0
+    || quote?.instrumentKey !== position.contract.instrumentKey
+    || !Number.isFinite(quote?.lastPrice) || quote.lastPrice <= 0
+    || !Number.isFinite(quote?.lastTradeTime) || currentTime - quote.lastTradeTime < 0
+    || currentTime - quote.lastTradeTime > 15_000
+    || !Array.isArray(brokerPositions)) {
+    return { status: "BLOCKED", orderSent: false, reason: "Session exit authorization, bot-owned position, contract or broker position data is incomplete." };
+  }
+  const instrument = {
+    instrument_key: position.contract.instrumentKey,
+    segment: position.contract.segment,
+    instrument_type: position.contract.optionType,
+    lot_size: position.contract.lotSize,
+  };
+  const deploymentApproved = env.UPSTOX_LIVE_TRADING_ENABLED === "true"
+    && env.UPSTOX_ALGO_COMPLIANCE_APPROVED === "true"
+    && env.UPSTOX_STATIC_IP_VERIFIED === "true"
+    && Boolean(String(env.UPSTOX_REGISTERED_STATIC_IP ?? "").trim()
+      && String(env.UPSTOX_EGRESS_STATIC_IP ?? "").trim()
+      && String(env.UPSTOX_REGISTERED_STATIC_IP).trim() === String(env.UPSTOX_EGRESS_STATIC_IP).trim());
+  const readiness = readinessEvaluator(env, true);
+  const effectiveReadiness = deploymentApproved ? readiness : {
+    ready: false, reasons: ["Upstox algo approval and registered static-IP routing are not verified."],
+  };
+  const policyDecision = policyEvaluator({
+    settings: { enabled: true, mode: "AUTO" }, readiness: effectiveReadiness,
+    instrument, quote, funds, positions: brokerPositions,
+    dailyPnl, dailyPnlVerified,
+    transactionType: "SELL", orderType: "MARKET", product: "I",
+    quantity: position.quantity, now: currentTime, env,
+  });
+  if (!policyDecision.ok) return { status: "BLOCKED", orderSent: false, reason: policyDecision.reason };
+
+  const ids = buildStableRequestIds({
+    uid, cycleId, symbol: `${position.contract.underlyingKey ?? "INDEX"}_EXIT_${position.positionId}`,
+  });
+  const normalizedOrder = {
+    instrumentKey: instrument.instrument_key, transactionType: "SELL",
+    orderType: "MARKET", product: "I", quantity: position.quantity, tag: ids.brokerTag,
+  };
+  const fingerprint = liveOrderFingerprint(normalizedOrder);
+  const intentRef = db.collection("liveOrderIntents").doc(liveOrderIntentId(uid, ids.requestId));
+  const intent = {
+    uid, requestId: ids.requestId, fingerprint,
+    instrumentKey: instrument.instrument_key, transactionType: "SELL",
+    orderType: "MARKET", product: "I", quantity: position.quantity,
+    tag: ids.brokerTag, brokerTag: ids.brokerTag,
+    positionId: position.positionId, positionEffect: "EXIT",
+    contract: position.contract, exitReason: position.exitReason ?? "PROTECTIVE_EXIT",
+    cycleId, sessionDate, sessionExpiresAt: authorization.sessionExpiresAt, status: "SUBMITTING",
+    createdAt: currentTime, updatedAt: currentTime, workerId, fencingToken,
+  };
+  const event = {
+    type: "EXIT_REQUESTED", eventId: `exit-request:${ids.requestId}`,
+    requestId: ids.requestId, quantity: position.quantity, reason: position.exitReason ?? "PROTECTIVE_EXIT",
+  };
+  await assertLease();
+  const reserved = await persistLiveExitIntentAndRequest({
+    db, uid, positionId: position.positionId, workerId, fencingToken,
+    intent, intentRef, event, now,
+  });
+  if (reserved.duplicate) {
+    return {
+      status: reserved.intent?.status ?? "UNKNOWN", orderSent: false,
+      duplicate: true, requestId: ids.requestId, orderId: reserved.intent?.orderId ?? null,
+    };
+  }
+
+  await assertLease();
+  const payload = buildUpstoxV3MarketOrder(normalizedOrder);
+  let classification;
+  let placed = null;
+  try {
+    placed = await broker.placeMarketOrder(token, payload);
+    classification = classifyUpstoxSubmission({ httpStatus: 200, payload: { data: { order_id: placed.orderId } } });
+  } catch (error) {
+    classification = classifyUpstoxSubmission({ httpStatus: error.status ?? 0, payload: error.payload ?? null });
+  }
+  if (classification.status === "SUBMITTED") {
+    await persistIntentUpdate({
+      db, uid, workerId, fencingToken, intentRef,
+      update: { status: "SUBMITTED", orderId: classification.orderId, brokerResponse: placed?.raw ?? null },
+      now: now(),
+    });
+    return {
+      status: "SUBMITTED", orderSent: true, submissionAttempted: true,
+      requestId: ids.requestId, orderId: classification.orderId,
+    };
+  }
+  const update = classification.status === "REJECTED"
+    ? { status: "REJECTED", statusMessage: classification.message }
+    : { status: "UNKNOWN", statusMessage: classification.message || "Exit submission outcome is ambiguous; reconcile by unique broker tag." };
+  await persistIntentUpdate({ db, uid, workerId, fencingToken, intentRef, update, now: now() });
+  return {
+    status: classification.status,
+    orderSent: classification.status === "REJECTED" ? false : null,
+    submissionAttempted: true, requestId: ids.requestId, reason: classification.message,
   };
 }
 
