@@ -91,12 +91,25 @@ export function createAuthorizedSessionReconciliationProcessor({
     let unmappedFills = 0;
     for (const document of intentSnapshot.docs) {
       const intent = document.data() ?? {};
-      if (!intent.orderId || ["FILLED", "CANCELLED", "REJECTED"].includes(intent.status)
+      if (["FILLED", "CANCELLED", "REJECTED"].includes(intent.status)
         || intent.reconciliationTerminal === true) continue;
+      let intentForReconciliation = intent;
+      if (!intentForReconciliation.orderId && intentForReconciliation.brokerTag) {
+        const taggedOrders = brokerOrders.filter((order) => order?.tag === intentForReconciliation.brokerTag);
+        if (taggedOrders.length !== 1 || typeof taggedOrders[0]?.order_id !== "string") {
+          unknownIntents += 1;
+          continue;
+        }
+        intentForReconciliation = { ...intentForReconciliation, orderId: taggedOrders[0].order_id };
+      }
+      if (!intentForReconciliation.orderId) {
+        unknownIntents += 1;
+        continue;
+      }
       await assertLease();
       const result = await reconcileAndPersistLiveOrderIntent({
         db, uid, workerId, fencingToken,
-        intent,
+        intent: intentForReconciliation,
         intentRef: db.collection("liveOrderIntents").doc(document.id),
         brokerOrders, brokerTrades, now,
       });
