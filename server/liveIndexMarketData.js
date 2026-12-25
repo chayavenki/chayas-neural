@@ -13,8 +13,9 @@ function indiaDateKey(time) {
 }
 
 function shiftIsoDate(dateKey, days) {
-  const midnightIst = Date.parse(`${dateKey}T00:00:00+05:30`);
-  return new Date(midnightIst + days * 86_400_000).toISOString().slice(0, 10);
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  return [shifted.getUTCFullYear(), String(shifted.getUTCMonth() + 1).padStart(2, "0"), String(shifted.getUTCDate()).padStart(2, "0")].join("-");
 }
 
 function normalizeCandles(rows, now, intervalMs, excludeCurrentDay = false) {
@@ -57,15 +58,19 @@ export async function fetchFiveIndexMarketData({ broker, token, now = Date.now()
   const fromDate = shiftIsoDate(today, -120);
   const candleResults = await Promise.all(FIVE_INDEXES.map(async (index) => {
     try {
-      const [intradayRows, dailyRows] = await Promise.all([
+      const intradayFromDate = shiftIsoDate(today, -30);
+      const [intradayRows, historical5mRows, dailyRows] = await Promise.all([
         broker.getIntradayCandles(token, index.instrumentKey, { unit: "minutes", interval: "5" }),
+        broker.getHistoricalCandles(token, index.instrumentKey, {
+          unit: "minutes", interval: "5", fromDate: intradayFromDate, toDate: today,
+        }),
         broker.getHistoricalCandles(token, index.instrumentKey, {
           unit: "days", interval: "1", fromDate, toDate: today,
         }),
       ]);
       return {
         index,
-        candles5m: normalizeCandles(intradayRows, now, 5 * 60_000),
+        candles5m: normalizeCandles([...historical5mRows, ...intradayRows], now, 5 * 60_000),
         candles1d: normalizeCandles(dailyRows, now, 24 * 60 * 60_000, true),
         error: null,
       };
