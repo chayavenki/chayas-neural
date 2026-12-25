@@ -439,15 +439,10 @@ function App() {
   }, [activeUnderlyingOptions, currentGroup, rankedStockUnderlyingKeys]);
   const activeChainInstrument = currentGroup === "equity"
     ? activeInstrument
-    : activeUnderlyingOptions.find((item) => item.instrumentKey === selectedUnderlyingKey)
-      ?? activeUnderlyingOptions[0]
+    : (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)
+      .find((item) => item.instrumentKey === selectedUnderlyingKey)
+      ?? (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)[0]
       ?? null;
-  const visibleUnderlyingOptions = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return query
-      ? activeUnderlyingOptions.filter((item) => item.symbol.toLowerCase().includes(query))
-      : activeUnderlyingOptions;
-  }, [activeUnderlyingOptions, search]);
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -2782,7 +2777,7 @@ function App() {
 
             {page === "stocks" && (
               <section className="panel underlying-selector" aria-label="Option-chain underlying">
-                <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Select the underlying before opening its option chain</span></div><span className="position-count">TOP {topStockUnderlyingOptions.length} / {activeUnderlyingOptions.length} STOCKS</span></div>
+                <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Top 5 OI/volume leaders · remaining stocks stay in the strategy scan</span></div><span className="position-count">TOP {topStockUnderlyingOptions.length} / {activeUnderlyingOptions.length} STOCKS</span></div>
                 <div className="underlying-chip-list">
                   {topStockUnderlyingOptions.map((item) => { const live = indexQuotes[item.instrumentKey]; return <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><span className="underlying-chip-main"><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></span><span className="underlying-chip-market"><strong>{live ? fmtInr(live.lastPrice) : "—"}</strong><small className={live?.netChange == null ? "muted" : live.netChange >= 0 ? "positive" : "negative"}>{live?.netChange == null ? "Waiting for quote" : `${live.netChange >= 0 ? "+" : ""}${fmtPrice(live.netChange)}`}</small><MiniSparkline values={quoteTrails[item.instrumentKey] ?? []} /></span></button>; })}
                   {catalogLoading && <span className="empty-search">Loading underlyings…</span>}
