@@ -12,8 +12,10 @@ import { createMarketStreamManager } from "./marketStreams.js";
 import { createPortfolioStreamManager } from "./portfolioStreams.js";
 import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
-import { liveTradingReadiness } from "./liveTradingPolicy.js";
-import { buildUpstoxV3MarketOrder, liveOrderFingerprint, liveOrderIntentId, normalizeLiveOrderRequestId } from "./liveOrderExecution.js";
+import { evaluateLiveOrder, liveTradingReadiness } from "./liveTradingPolicy.js";
+import { createUpstoxLiveBroker } from "./upstoxLiveBroker.js";
+import { calculateVerifiedSessionPnl } from "./liveTradingWorker.js";
+import { buildUpstoxV3MarketOrder, classifyUpstoxSubmission, liveOrderFingerprint, liveOrderIntentId, normalizeLiveOrderRequestId } from "./liveOrderExecution.js";
 import { evaluateStrategyGates, rankOptionCandidates } from "./strategyGateEngine.js";
 import { fsCommitWrite, fsGetDoc, fsListCollection } from "./firestoreRest.js";
 import {
@@ -61,6 +63,7 @@ const marketClients = new Set();
 const loginAttempts = new Map();
 const orderUpdates = [];
 const maxOrderUpdates = 200;
+const upstoxLiveBroker = createUpstoxLiveBroker();
 const upstoxAutoTokens = globalThis.__chayasUpstoxAutoTokens ?? (globalThis.__chayasUpstoxAutoTokens = new Map());
 const pendingUpstoxRequests = globalThis.__chayasPendingUpstoxRequests ?? (globalThis.__chayasPendingUpstoxRequests = new Map());
 let lastUpstoxNotifierMeta = globalThis.__chayasLastUpstoxNotifierMeta ?? null;
@@ -2939,8 +2942,33 @@ async function serveApi(request, response, url) {
     if (!["NSE_FO", "BSE_FO"].includes(segment) || !["CE", "PE"].includes(instrumentType)) {
       return sendJson(response, 400, { error: "Only NSE/BSE index option contracts are eligible for guarded live execution." });
     }
+    // Read all execution-critical values from the authenticated broker immediately before submission.
+    let brokerQuote, brokerFunds, brokerPositions, brokerOrders;
+    try {
+      [brokerQuote, brokerFunds, brokerPositions, brokerOrders] = await Promise.all([
+        upstoxLiveBroker.getOptionQuote(token, instrumentKey),
+        upstoxLiveBroker.getFunds(token),
+        upstoxLiveBroker.getPositions(token),
+        upstoxLiveBroker.getOrderBook(token),
+      ]);
+    } catch (error) {
+      return sendJson(response, error.status === 401 ? 401 : 503, { error: 'Could not verify fresh Upstox quote, funds, positions, and order book. No order was sent.' });
+    }
+    const sessionDate = indiaDateKey(Date.now());
+    let pnlResult = { verified: false, pnl: null };
+    try {
+      const ledgerDoc = await firestore().collection('liveTradingPnl').doc(`${session.uid}_${sessionDate}`).get();
+      pnlResult = calculateVerifiedSessionPnl({ ledger: ledgerDoc.exists ? ledgerDoc.data() : null, brokerPositions, brokerOrders, sessionDate });
+    } catch { pnlResult = { verified: false, pnl: null }; }
+    const policyDecision = evaluateLiveOrder({
+      settings: { enabled: entryAuthorized, mode: entryAuthorized ? 'AUTO' : 'MANAGED_EXIT' },
+      readiness: liveTradingReadiness(process.env, true), instrument: inst, quote: brokerQuote,
+      funds: brokerFunds, positions: brokerPositions, dailyPnl: pnlResult.pnl,
+      dailyPnlVerified: pnlResult.verified, transactionType, orderType, product, quantity, env: process.env,
+    });
+    if (!policyDecision.ok) return sendJson(response, 403, { error: policyDecision.reason, orderSent: false });
     const lotSize = Math.max(1, Number(inst.lot_size) || 1);
-    const maxLots = 1;
+    const maxLots = Math.max(1, Number(process.env.LIVE_TRADING_MAX_LOTS) || 1);
     if (!Number.isInteger(quantity) || quantity <= 0 || quantity % lotSize !== 0 || quantity > lotSize * maxLots) {
       return sendJson(response, 400, { error: `Quantity must be a positive multiple of lot size ${lotSize} (max ${maxLots} lot).` });
     }
@@ -2961,32 +2989,17 @@ async function serveApi(request, response, url) {
       if (saved.fingerprint !== fingerprint) return sendJson(response, 409, { error: "requestId is already bound to a different order." });
       return sendJson(response, 202, { requestId, orderId: saved.orderId ?? null, status: saved.status === "SUBMITTED" ? "submitted" : saved.status === "REJECTED" ? "rejected" : "unknown", message: "This intent was already attempted and will not be resubmitted. Reconcile with Upstox." });
     }
-    const endpoints = [ "https://api-hft.upstox.com/v3/order/place" ];
     let result = null;
     let lastErr = null;
-    for (const endpoint of endpoints) {
-      try {
-        const upstream = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(15_000),
-        });
-        const json = await upstream.json().catch(() => null);
-        if (upstream.ok && json?.data?.order_id) {
-          result = json;
-          break;
-        }
-        const detail = sanitizeShortString(json?.errors?.[0]?.message ?? json?.message ?? "", 200);
-        lastErr = new Error(detail || `Upstox order API failed (${upstream.status}).`);
-        lastErr.status = upstream.status;
-        if (upstream.status >= 400 && upstream.status < 500) break;
-      } catch (error) {
-        lastErr = error;
+    try {
+      const placed = await upstoxLiveBroker.placeMarketOrder(token, payload);
+      result = { data: { order_id: placed.orderId }, raw: placed.raw };
+    } catch (error) {
+      lastErr = error;
+      const classification = classifyUpstoxSubmission({ status: error.status ?? 0, payload: error.payload ?? null, error });
+      if (classification.status === 'REJECTED') {
+        await intentRef.set({ status: 'REJECTED', statusMessage: classification.message, updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => undefined);
+        return sendJson(response, 422, { requestId, status: 'rejected', error: classification.message, orderSent: false });
       }
     }
     if (!result) {
