@@ -8,6 +8,11 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 ## Implemented in this branch
 
+- Added a Firestore-transaction-based worker lease foundation with per-account ownership, fencing tokens, heartbeat renewal, lease-loss assertions, graceful stop, and India-session date calculation. It is deliberately not started by the server until a real server-side strategy callback is implemented.
+- Added a fail-closed P&L reconciliation function requiring same-session ledger data, unique fill IDs, broker order-book fill matches, broker realized P&L agreement, and broker unrealized P&L; it includes charges in the net result.
+- The live order route now obtains the option quote, funds, positions, and order book from the authenticated Upstox adapter immediately before the risk gate. Client-provided prices are not used for authorization.
+- The order route invokes `evaluateLiveOrder` and uses the adapter's V3 placement method; definite broker 4xx rejections are distinguished from ambiguous outcomes.
+
 - Per-session authorization remains bound to the authenticated Chayas UID and session expiry.
 - Broker order requests require a caller-supplied stable `requestId`.
 - A Firestore order-intent document is created before any broker submission. A duplicate request ID with the same payload returns the saved state; a different payload returns a conflict.
@@ -21,14 +26,14 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 ## Still required before live readiness can ever be enabled
 
-1. Port the five-index strategy evaluation to a durable server worker. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
+1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.
 2. Persist worker leases, heartbeat, per-session authorization, strategy-cycle idempotency, open positions, pending exits, and state transitions. Recover these safely after restarts and prevent concurrent workers.
 3. Implement a complete position lifecycle: reconcile entry fills, calculate stops/targets from actual average fill, monitor fresh option quotes, submit exits idempotently, and reconcile exit fills.
 4. Reconcile Upstox order book and positions after every submission and on worker restart. A `SUBMITTING` or `UNKNOWN` intent must be reconciled before any subsequent order can be placed.
-5. Implement a verified India-session P&L ledger containing realized and unrealized P&L, fees/charges as appropriate, and broker reconciliation. Until that is available, the policy rejects live orders.
+5. Persist and continuously maintain the India-session P&L ledger from actual broker fills, including fees/charges, and validate the live Upstox order-book/position response schemas. The reconciliation function exists, but the production ledger writer and broker schema validation are not yet implemented; until then the policy rejects live orders.
 6. Fetch authenticated fresh option quotes, funds/margin, positions, and instrument metadata at execution time; pass these into `evaluateLiveOrder`. Do not use public/Yahoo quotes for execution authorization.
 7. Revoke new-entry authorization on session expiry, logout, token revocation, stale worker ownership, stale market data, market close, or any broker reconciliation fault. Define and test safe exit handling separately.
-8. Add integration tests with mocked Upstox and Firestore covering crashes before/after submit, duplicate request IDs, unknown outcomes, partial fills, rejected orders, stale quotes, insufficient margin, P&L breaches, and worker failover.
+8. Add integration tests with mocked Upstox and Firestore covering worker lease races/fencing, crashes before/after submit, duplicate request IDs, unknown outcomes, partial fills, rejected orders, stale quotes, insufficient margin, P&L breaches, and worker failover. Current tests cover policy, adapter, and basic P&L reconciliation only.
 9. Run `npm test`, `npm run lint`, and `npm run build` in CI and validate the deployment's fixed egress IP and applicable Upstox/exchange compliance requirements.
 
 Do not set `LIVE_TRADING_SERVER_WORKER_READY=true` or `LIVE_TRADING_AUTOMATION_ENABLED=true` until every item above is implemented, reviewed, and tested. No real broker orders should be placed during development or migration.
