@@ -3373,6 +3373,7 @@ server.listen(port, "0.0.0.0", () => {
         maxOrderValue: Number(process.env.LIVE_TRADING_MAX_ORDER_VALUE_INR) || 10_000,
         maxOpenPositions: Number(process.env.LIVE_TRADING_MAX_OPEN_POSITIONS) || 1,
         maxDailyLoss: Number(process.env.LIVE_TRADING_MAX_DAILY_LOSS_INR) || 2_000,
+        executeLiveOrders: process.env.LIVE_TRADING_ORDER_EXECUTION_ENABLED === "true",
       }) : null;
       const processAuthorizedSession = createAuthorizedSessionReconciliationProcessor({
         db,
