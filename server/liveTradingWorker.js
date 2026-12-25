@@ -198,7 +198,7 @@ export function createLiveTradingWorker({
     });
   }
 
-  async function processUid(uid) {
+  async function processUid(uid, authorization, settingsId) {
     if (!validUid(uid)) return;
     const lease = await claim(uid);
     if (!lease) return;
@@ -210,6 +210,8 @@ export function createLiveTradingWorker({
       }, heartbeatMs);
       await processAuthorizedSession({
         uid,
+        authorization,
+        settingsId,
         workerId,
         fencingToken: lease.fencingToken,
         assertLease: async () => {
@@ -229,7 +231,7 @@ export function createLiveTradingWorker({
     try {
       const snapshot = await db.collection("brokerSettings")
         .where("liveAlgoEnabled", "==", true).limit(100).get();
-      await Promise.all(snapshot.docs.map((doc) => processUid(doc.data()?.uid ?? doc.id)
+      await Promise.all(snapshot.docs.map((doc) => processUid(doc.data()?.uid ?? doc.id, doc.data(), doc.id)
         .catch((error) => logger.error("Live trading worker session failed:", error.message))));
     } catch (error) {
       logger.error("Live trading worker scan failed:", error.message);
