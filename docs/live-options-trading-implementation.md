@@ -45,6 +45,8 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 
 - Added a server-side five-index strategy evaluator that prepares the same 24 historical EMA/breakout/risk-reward combinations, then requires three-way agreement between the warmed neural/logistic tick models, historical strategy bias, and completed-candle momentum before returning BUY_CE/BUY_PE. It holds on stale quotes, untrained/conflicting models, missing historical setups, or an un-crossed trigger. The live option plan is capped by lots, capital, risk budget, and order value. This pure decision engine is not yet connected to option contract selection, the final ICT/OI execution gates, or the live worker.
 
+- Connected the server index signal to the existing strict server option-qualification gates. A candidate must now also pass fresh underlying/option quotes, increasing provider OI and volume, completed-candle ICT/SMC structure, completed daily trend, neural/logistic agreement, and bounded risk inputs. This qualification stage still needs live contract resolution and the final evaluateLiveOrder check in the worker.
+
 ## Still required before live readiness can ever be enabled
 
 1. Port the five-index strategy evaluation to a durable server worker and wire it into the lease runner. The current browser loop in `src/App.tsx` remains the only complete five-index strategy implementation; the new server worker is a lease/execution foundation, not yet an autonomous strategy engine. The worker must own its market data, model inputs, strategy gates, contract selection, and order decisions; browser tabs must not be required.

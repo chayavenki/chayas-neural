@@ -4,6 +4,7 @@ import {
   buildLiveIndexOptionTradePlan,
   evaluateFiveIndexSignal,
   prepareHistoricalIndexStrategy,
+  qualifyFiveIndexOptionCandidate,
 } from "./liveIndexStrategyEngine.js";
 
 function candles(count, start, step, intervalMs) {
@@ -105,4 +106,35 @@ test("five-index signal fails closed on missing timestamps and out-of-range mode
     snapshot: { ...snapshot, quote: { lastPrice: 100, lastTradeTime: now - 1000 } },
     model: { ...model, neuralUpProbability: 1.5 }, preparedStrategy, now,
   }).action, "HOLD");
+});
+
+
+test("final option qualification fails closed without fresh provider OI and volume", () => {
+  const now = 1_800_000_000_000;
+  const snapshot = {
+    quote: { lastPrice: 1065, lastTradeTime: now - 1000, receivedAt: now },
+    candles5m: candles(60, 1000, 2, 5 * 60_000),
+    candles1d: candles(25, 24000, 10, 24 * 60 * 60_000),
+  };
+  const result = qualifyFiveIndexOptionCandidate({
+    snapshot,
+    model: { labeledSamples: 120, neuralUpProbability: 0.8, logisticUpProbability: 0.8 },
+    decision: { action: "BUY_CE" },
+    optionQuote: { lastPrice: 100, lastTradeTime: now - 1000, receivedAt: now },
+    tradePlan: { totalRisk: 500 },
+    risk: { availableCapital: 50_000, dailyLossUsed: 0 },
+    now,
+  });
+  assert.equal(result.qualified, false);
+  const oiGate = result.gates.find((gate) => gate.name === "OI_VOLUME");
+  assert.equal(oiGate.pass, false);
+});
+
+test("final option qualification rejects missing trade plan or risk data", () => {
+  const result = qualifyFiveIndexOptionCandidate({
+    decision: { action: "BUY_PE" }, optionQuote: {}, snapshot: {},
+    tradePlan: null, risk: null,
+  });
+  assert.equal(result.qualified, false);
+  assert.match(result.reasons[0], /bounded trade plan/);
 });
