@@ -157,7 +157,8 @@ export function createLiveTradingWorker({
   maxConcurrentSessions = 2,
   now = () => Date.now(),
 }) {
-  if (!db || typeof processAuthorizedSession !== "function") {
+  if (!db || typeof processAuthorizedSession !== "function"
+    || !Number.isSafeInteger(maxConcurrentSessions) || maxConcurrentSessions < 1) {
     throw new TypeError("A Firestore-compatible db and processAuthorizedSession callback are required.");
   }
   let timer = null;
