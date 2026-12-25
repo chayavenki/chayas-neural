@@ -2929,9 +2929,15 @@ async function serveApi(request, response, url) {
       return sendJson(response, 400, { error: "Instrument key is not valid in the current Upstox master." });
     }
     const inst = authorized[0];
+    const segment = String(inst.segment ?? "").toUpperCase();
+    const instrumentType = String(inst.instrument_type ?? "").toUpperCase();
+    if (!["NSE_FO", "BSE_FO"].includes(segment) || !["CE", "PE"].includes(instrumentType)) {
+      return sendJson(response, 400, { error: "Only NSE/BSE index option contracts are eligible for guarded live execution." });
+    }
     const lotSize = Math.max(1, Number(inst.lot_size) || 1);
-    if (!Number.isInteger(quantity) || quantity <= 0 || quantity % lotSize !== 0 || quantity > lotSize * 50) {
-      return sendJson(response, 400, { error: `Quantity must be a positive multiple of lot size ${lotSize} (max 50 lots).` });
+    const maxLots = 1;
+    if (!Number.isInteger(quantity) || quantity <= 0 || quantity % lotSize !== 0 || quantity > lotSize * maxLots) {
+      return sendJson(response, 400, { error: `Quantity must be a positive multiple of lot size ${lotSize} (max ${maxLots} lot).` });
     }
     const normalizedOrder = { instrumentKey, transactionType, orderType, product, quantity, tag };
     const payload = buildUpstoxV3MarketOrder(normalizedOrder);
