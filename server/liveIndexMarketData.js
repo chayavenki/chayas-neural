@@ -46,7 +46,7 @@ function normalizeCandles(rows, now, intervalMs, excludeCurrentDay = false) {
  * supported index underlyings. Missing/stale data is reported, never replaced
  * with public quotes or browser-provided values.
  */
-export async function fetchFiveIndexMarketData({ broker, token, now = Date.now() }) {
+export async function fetchFiveIndexMarketData({ broker, token, now = Date.now(), candleCache = null, candleCacheTtlMs = 60_000 }) {
   if (!broker || typeof broker.getMarketQuotes !== "function"
     || typeof broker.getIntradayCandles !== "function"
     || typeof broker.getHistoricalCandles !== "function"
@@ -57,6 +57,12 @@ export async function fetchFiveIndexMarketData({ broker, token, now = Date.now()
   const today = indiaDateKey(now);
   const fromDate = shiftIsoDate(today, -120);
   const candleResults = await Promise.all(FIVE_INDEXES.map(async (index) => {
+    const cached = candleCache instanceof Map ? candleCache.get(index.instrumentKey) : null;
+    if (cached && Number.isFinite(cached.fetchedAt) && now - cached.fetchedAt >= 0
+      && now - cached.fetchedAt < candleCacheTtlMs
+      && Array.isArray(cached.candles5m) && Array.isArray(cached.candles1d)) {
+      return { index, candles5m: cached.candles5m, candles1d: cached.candles1d, error: null, cached: true };
+    }
     try {
       const intradayFromDate = shiftIsoDate(today, -30);
       const [intradayRows, historical5mRows, dailyRows] = await Promise.all([
@@ -68,14 +74,12 @@ export async function fetchFiveIndexMarketData({ broker, token, now = Date.now()
           unit: "days", interval: "1", fromDate, toDate: today,
         }),
       ]);
-      return {
-        index,
-        candles5m: normalizeCandles([...historical5mRows, ...intradayRows], now, 5 * 60_000),
-        candles1d: normalizeCandles(dailyRows, now, 24 * 60 * 60_000, true),
-        error: null,
-      };
+      const candles5m = normalizeCandles([...historical5mRows, ...intradayRows], now, 5 * 60_000);
+      const candles1d = normalizeCandles(dailyRows, now, 24 * 60 * 60_000, true);
+      if (candleCache instanceof Map) candleCache.set(index.instrumentKey, { fetchedAt: now, candles5m, candles1d });
+      return { index, candles5m, candles1d, error: null, cached: false };
     } catch (error) {
-      return { index, candles5m: [], candles1d: [], error: error.message || "Candle retrieval failed." };
+      return { index, candles5m: [], candles1d: [], error: error.message || "Candle retrieval failed.", cached: false };
     }
   }));
   const snapshots = {};
