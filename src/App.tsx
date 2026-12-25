@@ -1791,11 +1791,6 @@ function App() {
               instrumentKey: resolved.contract.instrumentKey,
               candleKey: indexItem.instrumentKey,
               underlyingPrice: indexQuote.lastPrice,
-              model: {
-                labeledSamples: tickSnap?.labeledSamples ?? 0,
-                neuralUpProbability: tickSnap?.neuralUpProbability ?? null,
-                logisticUpProbability: tickSnap?.logisticUpProbability ?? null,
-              },
               quantity: plan.quantity,
               entryPrice: plan.entry,
               stretchPotential: decision.stretchPotential,
@@ -2082,11 +2077,6 @@ function App() {
                 instrumentKey: instrument.instrumentKey,
                 candleKey: instrument.instrumentKey,
                 underlyingPrice: liveQuote.lastPrice,
-                model: {
-                  labeledSamples: liveModel?.labeledSamples ?? 0,
-                  neuralUpProbability: liveModel?.neuralUpProbability ?? null,
-                  logisticUpProbability: liveModel?.logisticUpProbability ?? null,
-                },
                 quantity: createdPosition.quantity,
                 entryPrice: createdPosition.entry,
               }),
