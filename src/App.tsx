@@ -273,6 +273,7 @@ function App() {
   const [search, setSearch] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
   const [indexQuotes, setIndexQuotes] = useState<Record<string, Quote>>({});
+  const [quoteTrails, setQuoteTrails] = useState<Record<string, number[]>>({});
   const [, setModelSnapshot] = useState<unknown>(null);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [selectedCommodityFutureCandles, setSelectedCommodityFutureCandles] = useState<Candle[]>([]);
@@ -617,6 +618,7 @@ function App() {
     indexQuoteRef.current = {};
     setQuote(null);
     setIndexQuotes({});
+    setQuoteTrails({});
     setCandles([]);
     setPositions([]);
     setClosedTrades([]);
@@ -1275,6 +1277,7 @@ function App() {
     const visibleKeys = [...new Set([
       ...groupInstruments.equity.map((item) => item.instrumentKey),
       ...(groupInstruments[currentGroup] ?? []).slice(0, 15).map((item) => item.instrumentKey),
+      ...activeUnderlyingOptions.slice(0, 30).map((item) => item.instrumentKey),
     ])];
     if (!status?.authenticated || visibleKeys.length === 0) return;
     const controller = new AbortController();
@@ -1465,6 +1468,7 @@ function App() {
               });
             }
             setIndexQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
+            setQuoteTrails((current) => { const prior = current[instrumentKey] ?? []; if (prior[prior.length - 1] === lastPrice) return current; return { ...current, [instrumentKey]: [...prior, lastPrice].slice(-24) }; });
             if (commodityFutures.some((item) => item.instrumentKey === instrumentKey)) {
               setCommodityFutureQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
             }
@@ -2767,7 +2771,7 @@ function App() {
                 <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Select the underlying before opening its option chain</span></div><span className="position-count">{visibleUnderlyingOptions.length} UNDERLYINGS</span></div>
                 <input className="underlying-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={page === "stocks" ? "Search a stock symbol…" : "Search a commodity…" } aria-label="Search option underlyings" />
                 <div className="underlying-chip-list">
-                  {visibleUnderlyingOptions.map((item) => <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></button>)}
+                  {visibleUnderlyingOptions.map((item) => { const live = indexQuotes[item.instrumentKey]; return <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><span className="underlying-chip-main"><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></span><span className="underlying-chip-market"><strong>{live ? fmtInr(live.lastPrice) : "—"}</strong><small className={live?.netChange == null ? "muted" : live.netChange >= 0 ? "positive" : "negative"}>{live?.netChange == null ? "Waiting for quote" : `${live.netChange >= 0 ? "+" : ""}${fmtPrice(live.netChange)}`}</small><MiniSparkline values={quoteTrails[item.instrumentKey] ?? []} /></span></button>; })}
                   {catalogLoading && <span className="empty-search">Loading underlyings…</span>}
                   {!catalogLoading && activeUnderlyingOptions.length === 0 && <span className="empty-search">No option underlyings found in the current instrument master.</span>}
                 </div>
@@ -2801,7 +2805,7 @@ function App() {
                     >
                       <div className="commodity-future-title"><b>{product.label}</b><span>{contract ? `FUT · ${contract.expiry ?? "—"}` : "No active contract"}</span></div>
                       <strong>{fresh ? fmtInr(liveQuote?.lastPrice) : commodityFuturesLoading ? "Loading…" : "Not available"}</strong>
-                      <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : contract ? "Waiting for live quote" : "No next-expiry contract in feed"}</small>
+                      <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : contract ? "Waiting for live quote" : "No next-expiry contract in feed"}</small><MiniSparkline values={quoteTrails[contract?.instrumentKey ?? ""] ?? []} />
                     </button>;
                   })}
                 </div>
@@ -3178,7 +3182,7 @@ function NavButton({ active, icon, label, onClick }: { active: boolean; icon: st
   return <button className={`nav-button ${active ? "active" : ""}`} onClick={onClick}><span>{icon}</span>{label}{active && <i />}</button>;
 }
 
-function InstrumentCard({ item, active, onClick, quote }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null }) {
+function MiniSparkline({ values }: { values: number[] }) {\n  if (values.length < 2) return <svg className="market-sparkline" viewBox="0 0 100 30" aria-hidden="true" />;\n  const min = Math.min(...values); const max = Math.max(...values); const range = Math.max(max - min, 1e-6);\n  const points = values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(1)},${(28 - (value - min) / range * 22).toFixed(1)}`).join(" ");\n  return <svg className="market-sparkline" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points={points} fill="none" stroke={values[values.length - 1] >= values[0] ? "#43c69a" : "#e87986"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;\n}\n\nfunction InstrumentCard({ item, active, onClick, quote }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null }) {
   return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
 }
 

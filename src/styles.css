@@ -1767,3 +1767,4 @@ html[data-theme="light"] .nc-commodity-agents b { color: #172337; }
   .nc-commodity-focus-metrics { grid-template-columns: 1fr 1fr; }
   .nc-commodity-agents { grid-template-columns: 1fr 1fr; }
 }
+\n/* Compact live quote cards and sparklines. */\n.market-sparkline{display:block;width:76px;height:20px;margin:2px 0;opacity:.9}.underlying-chip{display:flex;align-items:center;justify-content:space-between;gap:10px}.underlying-chip-main,.underlying-chip-market{display:grid;gap:3px;min-width:0}.underlying-chip-market{text-align:right;justify-items:end}.underlying-chip-market strong{font:600 10px "DM Mono",monospace;color:#dfe7f1;white-space:nowrap}.underlying-chip-market small{font-size:8px}.commodity-future-tile .market-sparkline{width:100%;max-width:105px;height:22px}\n
