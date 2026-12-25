@@ -34,6 +34,16 @@ function requireToken(token) {
 export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
   if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function.");
 
+  async function getProfile(token) {
+    requireToken(token);
+    const result = await requestJson(fetchImpl, `${API_BASE}/v2/user/profile`, token);
+    const profile = normalizeObject(result.data);
+    if (typeof profile.user_id !== "string" || !profile.user_id) {
+      throw new Error("Upstox profile response is missing the authenticated user ID.");
+    }
+    return profile;
+  }
+
   async function getStaticIp(token) {
     requireToken(token);
     return requestJson(fetchImpl, `${API_BASE}/v2/user/ip`, token);
@@ -188,6 +198,7 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
 
   return Object.freeze({
     getStaticIp,
+    getProfile,
     getOptionQuote,
     getFunds,
     getTradeCharges,
