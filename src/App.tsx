@@ -267,6 +267,7 @@ function App() {
   const [commodityFuturesLoading, setCommodityFuturesLoading] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
+  const [selectedUnderlyingKey, setSelectedUnderlyingKey] = useState("");
   const timeframe: Timeframe = "5m";
   const [search, setSearch] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -400,6 +401,22 @@ function App() {
     () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
     [activeInstruments, selectedKey],
   );
+  const activeUnderlyingOptions = useMemo(() => {
+    if (currentGroup === "equity") return [];
+    const seen = new Set<string>();
+    return activeInstruments.flatMap((item) => {
+      const key = item.underlyingKey;
+      if (!key || seen.has(key)) return [];
+      seen.add(key);
+      const symbol = item.underlyingSymbol || item.symbol;
+      return [{ ...item, instrumentKey: key, symbol, name: symbol }];
+    });
+  }, [activeInstruments, currentGroup]);
+  const activeChainInstrument = currentGroup === "equity"
+    ? activeInstrument
+    : activeUnderlyingOptions.find((item) => item.instrumentKey === selectedUnderlyingKey)
+      ?? activeUnderlyingOptions[0]
+      ?? null;
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -1141,6 +1158,12 @@ function App() {
           if (safeInstruments.length > 0 && !safeInstruments.some((item) => item.instrumentKey === selectedKey)) {
             setSelectedKey(safeInstruments[0].instrumentKey);
           }
+          if (currentGroup !== "equity") {
+            const underlyingKeys = new Set(safeInstruments.map((item) => item.underlyingKey).filter((key): key is string => Boolean(key)));
+            if (!underlyingKeys.has(selectedUnderlyingKey)) {
+              setSelectedUnderlyingKey(safeInstruments.find((item) => item.underlyingKey)?.underlyingKey ?? "");
+            }
+          }
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -1431,11 +1454,11 @@ function App() {
   }, [activeInstrument, activeInstruments, commodityFutures, groupInstruments.equity, loadTickModel, scheduleModelSave, status?.authenticated, status?.upstoxConnected]);
 
   useEffect(() => {
-    if (!showChain || !activeInstrument || !status?.upstoxConnected) return;
+    if (!showChain || !activeChainInstrument || !status?.upstoxConnected) return;
     const controller = new AbortController();
     setChainLoading(true);
     setChainError("");
-    const params = new URLSearchParams({ instrumentKey: activeInstrument.instrumentKey });
+    const params = new URLSearchParams({ instrumentKey: activeChainInstrument.instrumentKey });
     if (chainExpiry) params.set("expiry", chainExpiry);
     const loadChain = () => api<{ strikes: OptionStrike[]; expiry: string; expiries: string[] }>(`/api/option-chain?${params}`, { signal: controller.signal })
       .then(({ strikes, expiry, expiries }) => {
@@ -1459,12 +1482,12 @@ function App() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [activeInstrument, chainExpiry, showChain, status?.upstoxConnected]);
+  }, [activeChainInstrument?.instrumentKey, chainExpiry, showChain, status?.upstoxConnected]);
 
   useEffect(() => {
     setChainExpiry("");
     setChainExpiries([]);
-  }, [activeInstrument?.instrumentKey]);
+  }, [activeChainInstrument?.instrumentKey]);
 
   // Load historical 5m + 1D candles across all 5 indices, run 24-combination historical analysis, and save strategies safely
   useEffect(() => {
@@ -2493,7 +2516,7 @@ function App() {
     : feedStatus === "connecting"
       ? "CONNECTING FEED"
       : "MARKET FEED IDLE";
-  const canOpenOptions = currentGroup === "equity";
+  const canOpenOptions = Boolean(activeChainInstrument);
 
   return (
     <div className="app-shell">
@@ -2671,7 +2694,7 @@ function App() {
             <div className="page-heading">
               <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · INDEX" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCK OPTIONS" : "INDIA MARKETS · MCX COMMODITY OPTIONS"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
               <div className="heading-actions">
-                <button className="secondary-button" hidden={!canOpenOptions} disabled={!canOpenOptions || !status.upstoxConnected || !activeInstrument} title={status.upstoxConnected ? "Open live option chain" : "Connect Upstox account to view option chain & Greeks"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
+                <button className="secondary-button" hidden={!canOpenOptions} disabled={!canOpenOptions || !status.upstoxConnected} title={status.upstoxConnected ? "Open selected underlying option chain" : "Connect Upstox account to view option chain"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
                 <button className="secondary-button" onClick={() => void refreshStatus()}>↻ <span>Refresh</span></button>
               </div>
             </div>
@@ -2703,6 +2726,17 @@ function App() {
                 <Stat label="VOLUME" value={quote?.volume === null || quote?.volume === undefined ? "—" : fmtCompact(quote.volume)} />
               </div>
             </section>
+            )}
+
+            {(page === "stocks" || page === "commodity") && (
+              <section className="panel underlying-selector" aria-label="Option-chain underlying">
+                <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Select the underlying before opening its option chain</span></div><span className="position-count">{activeUnderlyingOptions.length} UNDERLYINGS</span></div>
+                <div className="underlying-chip-list">
+                  {activeUnderlyingOptions.map((item) => <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></button>)}
+                  {catalogLoading && <span className="empty-search">Loading underlyings…</span>}
+                  {!catalogLoading && activeUnderlyingOptions.length === 0 && <span className="empty-search">No option underlyings found in the current instrument master.</span>}
+                </div>
+              </section>
             )}
 
             {page === "commodity" && (
@@ -3060,7 +3094,7 @@ function App() {
         )}
         <footer className="footer"><span>Chayas · Autonomous India Markets Engine</span><span>{liveUpstoxTrading && status.upstoxConnected ? "Live Upstox Algo Active" : "Auto Paper Options (1:3+)"}</span></footer>
       </main>
-      {showChain && activeInstrument && <OptionChainModal instrument={activeInstrument} price={price} rows={chainRows} expiries={chainExpiries} loading={chainLoading} error={chainError} expiry={chainExpiry} onExpiryChange={setChainExpiry} onClose={() => setShowChain(false)} />}
+      {showChain && activeChainInstrument && <OptionChainModal instrument={activeChainInstrument} price={chainRows.find((row) => Number.isFinite(row.underlyingSpotPrice))?.underlyingSpotPrice ?? (currentGroup === "equity" ? price : null)} rows={chainRows} expiries={chainExpiries} loading={chainLoading} error={chainError} expiry={chainExpiry} onExpiryChange={setChainExpiry} onClose={() => setShowChain(false)} />}
       {showConnect && <ConnectModal status={status} refreshing={refreshingAccount} requestingAccess={requestingUpstoxAccess} oauthConnecting={oauthConnecting} oauthError={oauthError} onRequestAccess={() => void requestUpstoxAccess()} onRefresh={() => void refreshStatus(true, false)} onClose={() => { setOauthError(""); setShowConnect(false); }} onConnect={() => void connectUpstoxOAuth()} />}
       {showProfile && (
         <ProfileModal
