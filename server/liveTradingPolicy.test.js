@@ -26,17 +26,18 @@ test("market session uses India Standard Time and weekdays", () => {
 });
 
 test("BUY requires a fresh quote, funds, broker positions and one-lot limits", () => {
-  const common = { settings, readiness: { ready: true }, instrument, quote, funds: { equity: { available_margin: 10000 } }, positions: [], transactionType: "BUY", orderType: "MARKET", product: "I", quantity: 25, now, env };
+  const common = { settings, readiness: { ready: true }, instrument, quote, funds: { equity: { available_margin: 10000 } }, positions: [], dailyPnl: 0, dailyPnlVerified: true, transactionType: "BUY", orderType: "MARKET", product: "I", quantity: 25, now, env };
   assert.equal(evaluateLiveOrder(common).ok, true);
   assert.equal(evaluateLiveOrder({ ...common, quote: { ...quote, lastTradeTime: now - 30000 } }).ok, false);
   assert.equal(evaluateLiveOrder({ ...common, quantity: 50 }).ok, false);
   assert.equal(evaluateLiveOrder({ ...common, funds: { equity: { available_margin: 100 } } }).ok, false);
-  assert.equal(evaluateLiveOrder({ ...common, positions: [{ pnl: -2500, net_quantity: 0 }] }).ok, false);
+  assert.equal(evaluateLiveOrder({ ...common, dailyPnl: -2500, positions: [{ pnl: -2500, net_quantity: 0 }] }).ok, false);
+  assert.equal(evaluateLiveOrder({ ...common, dailyPnlVerified: false }).ok, false, "missing full-session P&L must fail closed");
   assert.equal(evaluateLiveOrder({ ...common, positions: [{ pnl: 0, net_quantity: 25 }] }).ok, false);
 });
 
 test("SELL is limited to verified long quantity", () => {
-  const common = { settings, readiness: { ready: true }, instrument, quote, funds: { equity: { available_margin: 10000 } }, positions: [{ pnl: 0, instrument_token: instrument.instrument_key, net_quantity: 25 }], transactionType: "SELL", orderType: "MARKET", product: "I", quantity: 25, now, env };
+  const common = { settings, readiness: { ready: true }, instrument, quote, funds: { equity: { available_margin: 10000 } }, positions: [{ pnl: 0, instrument_token: instrument.instrument_key, net_quantity: 25 }], dailyPnl: 0, dailyPnlVerified: true, transactionType: "SELL", orderType: "MARKET", product: "I", quantity: 25, now, env };
   assert.equal(evaluateLiveOrder(common).ok, true);
   assert.equal(evaluateLiveOrder({ ...common, quantity: 50 }).ok, false);
 });
