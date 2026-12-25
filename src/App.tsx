@@ -1796,7 +1796,9 @@ function App() {
                 neuralUpProbability: tickSnap?.neuralUpProbability ?? null,
                 logisticUpProbability: tickSnap?.logisticUpProbability ?? null,
               },
-              proposedRisk: plan.totalRisk,
+              quantity: plan.quantity,
+              entryPrice: plan.entry,
+              stretchPotential: decision.stretchPotential,
             }),
           });
           if (!strategyApproval.qualified) {
@@ -2085,7 +2087,8 @@ function App() {
                   neuralUpProbability: liveModel?.neuralUpProbability ?? null,
                   logisticUpProbability: liveModel?.logisticUpProbability ?? null,
                 },
-                proposedRisk: createdPosition.risk,
+                quantity: createdPosition.quantity,
+                entryPrice: createdPosition.entry,
               }),
             });
             if (!strategyApproval.qualified) {
