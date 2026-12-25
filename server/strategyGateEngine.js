@@ -1,5 +1,4 @@
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
-const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function validCandles(input, minimum, maxAgeMs, now) {
   if (!Array.isArray(input)) return [];
