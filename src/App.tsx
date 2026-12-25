@@ -2678,9 +2678,9 @@ function App() {
 
             {page === "equity" && (
               <section className="instrument-strip" aria-label="Index instruments">
-                {filteredInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
+                {activeInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
                 {catalogLoading && <span className="empty-search">Loading indices…</span>}
-                {!catalogLoading && filteredInstruments.length === 0 && <span className="empty-search">No index instruments found.</span>}
+                {!catalogLoading && activeInstruments.length === 0 && <span className="empty-search">No index instruments found.</span>}
               </section>
             )}
 
