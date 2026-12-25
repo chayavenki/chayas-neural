@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Candle, OptionLeg, OptionStrike } from "../market";
-import { rankAllOptionContracts } from "./optionSelectionEngine";
+import { rankAllOptionContracts } from "./optionSelectionEngine.ts";
 
 function candles(): Candle[] {
   return Array.from({ length: 60 }, (_, index) => {
