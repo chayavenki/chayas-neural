@@ -49,6 +49,13 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
     return requestJson(fetchImpl, `${API_BASE}/v2/user/ip`, token);
   }
 
+  async function getMarketHolidays(token) {
+    requireToken(token);
+    const result = await requestJson(fetchImpl, `${API_BASE}/v2/market/holidays`, token);
+    if (!Array.isArray(result?.data)) throw new Error("Upstox market holiday response is not an array.");
+    return result.data;
+  }
+
   async function getMarketQuotes(token, instrumentKeys) {
     requireToken(token);
     if (!Array.isArray(instrumentKeys) || instrumentKeys.length < 1 || instrumentKeys.length > 500
@@ -265,6 +272,7 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
 
   return Object.freeze({
     getStaticIp,
+    getMarketHolidays,
     getProfile,
     getMarketQuotes,
     getHistoricalCandles,
