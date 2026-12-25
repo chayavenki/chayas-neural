@@ -10,6 +10,7 @@ import {
 } from "./liveIndexStrategyEngine.js";
 import { selectNearestExpiryIndexOption } from "./liveIndexOptionContracts.js";
 import { FIVE_INDEXES } from "./liveIndexMarketData.js";
+import { marketSessionOpen } from "./liveTradingPolicy.js";
 
 function strategyCycleDocumentId(uid, sessionDate, bucket) {
   return createHash("sha256").update(`${uid}:${sessionDate}:${bucket}`).digest("hex");
@@ -58,6 +59,7 @@ export function createLiveIndexStrategyRuntime({
   const candleCaches = new Map();
   return async function runCycle({ uid, workerId, fencingToken, token, assertLease }) {
     const cycleNow = now();
+    if (!marketSessionOpen(cycleNow)) return { status: "MARKET_CLOSED", selected: [] };
     await assertLease();
     let marketData;
     try {
