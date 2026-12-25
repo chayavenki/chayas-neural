@@ -57,7 +57,7 @@ import {
   type ServerSynthesisSignal,
 } from "./agents/modelOrchestrator";
 import { NeuralNetworkCore, type NeuralNetworkCoreProps } from "./components/NeuralNetworkCore";
-import { createPaperMarketPosition, getPaperMarketSignal, isPaperContractExpired, rankOpenInterestContracts, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
+import { createPaperMarketPosition, getPaperMarketSignal, isPaperContractExpired, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 import { evaluateIctStructure, PaperTradeStructureLearner } from "./agents/ictStructureEngine";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
@@ -1961,15 +1961,20 @@ function App() {
         return;
       }
       try {
-        const quotesMap: Record<string, Quote> = {};
-        // Upstox quote endpoint accepts at most 100 instruments per request.
-        for (let offset = 0; offset < keys.length; offset += 100) {
-          const batch = keys.slice(offset, offset + 100);
-          const result = await api<{ quotes: Record<string, Quote> }>(`/api/quotes?keys=${encodeURIComponent(batch.join(","))}`);
-          Object.assign(quotesMap, result?.quotes ?? {});
-          if (disposed) return;
-        }
-        const candidates = rankOpenInterestContracts(universe, quotesMap, currentGroup as "stocks" | "commodity", 10);
+        const ranking = await api<{
+          quotes: Record<string, Quote>;
+          candidateKeys: string[];
+          rankings: Array<{ instrumentKey: string; score: number }>;
+        }>("/api/strategy/rank", {
+          method: "POST",
+          body: JSON.stringify({ group: currentGroup, instrumentKeys: keys }),
+        });
+        if (disposed) return;
+        const quotesMap: Record<string, Quote> = ranking?.quotes ?? {};
+        const instrumentByKey = new Map(universe.map((item) => [item.instrumentKey, item]));
+        const candidates = (ranking?.candidateKeys ?? [])
+          .map((key) => instrumentByKey.get(key))
+          .filter((item): item is Instrument => Boolean(item));
         rankedCandidateCount = candidates.length;
         if (currentGroup === "stocks") {
           const rankedKeys = [...new Set(candidates.map((item) => item.underlyingKey).filter((key): key is string => Boolean(key)))].slice(0, 5);
