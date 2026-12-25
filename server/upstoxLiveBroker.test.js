@@ -34,14 +34,18 @@ test("broker quote adapter normalizes epoch-second trade timestamps", async () =
 
 test("broker adapter exposes funds, positions, order book, and order detail reads", async () => {
   const { fetchImpl, calls } = mockFetch(async (url) => {
-    if (url.includes("get-funds-and-margin")) return { status: 200, payload: { data: { equity: { available_margin: 50000 } } } };
+    if (url.includes("get-funds-and-margin")) return { status: 200, payload: { data: { available_to_trade: { total: 50000, cash_available_to_trade: { total: 40000 }, pledge_available_to_trade: { total: 10000 } } } } };
     if (url.includes("short-term-positions")) return { status: 200, payload: { data: [{ net_quantity: 25 }] } };
     if (url.includes("retrieve-all")) return { status: 200, payload: { data: [{ order_id: "ord-1" }] } };
     if (url.includes("get-trades-for-day")) return { status: 200, payload: { data: [{ trade_id: "trade-1", order_id: "ord-1", quantity: "25", average_price: "100", transaction_type: "BUY" }] } };
     return { status: 200, payload: { data: { status: "complete", average_price: 100 } } };
   });
   const broker = createUpstoxLiveBroker({ fetchImpl });
-  assert.equal((await broker.getFunds(TOKEN)).equity.available_margin, 50000);
+  const funds = await broker.getFunds(TOKEN);
+  assert.equal(funds.equity.available_margin, 50000);
+  assert.equal(funds.equity.cash_available_to_trade, 40000);
+  assert.equal(calls[0].url, "https://api.upstox.com/v3/user/get-funds-and-margin");
+  assert.equal(calls[0].options.headers["Api-Version"], "3.0");
   assert.equal((await broker.getPositions(TOKEN))[0].net_quantity, 25);
   assert.equal((await broker.getOrderBook(TOKEN))[0].order_id, "ord-1");
   const trades = await broker.getTradeBook(TOKEN);
@@ -87,4 +91,10 @@ test("trade book rejects incomplete fills rather than accepting unverifiable acc
   }));
   const broker = createUpstoxLiveBroker({ fetchImpl });
   await assert.rejects(() => broker.getTradeBook(TOKEN), /incomplete trade/);
+});
+
+test("funds adapter rejects an incomplete V3 available-to-trade response", async () => {
+  const { fetchImpl } = mockFetch(async () => ({ status: 200, payload: { data: { available_to_trade: {} } } }));
+  const broker = createUpstoxLiveBroker({ fetchImpl });
+  await assert.rejects(() => broker.getFunds(TOKEN), /available_to_trade.total/);
 });
