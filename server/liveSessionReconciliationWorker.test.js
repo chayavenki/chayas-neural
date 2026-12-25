@@ -113,7 +113,7 @@ test("authorized-session processor verifies identity and reconciles broker fills
   assert.deepEqual(callbackOrder, ["exit", "strategy"]);
   assert.equal(strategyCalls, 1);
   assert.equal(result.reconciledIntents, 1);
-  assert.equal(leaseAssertions, 2);
+  assert.equal(leaseAssertions, 5, "lease is revalidated around broker reads, intent reconciliation, and both strategy cycles");
   assert.equal(db.docs.get("liveTradingPositions/user-1__position-1").quantity, 10);
   assert.equal(db.docs.get("liveOrderIntents/intent-1").status, "FILLED");
 });
