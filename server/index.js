@@ -1056,6 +1056,15 @@ function getLiveTradingReadinessDiagnostics(upstoxConnected = false) {
   if (!registeredIp || !runtimeEgressIp || registeredIp !== runtimeEgressIp) {
     reasons.push("Registered Upstox IP and runtime egress IP must be present and identical.");
   }
+  const requiredWorkerFlags = [
+    ["LIVE_TRADING_RECONCILIATION_WORKER_ENABLED", "The live reconciliation worker must be enabled."],
+    ["LIVE_TRADING_STRATEGY_CYCLE_ENABLED", "The live strategy cycle must be enabled for autonomous entries."],
+    ["LIVE_TRADING_EXIT_CYCLE_ENABLED", "The protective exit cycle must be enabled."],
+    ["LIVE_TRADING_ORDER_EXECUTION_ENABLED", "The server-side live order execution flag must be enabled."],
+  ];
+  for (const [flag, reason] of requiredWorkerFlags) {
+    if (process.env[flag] !== "true") reasons.push(reason);
+  }
   return {
     ready: reasons.length === 0,
     reasons,
