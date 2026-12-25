@@ -44,3 +44,26 @@ test("position reducer rejects over-exits and entry fills after exit begins", ()
   assert.throws(() => reduceLivePosition(p, entry("entry-0002", 1, 100)), /after an exit/);
   assert.throws(() => reduceLivePosition(p, exit("exitfill-001", 6, 110)), /exceeds/);
 });
+
+test("position reducer deduplicates a broker trade even if a new event ID is supplied", () => {
+  const first = reduceLivePosition(null, {
+    type: "ENTRY_FILL", eventId: "entry-event-001", brokerTradeId: "broker-trade-unique",
+    quantity: 5, averagePrice: 100,
+  }).position;
+  const duplicate = reduceLivePosition(first, {
+    type: "ENTRY_FILL", eventId: "entry-event-002", brokerTradeId: "broker-trade-unique",
+    quantity: 5, averagePrice: 100,
+  });
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.position.quantity, 5);
+});
+
+test("position reducer does not permit replacing an outstanding exit request", () => {
+  let p = reduceLivePosition(null, entry("entry-0001", 10, 100)).position;
+  p = reduceLivePosition(p, {
+    type: "EXIT_REQUESTED", eventId: "request-0001", quantity: 5, requestId: "exit-req-001",
+  }).position;
+  assert.throws(() => reduceLivePosition(p, {
+    type: "EXIT_REQUESTED", eventId: "request-0002", quantity: 10, requestId: "exit-req-002",
+  }), /only be requested for an open position/);
+});
