@@ -12,6 +12,7 @@ The current branch is an execution-safety foundation, not an autonomous trading 
 - Added a fail-closed P&L reconciliation function requiring same-session ledger data, unique fill IDs, exact matches against the official Upstox daily trade-book API, broker realized P&L agreement, and broker unrealized P&L; it includes charges in the net result.
 - Added a validated Upstox daily trade-book adapter (`GET /v2/order/trades/get-trades-for-day`), normalizing fill quantity and price and rejecting incomplete, duplicate, or orphaned fills during reconciliation. The trade-book endpoint returns individual partial executions, not a calculated realized-P&L/charges ledger.
 - The live order route now obtains the option quote, funds, positions, and order book from the authenticated Upstox adapter immediately before the risk gate. Client-provided prices are not used for authorization.
+- Updated funds retrieval to the documented Upstox V3 `/v3/user/get-funds-and-margin` endpoint. The adapter requires `available_to_trade.total` and maps that broker-reported aggregate into the risk policy's normalized available-margin field; it does not estimate margin from unavailable balances. Added a fail-closed malformed-response test.
 - The order route invokes `evaluateLiveOrder` and uses the adapter's V3 placement method; definite broker 4xx rejections are distinguished from ambiguous outcomes.
 
 - Per-session authorization remains bound to the authenticated Chayas UID and session expiry.
