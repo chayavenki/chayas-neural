@@ -230,10 +230,7 @@ export function NeuralNetworkCore({
             ))}
           </div>
           <div className="nc-health-foot">
-            <div><span>ACTIVE SCOPE</span><b>{groupLabel}</b></div>
             <div><span>STRATEGY / SIGNALS</span><b>{marketGroup === "equity" ? `${readyStrategies.length} READY` : `${selectedLoop.candidateCount} RANKED`}</b><small>{marketGroup === "equity" ? `${activeSignals} active · ${combosPassed}/${combosTested} combos passed` : "Candidate ranking only; confirmation gates remain required."}</small></div>
-            <div><span>UPSTOX CONNECTION</span><b>{upstoxConnected ? "CONNECTED" : "NOT CONNECTED"}</b><small>Read-only market data</small></div>
-            <div><span>OPEN PAPER POSITIONS</span><b>{allOpenPositions}</b></div>
           </div>
         </section>
 

@@ -273,6 +273,7 @@ function App() {
   const [search, setSearch] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
   const [indexQuotes, setIndexQuotes] = useState<Record<string, Quote>>({});
+  const [quoteTrails, setQuoteTrails] = useState<Record<string, number[]>>({});
   const [, setModelSnapshot] = useState<unknown>(null);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [selectedCommodityFutureCandles, setSelectedCommodityFutureCandles] = useState<Candle[]>([]);
@@ -617,6 +618,7 @@ function App() {
     indexQuoteRef.current = {};
     setQuote(null);
     setIndexQuotes({});
+    setQuoteTrails({});
     setCandles([]);
     setPositions([]);
     setClosedTrades([]);
@@ -1275,6 +1277,7 @@ function App() {
     const visibleKeys = [...new Set([
       ...groupInstruments.equity.map((item) => item.instrumentKey),
       ...(groupInstruments[currentGroup] ?? []).slice(0, 15).map((item) => item.instrumentKey),
+      ...activeUnderlyingOptions.slice(0, 30).map((item) => item.instrumentKey),
     ])];
     if (!status?.authenticated || visibleKeys.length === 0) return;
     const controller = new AbortController();
@@ -1353,7 +1356,7 @@ function App() {
       socketRef.current = socket;
       socket.onopen = async () => {
         retryDelay = 1000;
-        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), ...commodityFutures.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
+        const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), ...activeUnderlyingOptions.slice(0, 30).map((item) => item.instrumentKey), ...commodityFutures.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
         const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey, ...(selectedCommodityFuture ? [selectedCommodityFuture.instrumentKey] : [])])];
         try {
           await Promise.all(modelKeys.map((key) => loadTickModel(key)));
@@ -1465,6 +1468,7 @@ function App() {
               });
             }
             setIndexQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
+            setQuoteTrails((current) => { const prior = current[instrumentKey] ?? []; if (prior[prior.length - 1] === lastPrice) return current; return { ...current, [instrumentKey]: [...prior, lastPrice].slice(-24) }; });
             if (commodityFutures.some((item) => item.instrumentKey === instrumentKey)) {
               setCommodityFutureQuotes((current) => ({ ...current, [instrumentKey]: nextQuote }));
             }
@@ -2735,7 +2739,7 @@ function App() {
 
             {page === "equity" && (
               <section className="instrument-strip" aria-label="Index instruments">
-                {activeInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} />)}
+                {activeInstruments.map((item) => <InstrumentCard key={item.instrumentKey} item={item} active={selectedKey === item.instrumentKey} onClick={() => setSelectedKey(item.instrumentKey)} quote={quote?.instrumentKey === item.instrumentKey ? quote : indexQuotes?.[item.instrumentKey] ?? null} trail={quoteTrails[item.instrumentKey] ?? []} />)}
                 {catalogLoading && <span className="empty-search">Loading indices…</span>}
                 {!catalogLoading && activeInstruments.length === 0 && <span className="empty-search">No index instruments found.</span>}
               </section>
@@ -2767,7 +2771,7 @@ function App() {
                 <div className="panel-head"><div><h3>{page === "stocks" ? "Choose stock" : "Choose commodity"}</h3><span className="panel-subtitle">Select the underlying before opening its option chain</span></div><span className="position-count">{visibleUnderlyingOptions.length} UNDERLYINGS</span></div>
                 <input className="underlying-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={page === "stocks" ? "Search a stock symbol…" : "Search a commodity…" } aria-label="Search option underlyings" />
                 <div className="underlying-chip-list">
-                  {visibleUnderlyingOptions.map((item) => <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></button>)}
+                  {visibleUnderlyingOptions.map((item) => { const live = indexQuotes[item.instrumentKey]; return <button type="button" key={item.instrumentKey} className={`underlying-chip ${activeChainInstrument?.instrumentKey === item.instrumentKey ? "active" : ""}`} onClick={() => setSelectedUnderlyingKey(item.instrumentKey)}><span className="underlying-chip-main"><b>{item.symbol}</b><small>{item.exchange || item.segment || "Options"}</small></span><span className="underlying-chip-market"><strong>{live ? fmtInr(live.lastPrice) : "—"}</strong><small className={live?.netChange == null ? "muted" : live.netChange >= 0 ? "positive" : "negative"}>{live?.netChange == null ? "Waiting for quote" : `${live.netChange >= 0 ? "+" : ""}${fmtPrice(live.netChange)}`}</small><MiniSparkline values={quoteTrails[item.instrumentKey] ?? []} /></span></button>; })}
                   {catalogLoading && <span className="empty-search">Loading underlyings…</span>}
                   {!catalogLoading && activeUnderlyingOptions.length === 0 && <span className="empty-search">No option underlyings found in the current instrument master.</span>}
                 </div>
@@ -2801,7 +2805,7 @@ function App() {
                     >
                       <div className="commodity-future-title"><b>{product.label}</b><span>{contract ? `FUT · ${contract.expiry ?? "—"}` : "No active contract"}</span></div>
                       <strong>{fresh ? fmtInr(liveQuote?.lastPrice) : commodityFuturesLoading ? "Loading…" : "Not available"}</strong>
-                      <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : contract ? "Waiting for live quote" : "No next-expiry contract in feed"}</small>
+                      <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : contract ? "Waiting for live quote" : "No next-expiry contract in feed"}</small><MiniSparkline values={quoteTrails[contract?.instrumentKey ?? ""] ?? []} />
                     </button>;
                   })}
                 </div>
@@ -3178,8 +3182,15 @@ function NavButton({ active, icon, label, onClick }: { active: boolean; icon: st
   return <button className={`nav-button ${active ? "active" : ""}`} onClick={onClick}><span>{icon}</span>{label}{active && <i />}</button>;
 }
 
-function InstrumentCard({ item, active, onClick, quote }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null }) {
-  return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
+function MiniSparkline({ values }: { values: number[] }) {
+  if (values.length < 2) return <svg className="market-sparkline" viewBox="0 0 100 30" aria-hidden="true" />;
+  const min = Math.min(...values); const max = Math.max(...values); const range = Math.max(max - min, 1e-6);
+  const points = values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(1)},${(28 - (value - min) / range * 22).toFixed(1)}`).join(" ");
+  return <svg className="market-sparkline" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points={points} fill="none" stroke={values[values.length - 1] >= values[0] ? "#43c69a" : "#e87986"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
+
+function InstrumentCard({ item, active, onClick, quote, trail }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null; trail: number[] }) {
+  return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small><MiniSparkline values={trail} /></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -3518,6 +3529,20 @@ function OptionChainModal({
   onExpiryChange: (expiry: string) => void;
   onClose: () => void;
 }) {
+  const [selectedOption, setSelectedOption] = useState<{ key: string; label: string } | null>(null);
+  const [optionCandles, setOptionCandles] = useState<Candle[]>([]);
+  const [optionHistoryLoading, setOptionHistoryLoading] = useState(false);
+  useEffect(() => {
+    if (!selectedOption) { setOptionCandles([]); return; }
+    const controller = new AbortController();
+    setOptionHistoryLoading(true);
+    const params = new URLSearchParams({ instrumentKey: selectedOption.key, timeframe: "5m" });
+    void api<{ candles: Candle[] }>(`/api/candles?${params}`, { signal: controller.signal }).then((result) => {
+      if (!controller.signal.aborted) setOptionCandles(Array.isArray(result.candles) ? result.candles.slice(-48) : []);
+    }).catch(() => { if (!controller.signal.aborted) setOptionCandles([]); }).finally(() => { if (!controller.signal.aborted) setOptionHistoryLoading(false); });
+    return () => controller.abort();
+  }, [selectedOption?.key]);
+  const optionPoints = optionCandles.length < 2 ? "" : (() => { const values = optionCandles.map((item) => item.close); const min = Math.min(...values); const range = Math.max(Math.max(...values) - min, 1e-6); return values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(1)},${(90 - (value - min) / range * 80).toFixed(1)}`).join(" "); })();
   const sortedRows = [...rows].sort((left, right) => left.strike - right.strike);
   const nearestIndex = price !== null && sortedRows.length
     ? sortedRows.reduce((nearest, row, index) => Math.abs(row.strike - price) < Math.abs(sortedRows[nearest].strike - price) ? index : nearest, 0)
@@ -3531,7 +3556,9 @@ function OptionChainModal({
     <div className="modal-head"><div><h2 id="chain-title">{instrument.symbol} option chain</h2><p>Calls on the left · puts on the right · nearest 21 strikes around ATM.</p></div><button className="icon-button" onClick={onClose} aria-label="Close option chain">×</button></div>
     <div className="chain-controls"><label>Expiry<select value={expiry} onChange={(event) => onExpiryChange(event.target.value)}>{expiries.map((date) => <option value={date} key={date}>{date}</option>)}</select></label><span>Spot <b>{price === null ? "—" : `₹${fmtPrice(price)}`}</b></span><span>{rows.length} strikes</span></div>
     {error && <div className="page-error">{error}</div>}
-    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels chain-three"><span>CALLS · LTP / OI / IV</span><span>STRIKE</span><span>PUTS · LTP / OI / IV</span></div>{visibleRows.map((row) => <div className={`chain-row chain-three ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><OptionLegCell leg={row.call} format={value} /><b>{fmtPrice(row.strike)}</b><OptionLegCell leg={row.put} format={value} /></div>)}</div>}
+    {selectedOption && <section className="option-history-panel"><div className="option-history-head"><b>{selectedOption.label} · 5-minute price history</b><span>{optionCandles.length ? `₹${fmtPrice(optionCandles[optionCandles.length - 1].close)}` : optionHistoryLoading ? "Loading…" : "History unavailable"}</span></div>{optionHistoryLoading ? <div className="chart-empty">Loading selected option candles…</div> : optionCandles.length < 2 ? <div className="chart-empty">Not enough historical candles are available for this contract yet.</div> : <svg className="option-history-chart" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${selectedOption.label} historical option prices`}><polyline points={optionPoints} fill="none" stroke="#8db1ff" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /></svg>}</section>}
+
+    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="chain-table"><div className="chain-row chain-labels chain-three"><span>CALLS · LTP / OI / IV</span><span>STRIKE</span><span>PUTS · LTP / OI / IV</span></div>{visibleRows.map((row) => <div className={`chain-row chain-three ${row.strike === atTheMoneyStrike ? "atm" : ""}`} key={`${row.expiry}-${row.strike}`}><button type="button" className="chain-contract-select" title="Show call price history" onClick={() => row.call && setSelectedOption({ key: row.call.instrumentKey, label: `${instrument.symbol} ${fmtPrice(row.strike)} CE` })}><OptionLegCell leg={row.call} format={value} /></button><b>{fmtPrice(row.strike)}</b><button type="button" className="chain-contract-select" title="Show put price history" onClick={() => row.put && setSelectedOption({ key: row.put.instrumentKey, label: `${instrument.symbol} ${fmtPrice(row.strike)} PE` })}><OptionLegCell leg={row.put} format={value} /></button></div>)}</div>}
     {!loading && !error && visibleRows.length === 0 && <div className="chart-empty">No option strikes are available for this underlying and expiry.</div>}
     <div className="modal-foot">Market data only. Greeks, bid/ask depth and IV are shown when Upstox provides them; this is not a trade recommendation.</div>
   </section></div>;
