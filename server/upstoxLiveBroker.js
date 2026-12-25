@@ -78,6 +78,29 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
     return Array.isArray(result.data) ? result.data : [];
   }
 
+  async function getTradeBook(token) {
+    requireToken(token);
+    const result = await requestJson(fetchImpl, `${API_BASE}/v2/order/trades/get-trades-for-day`, token);
+    if (!Array.isArray(result.data)) throw new Error("Upstox trade book response is not an array; reconciliation must fail closed.");
+    return result.data.map((trade) => {
+      if (!trade || typeof trade.trade_id !== "string" || !trade.trade_id
+        || typeof trade.order_id !== "string" || !trade.order_id
+        || !Number.isFinite(Number(trade.quantity)) || Number(trade.quantity) <= 0
+        || !Number.isFinite(Number(trade.average_price)) || Number(trade.average_price) <= 0
+        || !["BUY", "SELL"].includes(String(trade.transaction_type).toUpperCase())) {
+        throw new Error("Upstox trade book contains an incomplete trade; reconciliation must fail closed.");
+      }
+      return {
+        ...trade,
+        trade_id: trade.trade_id,
+        order_id: trade.order_id,
+        quantity: Number(trade.quantity),
+        average_price: Number(trade.average_price),
+        transaction_type: String(trade.transaction_type).toUpperCase(),
+      };
+    });
+  }
+
   async function getOrderDetails(token, orderId) {
     requireToken(token);
     if (typeof orderId !== "string" || !orderId.trim()) throw new Error("orderId is required.");
@@ -108,6 +131,7 @@ export function createUpstoxLiveBroker({ fetchImpl = fetch } = {}) {
     getFunds,
     getPositions,
     getOrderBook,
+    getTradeBook,
     getOrderDetails,
     placeMarketOrder,
   });
