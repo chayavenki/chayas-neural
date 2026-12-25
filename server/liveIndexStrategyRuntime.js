@@ -1,3 +1,4 @@
+import { executeGuardedLiveIndexCandidate } from "./liveOrderWorkerExecution.js";
 import { createHash } from "node:crypto";
 import { fetchFiveIndexMarketData } from "./liveIndexMarketData.js";
 import { updatePersistedFiveIndexModels } from "./liveIndexModelState.js";
@@ -48,16 +49,30 @@ async function persistStrategyCycle({
  * Build and persist an auditable five-index signal cycle for an authorized
  * account. This runtime never places, modifies, or cancels broker orders.
  */
+async function persistExecutionResults({ db, uid, workerId, fencingToken, cycleId, executions, now }) {
+  const leaseRef = db.collection("liveTradingWorkerLeases").doc(uid);
+  const cycleRef = db.collection("liveStrategyCycles").doc(cycleId);
+  await db.runTransaction(async (tx) => {
+    const [leaseSnapshot, cycleSnapshot] = await Promise.all([tx.get(leaseRef), tx.get(cycleRef)]);
+    const lease = leaseSnapshot.exists ? leaseSnapshot.data() : {};
+    if (lease.owner !== workerId || lease.fencingToken !== fencingToken || Number(lease.expiresAt) <= now) {
+      throw new Error("Worker lease/fencing token is stale; execution results were not attached to the strategy cycle.");
+    }
+    if (!cycleSnapshot.exists) throw new Error("Strategy cycle record disappeared before execution results were persisted.");
+    tx.set(cycleRef, { ...cycleSnapshot.data(), executions, updatedAt: now });
+  });
+}
+
 export function createLiveIndexStrategyRuntime({
   db, broker, fetchInstrumentMaster, now = () => Date.now(),
   maxLots = 1, maxOrderValue = 10_000, maxOpenPositions = 1, maxDailyLoss = 2_000,
-  candleCacheTtlMs = 60_000,
+  candleCacheTtlMs = 60_000, executeLiveOrders = false, env = process.env,
 }) {
   if (!db || !broker || typeof fetchInstrumentMaster !== "function") {
     throw new TypeError("Firestore, Upstox broker, and instrument-master loader are required.");
   }
   const candleCaches = new Map();
-  return async function runCycle({ uid, workerId, fencingToken, token, assertLease }) {
+  return async function runCycle({ uid, workerId, fencingToken, token, authorization, assertLease }) {
     const cycleNow = now();
     if (!marketSessionOpen(cycleNow)) return { status: "MARKET_CLOSED", selected: [] };
     await assertLease();
@@ -156,15 +171,36 @@ export function createLiveIndexStrategyRuntime({
         });
       ledger.availableCapital = availableCapital;
       const bucket = Math.floor(cycleNow / 5_000);
+      const cycleId = strategyCycleDocumentId(uid, marketData.sessionDate, bucket);
       const persisted = await persistStrategyCycle({
         db, uid, workerId, fencingToken,
         sessionDate: marketData.sessionDate, bucket, cycle, ledger, pnl, now: now(),
       });
+      const executions = [];
+      if (executeLiveOrders && authorization?.liveAlgoEnabled === true) {
+        for (const candidate of cycle.selected.slice(0, 1)) {
+          await assertLease();
+          const execution = await executeGuardedLiveIndexCandidate({
+            db, broker, uid, workerId, fencingToken, token, authorization,
+            cycleId, sessionDate: marketData.sessionDate, candidate,
+            funds, positions: brokerPositions,
+            dailyPnl: pnl.pnl, dailyPnlVerified: pnl.verified,
+            executeEnabled: true, env, now, assertLease,
+          });
+          executions.push(execution);
+        }
+        if (executions.length) {
+          await persistExecutionResults({
+            db, uid, workerId, fencingToken, cycleId, executions, now: now(),
+          });
+        }
+      }
       return {
         status: persisted.status,
-        cycleId: strategyCycleDocumentId(uid, marketData.sessionDate, bucket),
+        cycleId,
         selected: persisted.selected ?? [],
         rejected: persisted.rejected ?? [],
+        executions,
         dailyPnl: pnl.pnl,
         availableCapital,
         models,

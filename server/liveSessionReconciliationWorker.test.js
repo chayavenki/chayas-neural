@@ -164,3 +164,33 @@ test("exit-only authorization does not evaluate new index entry candidates", asy
   assert.equal(result.strategyCycle, null);
   assert.equal(strategyCalls, 0);
 });
+
+
+test("session processor recovers an ambiguous submission using its unique broker tag", async () => {
+  const settingsId = "settings-tagged";
+  const taggedIntent = {
+    ...intent, orderId: undefined, brokerTag: "a1234567890123456789", status: "UNKNOWN",
+  };
+  const db = memoryFirestore({
+    [`brokerSettings/${settingsId}`]: settings,
+    "liveTradingWorkerLeases/user-1": { owner: "worker-1", fencingToken: 3, expiresAt: 9000 },
+    "liveOrderIntents/intent-tagged": taggedIntent,
+  });
+  const taggedBroker = {
+    ...broker,
+    async getOrderBook() { return [{ ...await broker.getOrderBook().then((items) => items[0]), tag: "a1234567890123456789" }]; },
+  };
+  const process = createAuthorizedSessionReconciliationProcessor({
+    db, broker: taggedBroker,
+    loadToken: async () => ({ token: "valid-upstox-token-long-enough", userId: "upstox-1", expiresAt: 4000 }),
+    now: () => 1000, logger: { error() {} },
+  });
+  const result = await process({
+    uid: "user-1", authorization: settings, settingsId, workerId: "worker-1", fencingToken: 3,
+    assertLease: async () => {},
+  });
+  assert.equal(result.reconciledIntents, 1);
+  assert.equal(db.docs.get("liveOrderIntents/intent-tagged").orderId, "order-1");
+  assert.equal(db.docs.get("liveOrderIntents/intent-tagged").status, "FILLED");
+  assert.equal(db.docs.get("liveTradingPositions/user-1__position-1").quantity, 10);
+});
