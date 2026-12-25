@@ -140,7 +140,10 @@ export function evaluateStrategyGates(input, now = Date.now()) {
     && finite(quote.volume) && quote.openInterest > 0 && quote.previousOpenInterest > 0
     && quote.openInterest !== quote.previousOpenInterest && quote.volume > 0,
   "Open interest must be increasing and provider volume must be positive.");
-  const intraday = validCandles(input.candles, 30, 10 * 60_000, now);
+  const completedIntradayCandles = Array.isArray(input.candles)
+    ? input.candles.filter((candle) => finite(candle?.time) && candle.time + 5 * 60_000 <= now)
+    : [];
+  const intraday = validCandles(completedIntradayCandles, 30, 10 * 60_000, now);
   const underlyingPrice = input.underlyingPrice;
   const ict = evaluateIct(intraday, underlyingPrice);
   const ictGate = gate("ICT_STRUCTURE", underlyingFresh && ict.pass && ict.bias === side, underlyingFresh ? ict.reason : "Underlying quote or last-trade timestamp is stale or unavailable.");
