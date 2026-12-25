@@ -4,6 +4,15 @@ on:
   # Production deploys require a deliberate manual dispatch; merging code is not deployment approval.
   # No push trigger: code merges must not deploy production implicitly.
   workflow_dispatch:
+    inputs:
+      confirm_production_deploy:
+        description: "Select DEPLOY only when production deployment is explicitly approved."
+        required: true
+        type: choice
+        options:
+          - NO
+          - DEPLOY
+        default: NO
 
 permissions:
   contents: read
@@ -15,6 +24,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production_deploy == 'DEPLOY'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
