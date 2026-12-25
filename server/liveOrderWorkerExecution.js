@@ -130,26 +130,30 @@ export async function executeGuardedLiveIndexCandidate({
     };
   }
 
+  await assertLease();
+  const payload = buildUpstoxV3MarketOrder(normalizedOrder);
   let classification;
+  let placed = null;
   try {
-    await assertLease();
-    const payload = buildUpstoxV3MarketOrder(normalizedOrder);
-    const placed = await broker.placeMarketOrder(token, payload);
+    placed = await broker.placeMarketOrder(token, payload);
     classification = classifyUpstoxSubmission({
       httpStatus: 200, payload: { data: { order_id: placed.orderId } },
     });
-    if (classification.status === "SUBMITTED") {
-      await persistIntentUpdate({
-        db, uid, workerId, fencingToken, intentRef,
-        update: { status: "SUBMITTED", orderId: classification.orderId, brokerResponse: placed.raw },
-        now: now(),
-      });
-      return { status: "SUBMITTED", orderSent: true, requestId: ids.requestId, orderId: classification.orderId };
-    }
   } catch (error) {
     classification = classifyUpstoxSubmission({
       httpStatus: error.status ?? 0, payload: error.payload ?? null,
     });
+  }
+  if (classification.status === "SUBMITTED") {
+    await persistIntentUpdate({
+      db, uid, workerId, fencingToken, intentRef,
+      update: { status: "SUBMITTED", orderId: classification.orderId, brokerResponse: placed?.raw ?? null },
+      now: now(),
+    });
+    return {
+      status: "SUBMITTED", orderSent: true, submissionAttempted: true,
+      requestId: ids.requestId, orderId: classification.orderId,
+    };
   }
   const update = classification.status === "REJECTED"
     ? { status: "REJECTED", statusMessage: classification.message }
