@@ -440,8 +440,8 @@ function App() {
     ? activeInstrument
     : (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)
       .find((item) => item.instrumentKey === selectedUnderlyingKey)
-      ?? (currentGroup === "commodity" ? activeUnderlyingOptions[0] ?? null : null);
-  const commodityPnlInstrument = selectedCommodityFuture ?? commodityFutures[0] ?? null;
+      ;
+  const commodityPnlInstrument = selectedCommodityFuture;
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -1227,7 +1227,7 @@ function App() {
             const underlyingKeys = new Set(underlyingOptions.map((item) => item.underlyingKey as string));
             setSelectedUnderlyingKey((currentKey) => underlyingKeys.has(currentKey)
               ? currentKey
-              : (currentGroup === "commodity" ? underlyingOptions[0]?.underlyingKey ?? "" : ""));
+              : "");
           }
         })
         .catch((error: unknown) => {
@@ -2300,6 +2300,10 @@ function App() {
   }, [message]);
 
   function choosePage(next: Page) {
+    if (next === "commodity") {
+      setSelectedCommodityFutureKey("");
+      setSelectedUnderlyingKey("");
+    }
     setPage(next);
     setSearch("");
   }
