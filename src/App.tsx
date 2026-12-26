@@ -467,6 +467,19 @@ function App() {
     ? quoteChange / quote.previousClose * 100
     : null;
   const price = quote?.lastPrice ?? null;
+  const totalOiChange = (side: "call" | "put"): number | null => {
+    const legs = chainRows.map((row) => row[side]).filter((leg): leg is NonNullable<typeof leg> => leg !== null);
+    if (legs.length === 0 || legs.some((leg) => leg.changeInOi === null)) return null;
+    return legs.reduce((total, leg) => total + (leg.changeInOi ?? 0), 0);
+  };
+  const callOiChange = totalOiChange("call");
+  const putOiChange = totalOiChange("put");
+  const renderOiFlow = (label: string, value: number | null, side: "call" | "put") => (
+    <div className="oi-flow-stat">
+      <span className="oi-flow-label"><i className={`oi-candle ${side}`} aria-hidden="true" />{label}</span>
+      <b>{value === null ? "—" : `${value > 0 ? "+" : ""}${fmtCompact(value)}`}</b>
+    </div>
+  );
   const openRisk = positions.reduce((total, position) => total + position.risk, 0)
     + paperMarketPositions.reduce((total, position) => total + position.risk, 0);
   const openUnrealizedPnl = positions.reduce((total, pos) => total + (pos.currentPrice - pos.entry) * pos.quantity, 0);
@@ -1504,7 +1517,7 @@ function App() {
   }, [activeInstrument, activeInstruments, commodityFutures, groupInstruments.equity, loadTickModel, scheduleModelSave, selectedCommodityFuture?.instrumentKey, status?.authenticated, status?.upstoxConnected]);
 
   useEffect(() => {
-    if (!showChain || !activeChainInstrument || !status?.upstoxConnected) return;
+    if (!activeChainInstrument || !status?.upstoxConnected) return;
     const controller = new AbortController();
     setChainLoading(true);
     setChainError("");
@@ -1532,7 +1545,7 @@ function App() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [activeChainInstrument?.instrumentKey, chainExpiry, showChain, status?.upstoxConnected]);
+  }, [activeChainInstrument?.instrumentKey, chainExpiry, status?.upstoxConnected]);
 
   useEffect(() => {
     setChainExpiry("");
@@ -2822,8 +2835,23 @@ function App() {
                 <Stat label="DAY LOW" value={quote?.low === null || quote?.low === undefined ? "—" : `₹${fmtPrice(quote.low)}`} />
                 <Stat label="OPEN INTEREST Δ" value={quote?.openInterest !== null && quote?.openInterest !== undefined && quote.previousOpenInterest !== null ? fmtCompact(quote.openInterest - quote.previousOpenInterest) : "—"} />
                 <Stat label="VOLUME" value={quote?.volume === null || quote?.volume === undefined ? "—" : fmtCompact(quote.volume)} />
+                {renderOiFlow("CALL OI CHANGE", callOiChange, "call")}
+                {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
               </div>
             </section>
+            )}
+
+            {page !== "equity" && (
+              <section className="instrument-summary option-oi-summary" aria-label="Selected underlying option open-interest change">
+                <div className="instrument-title">
+                  <div className="symbol-badge">{activeChainInstrument?.symbol?.slice(0, 2) ?? "—"}</div>
+                  <div><h2>{activeChainInstrument?.symbol ?? "Select an underlying"}</h2><span>OPTION OPEN INTEREST FLOW</span></div>
+                </div>
+                <div className="quote-stats">
+                  {renderOiFlow("CALL OI CHANGE", callOiChange, "call")}
+                  {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
+                </div>
+              </section>
             )}
 
             {page === "stocks" && (
