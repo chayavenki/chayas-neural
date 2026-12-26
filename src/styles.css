@@ -2201,3 +2201,58 @@ html[data-theme="light"] .pnl-trend-trade-row b{color:#172337}
   .top-actions .mobile-market-status { font-size: 7px; }
   .top-actions .connect-button { padding-left: 7px; padding-right: 7px; font-size: 8px; }
 }
+
+
+/* Compact market tiles: keep each instrument name and live price on one line. */
+.instrument-card{flex:0 0 150px;min-width:150px;max-width:180px;min-height:42px;padding:6px 8px;gap:8px}
+.instrument-card-label,.instrument-card-value{display:flex;align-items:center;min-width:0}
+.instrument-card-label{flex:1 1 auto;gap:5px;overflow:hidden}
+.instrument-card-label>b{font-size:10px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.instrument-card-label>small{display:none}
+.instrument-card-value{flex:0 0 auto;flex-direction:column;align-items:flex-end;gap:2px}
+.instrument-card-value>strong{font:700 10px "DM Mono",monospace;white-space:nowrap}
+.instrument-card-value>small{font:8px "DM Mono",monospace;white-space:nowrap}
+.instrument-card-value>small.muted{color:var(--muted)}
+.instrument-summary-actions{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.commodity-future-tile{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:4px;min-height:0;padding:7px 8px}
+.commodity-future-topline{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.commodity-future-topline>b{flex:1 1 auto;min-width:0;font-size:9px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.commodity-future-topline>strong{flex:0 0 auto;font-size:10px;line-height:1.2;white-space:nowrap}
+.commodity-future-tile>small{font-size:7px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.underlying-chip{display:flex;align-items:center;justify-content:space-between;gap:7px;min-width:0}
+.underlying-chip-main{display:flex;align-items:center;gap:5px;min-width:0;flex:1 1 auto}
+.underlying-chip-main>b{font-size:9px;white-space:nowrap}
+.underlying-chip-main>small{display:none}
+.underlying-chip-market{display:flex;align-items:center;gap:5px;min-width:0;flex:0 0 auto}
+.underlying-chip-market>strong{font-size:9px;white-space:nowrap}
+.underlying-chip-market>small,.underlying-chip-market .market-sparkline{display:none}
+.instrument-summary-actions .option-oi-chain-action{min-height:34px;white-space:nowrap}
+
+/* Mobile option chain: preserve provider column widths, keep close control visible, and make the table scroll horizontally. */
+.option-modal{box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+.option-modal .modal-head{position:sticky;top:0;z-index:12;flex:0 0 auto;align-items:flex-start;padding:4px 0 9px;background:rgba(18,27,38,.98);border-bottom:1px solid var(--stroke,#263241)}
+.option-modal .modal-head>div{min-width:0}
+.option-modal .option-chain-close{position:relative;z-index:13;flex:0 0 36px;width:36px;height:36px;min-width:36px;font-size:22px;touch-action:manipulation}
+.option-modal .nse-chain-scroll{min-width:0;max-width:100%;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y}
+.option-modal .nse-chain{width:1380px;min-width:1380px;table-layout:fixed}
+.option-modal .nse-chain th,.option-modal .nse-chain td{box-sizing:border-box;width:62px;min-width:62px;max-width:62px;white-space:nowrap}
+.option-modal .nse-chain .strike-band,.option-modal .nse-chain .strike-cell{width:82px;min-width:82px;max-width:82px}
+@media(max-width:700px){
+  .instrument-card{flex:0 0 138px;min-width:138px;max-width:150px;min-height:38px;padding:5px 7px}
+  .instrument-card-label>b{font-size:9px}
+  .instrument-card-value>strong{font-size:9px}
+  .commodity-futures-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+  .commodity-future-tile{padding:6px}
+  .commodity-future-topline>b{font-size:8px}
+  .commodity-future-topline>strong{font-size:9px}
+  .underlying-chip{flex:1 1 125px;max-width:none;padding:5px 6px}
+  .underlying-chip-main>b,.underlying-chip-market>strong{font-size:8px}
+  .instrument-summary-actions{width:100%;justify-content:flex-start;flex-wrap:wrap}
+  .option-modal{width:calc(100vw - 12px);height:calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));max-height:calc(100dvh - 12px);margin:auto;padding:8px;overflow:hidden}
+  .option-modal .modal-head{flex:0 0 auto;position:sticky;top:0}
+  .option-modal .nse-chain-scroll{flex:1 1 auto;min-height:140px;max-height:none;overflow:auto}
+  .option-modal .nse-chain{width:1380px;min-width:1380px}
+  .option-modal .nse-chain th,.option-modal .nse-chain td{padding:6px 5px;font-size:8px}
+  .option-modal .modal-foot{flex:0 0 auto}
+  .modal-backdrop:has(.option-modal){display:flex;align-items:stretch;justify-content:center;padding:6px 6px max(6px,env(safe-area-inset-bottom));overflow:hidden}
+}
