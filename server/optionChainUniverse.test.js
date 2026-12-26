@@ -7,8 +7,8 @@ function option(key, underlying, expiry, strike, type, segment = "NSE_FO") {
 }
 
 const master = [
-  option("NSE_FO|old-ce", "NSE_EQ|ABC", "2099-01-01", 90, "CE"),
-  option("NSE_FO|old-pe", "NSE_EQ|ABC", "2099-01-01", 90, "PE"),
+  option("NSE_FO|old-ce", "NSE_EQ|ABC", "2099-03-01", 90, "CE"),
+  option("NSE_FO|old-pe", "NSE_EQ|ABC", "2099-03-01", 90, "PE"),
   option("NSE_FO|ce-100", "NSE_EQ|ABC", "2099-02-01", 100, "CE"),
   option("NSE_FO|pe-100", "NSE_EQ|ABC", "2099-02-01", 100, "PE"),
   option("NSE_FO|ce-110", "NSE_EQ|ABC", "2099-02-01", 110, "CE"),
