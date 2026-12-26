@@ -287,6 +287,7 @@ function App() {
   const [showChain, setShowChain] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [pnlTrendSelection, setPnlTrendSelection] = useState<{ group: MarketGroup; instrumentKey: string; symbol: string; name: string } | null>(null);
   const [oauthConnecting, setOauthConnecting] = useState(false);
   const [oauthError, setOauthError] = useState("");
   const oauthPopupRef = useRef<Window | null>(null);
@@ -2828,6 +2829,7 @@ function App() {
                 {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
                 <div className="oi-flow-stat"><span className="oi-flow-label">PCR (PUT / CALL OI)</span><b>{putCallRatio === null ? "—" : putCallRatio.toFixed(2)}</b></div>
               </div>
+              <button type="button" className="secondary-button pnl-trend-action" onClick={() => activeInstrument && setPnlTrendSelection({ group: "equity", instrumentKey: activeInstrument.instrumentKey, symbol: activeInstrument.symbol, name: activeInstrument.name })}>↗ <span>P&amp;L trend</span></button>
             </section>
             )}
 
@@ -2842,7 +2844,10 @@ function App() {
                   {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
                   <div className="oi-flow-stat"><span className="oi-flow-label">PCR (PUT / CALL OI)</span><b>{putCallRatio === null ? "—" : putCallRatio.toFixed(2)}</b></div>
                 </div>
-                <button type="button" className="secondary-button option-oi-chain-action" disabled={!status.upstoxConnected} title={status.upstoxConnected ? "Open the selected underlying option chain" : "Connect Upstox to view the option chain"} onClick={() => setShowChain(true)}>▦ <span>Open option chain</span></button>
+                <div className="option-oi-actions">
+                  <button type="button" className="secondary-button pnl-trend-action" onClick={() => setPnlTrendSelection({ group: currentGroup, instrumentKey: activeChainInstrument.instrumentKey, symbol: activeChainInstrument.symbol, name: activeChainInstrument.name || activeChainInstrument.symbol })}>↗ <span>P&amp;L trend</span></button>
+                  <button type="button" className="secondary-button option-oi-chain-action" disabled={!status.upstoxConnected} title={status.upstoxConnected ? "Open the selected underlying option chain" : "Connect Upstox to view the option chain"} onClick={() => setShowChain(true)}>▦ <span>Open option chain</span></button>
+                </div>
               </section>
             )}
 
@@ -3251,7 +3256,93 @@ function App() {
           onClose={() => setShowProfile(false)}
         />
       )}
+      {pnlTrendSelection && <PnlTrendModal selection={pnlTrendSelection} indexPositions={positions} indexClosedTrades={closedTrades} marketPositions={paperMarketPositions} marketClosedTrades={closedPaperMarketTrades} quotes={indexQuotes} activeQuote={quote} marketSession={pnlTrendSelection.group === "commodity" ? commodityMarketSession : marketSession} onClose={() => setPnlTrendSelection(null)} />}
       {message && <div className="toast" role="status">{message}</div>}
+    </div>
+  );
+}
+
+
+type PnlTrendSelection = { group: MarketGroup; instrumentKey: string; symbol: string; name: string };
+function PnlTrendModal({ selection, indexPositions, indexClosedTrades, marketPositions, marketClosedTrades, quotes, activeQuote, marketSession, onClose }: {
+  selection: PnlTrendSelection;
+  indexPositions: AutoOptionPosition[];
+  indexClosedTrades: ClosedOptionTrade[];
+  marketPositions: PaperMarketPosition[];
+  marketClosedTrades: ClosedPaperMarketTrade[];
+  quotes: Record<string, Quote>;
+  activeQuote: Quote | null;
+  marketSession: IndianMarketSession;
+  onClose: () => void;
+}) {
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const normalize = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const isIndex = selection.group === "equity";
+  const matches = (trade: { instrumentKey?: string; symbol?: string; name?: string }) => {
+    const selected = normalize(selection.symbol);
+    const candidates = [trade.symbol, trade.name].filter((value): value is string => Boolean(value)).map(normalize);
+    return trade.instrumentKey === selection.instrumentKey || candidates.some((value) => value === selected || value.startsWith(selected) || selected.startsWith(value));
+  };
+  const openTrades = isIndex ? indexPositions.filter((trade) => trade.underlyingKey === selection.instrumentKey)
+    : marketPositions.filter((trade) => trade.group === selection.group && matches(trade));
+  const closedTrades = isIndex ? indexClosedTrades.filter((trade) => trade.underlyingKey === selection.instrumentKey || trade.underlyingSymbol === selection.symbol)
+    : marketClosedTrades.filter((trade) => trade.group === selection.group && matches(trade));
+  const openPnl = openTrades.reduce((sum, trade) => sum + (trade.currentPrice - trade.entry) * trade.quantity * ("side" in trade && trade.side === "SHORT" ? -1 : 1), 0);
+  const realized = closedTrades.reduce((sum, trade) => sum + trade.pnl, 0);
+  const netPnl = Number((realized + openPnl).toFixed(2));
+  const netPct = netPnl / INITIAL_PAPER_BALANCE * 100;
+  const idxQuote = activeQuote?.instrumentKey === selection.instrumentKey ? activeQuote : quotes[selection.instrumentKey] ?? null;
+  const chronological = [...closedTrades].sort((a, b) => a.closedAt - b.closedAt);
+  const firstTime = Math.min(...openTrades.map((trade) => trade.openedAt), ...chronological.map((trade) => trade.openedAt), Date.now() - 1800000);
+  const points: { time: number; pnl: number; note: string }[] = [{ time: firstTime - 60000, pnl: 0, note: "Session baseline" }];
+  let running = 0;
+  for (const trade of chronological) { running = Number((running + trade.pnl).toFixed(2)); points.push({ time: trade.closedAt, pnl: running, note: "Trade closed · " + ("symbol" in trade ? trade.symbol : trade.tradingSymbol) }); }
+  points.push({ time: Date.now(), pnl: netPnl, note: openTrades.length ? "Current open-position MTM" : "Current session P&L" });
+  const peak = Math.max(0, ...points.map((point) => point.pnl));
+  const trough = Math.min(0, ...points.map((point) => point.pnl));
+  const winCount = closedTrades.filter((trade) => trade.pnl > 0).length;
+  const winRate = closedTrades.length ? Math.round(winCount / closedTrades.length * 100) : null;
+  const W = 720, H = 230, left = 72, right = 18, top = 18, bottom = 32;
+  const plotW = W - left - right, plotH = H - top - bottom;
+  const min = Math.min(0, ...points.map((point) => point.pnl)), max = Math.max(0, ...points.map((point) => point.pnl));
+  const pad = Math.max(500, (max - min) * .18);
+  const yMin = min === 0 && max === 0 ? -1000 : min - pad, yMax = min === 0 && max === 0 ? 1000 : max + pad;
+  const x = (index: number) => left + (points.length <= 1 ? plotW / 2 : index / (points.length - 1) * plotW);
+  const y = (value: number) => top + (yMax - value) / Math.max(1, yMax - yMin) * plotH;
+  const zeroY = y(0);
+  const linePath = points.map((point, index) => (index ? "L" : "M") + x(index).toFixed(1) + "," + y(point.pnl).toFixed(1)).join(" ");
+  const areaPath = linePath + " L" + x(points.length - 1).toFixed(1) + "," + zeroY.toFixed(1) + " L" + x(0).toFixed(1) + "," + zeroY.toFixed(1) + " Z";
+  const activeIndex = hoverIndex !== null && hoverIndex < points.length ? hoverIndex : points.length - 1;
+  const activePoint = points[activeIndex], tone = netPnl > 0 ? "#34d399" : netPnl < 0 ? "#fb7185" : "#38bdf8";
+  const tradeLabel = selection.group === "equity" ? "INDEX OPTIONS" : selection.group === "stocks" ? "STOCK OPTIONS" : "COMMODITY OPTIONS";
+  return (
+    <div className="modal-backdrop pnl-trend-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="modal pnl-trend-modal" role="dialog" aria-modal="true" aria-labelledby="pnl-trend-title">
+        <div className="modal-head"><div><h2 id="pnl-trend-title">{selection.symbol} · Profit &amp; Loss Trend</h2><p>{selection.name} · {tradeLabel} · {marketSession.isLive ? "Live market session" : marketSession.statusLabel}{idxQuote ? " · Spot ₹" + fmtPrice(idxQuote.lastPrice) : ""}</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close profit and loss trend">×</button></div>
+        <div className="pnl-trend-kpis">
+          <div><span>Net P&amp;L</span><b className={netPnl > 0 ? "positive" : netPnl < 0 ? "negative" : ""}>{netPnl >= 0 ? "+" : ""}₹{fmtPrice(netPnl)} ({netPct >= 0 ? "+" : ""}{netPct.toFixed(2)}%)</b></div>
+          <div><span>Realized</span><b className={realized > 0 ? "positive" : realized < 0 ? "negative" : ""}>{realized >= 0 ? "+" : ""}₹{fmtPrice(realized)}</b></div>
+          <div><span>Open MTM</span><b className={openPnl > 0 ? "positive" : openPnl < 0 ? "negative" : ""}>{openPnl >= 0 ? "+" : ""}₹{fmtPrice(openPnl)}</b></div>
+          <div><span>Peak / Low</span><b><em className="positive">+₹{fmtPrice(peak)}</em> / <em className={trough < 0 ? "negative" : "muted"}>₹{fmtPrice(trough)}</em></b></div>
+          <div><span>Trades</span><b>{closedTrades.length} closed · {openTrades.length} open{winRate !== null ? " (" + winRate + "% win)" : ""}</b></div>
+        </div>
+        <div className="pnl-trend-chart-wrap">
+          <div className="pnl-trend-readout"><span>{formatTime(activePoint.time)} IST</span><span>·</span><strong className={activePoint.pnl > 0 ? "positive" : activePoint.pnl < 0 ? "negative" : ""}>{activePoint.pnl >= 0 ? "+" : ""}₹{fmtPrice(activePoint.pnl)}</strong><span>·</span><small>{activePoint.note}</small></div>
+          <svg className="pnl-trend-svg" viewBox={"0 0 " + W + " " + H} role="img" aria-label={selection.symbol + " profit and loss trend"} onMouseLeave={() => setHoverIndex(null)}>
+            <defs><linearGradient id="pnlTrendAreaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={tone} stopOpacity=".28" /><stop offset="100%" stopColor={tone} stopOpacity=".02" /></linearGradient></defs>
+            {[yMax, 0, yMin].map((tick, index) => <g key={index}><line x1={left} x2={W - right} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? "rgba(148,163,184,.42)" : "rgba(148,163,184,.12)"} strokeDasharray={tick === 0 ? "4 4" : undefined} /><text x={left - 8} y={y(tick) + 4} textAnchor="end" className="pnl-axis-text">{tick === 0 ? "₹0" : (tick > 0 ? "+" : "-") + "₹" + Math.round(Math.abs(tick)).toLocaleString("en-IN")}</text></g>)}
+            <path d={areaPath} fill="url(#pnlTrendAreaFill)" /><path d={linePath} fill="none" stroke={tone} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            {points.map((point, index) => <g key={point.time + "-" + index}><circle cx={x(index)} cy={y(point.pnl)} r={index === activeIndex ? 4.5 : 2.8} fill={index === activeIndex ? tone : "#0f172a"} stroke={tone} strokeWidth="1.8" /><rect x={Math.max(left, x(index) - Math.max(12, plotW / Math.max(2, points.length) / 2))} y={top} width={Math.max(24, plotW / Math.max(2, points.length))} height={plotH} fill="transparent" style={{ cursor: "crosshair" }} onMouseEnter={() => setHoverIndex(index)} /></g>)}
+            <text x={left} y={H - 8} textAnchor="start" className="pnl-axis-text">{formatTime(points[0].time)} IST</text><text x={W - right} y={H - 8} textAnchor="end" className="pnl-axis-text">{formatTime(points[points.length - 1].time)} IST</text>
+          </svg>
+          {closedTrades.length === 0 && openTrades.length === 0 && <div className="pnl-trend-empty-note">No {selection.symbol} option trades recorded yet. Live P&amp;L points appear as paper positions open or close.</div>}
+        </div>
+        {(openTrades.length > 0 || closedTrades.length > 0) && <div className="pnl-trend-trades"><div className="account-modal-label">{selection.symbol} TRADE LOG</div><div className="pnl-trend-trade-list">
+          {openTrades.map((trade) => <div className="pnl-trend-trade-row" key={"open-" + trade.id}><b>{("symbol" in trade ? trade.symbol : trade.tradingSymbol) + " · " + trade.optionType}</b><span>OPEN</span><span>Entry ₹{fmtPrice(trade.entry)}</span><span>Current ₹{fmtPrice(trade.currentPrice)}</span><strong className={((trade.currentPrice - trade.entry) * trade.quantity) >= 0 ? "positive" : "negative"}>{((trade.currentPrice - trade.entry) * trade.quantity * ("side" in trade && trade.side === "SHORT" ? -1 : 1)) >= 0 ? "+" : ""}₹{fmtPrice((trade.currentPrice - trade.entry) * trade.quantity * ("side" in trade && trade.side === "SHORT" ? -1 : 1))}</strong></div>)}
+          {closedTrades.slice().sort((a, b) => b.closedAt - a.closedAt).map((trade) => <div className="pnl-trend-trade-row" key={"closed-" + trade.id}><b>{("symbol" in trade ? trade.symbol : trade.tradingSymbol) + " · " + trade.optionType}</b><span>{trade.exitReason}</span><span>Entry ₹{fmtPrice(trade.entry)}</span><span>Exit ₹{fmtPrice(trade.exitPrice)}</span><strong className={trade.pnl >= 0 ? "positive" : "negative"}>{trade.pnl >= 0 ? "+" : ""}₹{fmtPrice(trade.pnl)}</strong></div>)}
+        </div></div>}
+        <div className="pnl-trend-footnote">Instrument-level paper and options P&amp;L. This view does not submit orders.</div>
+      </section>
     </div>
   );
 }
