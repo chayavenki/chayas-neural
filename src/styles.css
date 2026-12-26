@@ -2408,3 +2408,19 @@ html[data-theme="light"] .pnl-trend-trade-row b{color:#172337}
   .option-modal .nse-chain th,.option-modal .nse-chain td{width:82px;min-width:82px;max-width:82px;padding-left:3px;padding-right:3px;font-size:8px}
   .option-modal .nse-chain .strike-band,.option-modal .nse-chain .strike-cell{width:52px;min-width:52px;max-width:52px;padding-left:1px;padding-right:1px}
 }
+
+/* Keep commodity actions anchored directly inside the MCX futures panel so they
+   never depend on the option-summary panel or a selected underlying. */
+.commodity-actions-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--stroke,#263241)}
+.commodity-actions-copy{display:grid;gap:3px;min-width:0}
+.commodity-actions-copy>b{font-size:10px;color:var(--text,#e4eaf2)}
+.commodity-actions-copy>small,.commodity-actions-note{font-size:8px;line-height:1.4;color:var(--muted,#8492a5)}
+.commodity-actions-row .option-oi-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.commodity-actions-row button{display:inline-flex;align-items:center;justify-content:center;min-height:36px;visibility:visible;opacity:1}
+.commodity-actions-row button:disabled{opacity:.55;cursor:not-allowed}
+.commodity-actions-note{flex:1 0 100%}
+@media(max-width:700px){
+  .commodity-actions-row{align-items:flex-start;flex-direction:column;gap:8px}
+  .commodity-actions-row .option-oi-actions{width:100%}
+  .commodity-actions-row button{flex:1 1 auto}
+}
