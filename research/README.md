@@ -56,7 +56,7 @@ python research/options_strategies.py --csv path/to/option-chain-snapshots.csv -
 Strategies evaluated:
 - **IV-discount long straddle:** buy ATM call and put only when implied volatility is sufficiently below trailing realised volatility.
 - **Trend option buying:** buy a moderate-delta call/put aligned with the underlying EMA trend.
-- **Range defined-risk call credit spread:** paired short call + farther OTM long call; maximum loss is bounded by spread width less entry credit.
+- **Range defined-risk call/put credit spreads:** paired short call + farther OTM long call; maximum loss is bounded by spread width less entry credit.
 - **Expiry-aware trend buying:** uses a stricter minimum days-to-expiry window when configured with `--min-dte 5` or higher.
 - **Volatility breakout:** buys trend-aligned premium after a 20-bar breakout with realised-volatility expansion.
 
