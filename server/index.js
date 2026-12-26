@@ -2828,7 +2828,7 @@ async function serveApi(request, response, url) {
     const strikes = (result.data ?? []).map((row) => ({
       strike: row.strike_price,
       expiry: row.expiry,
-      pcr: row.pcr,
+      pcr: finiteOrNull(row.pcr),
       underlyingSpotPrice: row.underlying_spot_price,
       call: parseOptionLeg(row.call_options),
       put: parseOptionLeg(row.put_options),
