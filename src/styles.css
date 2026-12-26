@@ -2349,3 +2349,11 @@ html[data-theme="light"] .pnl-trend-trade-row b{color:#172337}
 }
 
 .oi-flow-percent{font-size:9px;line-height:1.25;color:var(--muted,#8492a5);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+
+/* Final option-chain sizing override: narrow the fixed strike column without
+   changing the CALL/PUT quote widths. */
+.option-modal .nse-chain{width:1296px;min-width:1296px;table-layout:fixed}
+.option-modal .nse-chain th,.option-modal .nse-chain td{width:62px;min-width:62px;max-width:62px}
+.option-modal .nse-chain .strike-band,.option-modal .nse-chain .strike-cell{width:56px;min-width:56px;max-width:56px;padding-left:2px;padding-right:2px}
+.oi-flow-data-note{display:block;flex:1 0 100%;margin-top:4px;color:var(--muted,#8492a5);font-size:9px;line-height:1.4}
