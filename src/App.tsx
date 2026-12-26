@@ -439,7 +439,9 @@ function App() {
     ? activeInstrument
     : (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)
       .find((item) => item.instrumentKey === selectedUnderlyingKey)
-      ?? (currentGroup === "commodity" ? activeUnderlyingOptions[0] ?? null : null);
+      ?? (currentGroup === "commodity"
+        ? activeUnderlyingOptions[0] ?? selectedCommodityFuture ?? commodityFutures[0] ?? null
+        : null);
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -2954,11 +2956,11 @@ function App() {
 
 
 
-            {page !== "equity" && activeChainInstrument && (
+            {page !== "equity" && (activeChainInstrument || page === "commodity") && (
               <section className="instrument-summary option-oi-summary" aria-label="Selected underlying option open-interest change">
                 <div className="instrument-title">
-                  <div className="symbol-badge">{activeChainInstrument?.symbol?.slice(0, 2) ?? "—"}</div>
-                  <div><h2>{activeChainInstrument?.symbol ?? "Select an underlying"}</h2><span>OPTION OPEN INTEREST FLOW</span></div>
+                  <div className="symbol-badge">{activeChainInstrument?.symbol?.slice(0, 2) ?? "MCX"}</div>
+                  <div><h2>{activeChainInstrument?.symbol ?? "Commodity options"}</h2><span>OPTION OPEN INTEREST FLOW</span></div>
                 </div>
                 <div className="quote-stats">
                   {renderOiFlow("CALL OI CHANGE", callOiChange, "call")}
@@ -2967,8 +2969,8 @@ function App() {
                 </div>
                 {commodityOiDataNote && <small className="oi-flow-data-note">{commodityOiDataNote}</small>}
                 <div className="option-oi-actions">
-                  <button type="button" className="secondary-button pnl-trend-action" onClick={() => setPnlTrendSelection({ group: currentGroup, instrumentKey: activeChainInstrument.instrumentKey, symbol: activeChainInstrument.symbol, name: activeChainInstrument.name || activeChainInstrument.symbol })}>↗ <span>P&amp;L trend</span></button>
-                  <button type="button" className="secondary-button option-oi-chain-action" disabled={!status.upstoxConnected} title={status.upstoxConnected ? "Open the selected underlying option chain" : "Connect Upstox to view the option chain"} onClick={() => setShowChain(true)}>▦ <span>Open option chain</span></button>
+                  <button type="button" className="secondary-button pnl-trend-action" disabled={!activeChainInstrument} onClick={() => activeChainInstrument && setPnlTrendSelection({ group: currentGroup, instrumentKey: activeChainInstrument.instrumentKey, symbol: activeChainInstrument.symbol, name: activeChainInstrument.name || activeChainInstrument.symbol })}>↗ <span>P&amp;L trend</span></button>
+                  <button type="button" className="secondary-button option-oi-chain-action" disabled={!status.upstoxConnected || !activeChainInstrument} title={!status.upstoxConnected ? "Connect Upstox to view the option chain" : !activeChainInstrument ? "Commodity instruments are still loading" : "Open the selected underlying option chain"} onClick={() => setShowChain(true)}>▦ <span>Open option chain</span></button>
                 </div>
               </section>
             )}
