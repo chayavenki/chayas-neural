@@ -7,3 +7,108 @@
   padding-left: 3px;
   padding-right: 3px;
 }
+
+
+/* Mobile: replace the 21-column depth table with two readable CALL / PUT cards. */
+.nse-chain-mobile { display: none; }
+@media (max-width: 700px) {
+  .nse-chain-desktop { display: none; }
+  .nse-chain-mobile {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .nse-mobile-strike {
+    overflow: hidden;
+    border: 1px solid #2a394a;
+    border-radius: 8px;
+    background: #111b27;
+  }
+  .nse-mobile-strike.atm {
+    border-color: #7898c9;
+    box-shadow: 0 0 0 1px rgba(120, 152, 201, .18);
+  }
+  .nse-mobile-strike-heading {
+    min-height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: #202f42;
+    color: #dce7fa;
+  }
+  .nse-mobile-strike-heading span {
+    color: #9eacc0;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: .7px;
+  }
+  .nse-mobile-strike-heading b {
+    font: 700 12px "DM Mono", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .nse-mobile-strike-heading em {
+    padding: 2px 5px;
+    border-radius: 3px;
+    background: #344b68;
+    color: #c6d9fb;
+    font-size: 8px;
+    font-style: normal;
+    font-weight: 700;
+  }
+  .nse-mobile-legs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nse-mobile-leg {
+    min-width: 0;
+    padding: 9px 10px 10px;
+  }
+  .nse-mobile-leg + .nse-mobile-leg {
+    border-left: 1px solid #2a394a;
+  }
+  .nse-mobile-leg-title {
+    margin-bottom: 5px;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .7px;
+  }
+  .nse-mobile-leg.call .nse-mobile-leg-title { color: #70cba8; }
+  .nse-mobile-leg.put .nse-mobile-leg-title { color: #e995a0; }
+  .nse-mobile-ltp {
+    display: block;
+    overflow: hidden;
+    color: #f0f4fa;
+    font: 700 15px "DM Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nse-mobile-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px 5px;
+    margin-top: 9px;
+  }
+  .nse-mobile-metrics span {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nse-mobile-metrics small {
+    color: #8493a7;
+    font-size: 7px;
+    font-weight: 700;
+    letter-spacing: .45px;
+  }
+  .nse-mobile-metrics b {
+    overflow: hidden;
+    color: #cbd5e1;
+    font: 9px "DM Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
