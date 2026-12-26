@@ -1825,3 +1825,83 @@ html[data-theme="light"] .option-modal .chain-labels.chain-three{background:#edf
 html[data-theme="light"] .option-modal .chain-table{background:#fff;border-color:#dce4ee}
 html[data-theme="light"] .chain-option-value>b{color:#172337}
 html[data-theme="light"] .chain-option-value>small{color:#58677b}
+
+/* NSE-style paired option-chain depth table */
+.option-modal{width:min(1500px,calc(100vw - 36px));max-height:calc(100vh - 36px);overflow:auto}
+.nse-chain-scroll{width:100%;overflow:auto;margin-top:12px;border:1px solid #263545;border-radius:6px;scrollbar-width:thin}
+.nse-chain{width:100%;min-width:1320px;border-collapse:separate;border-spacing:0;font:9px "DM Mono",monospace;font-variant-numeric:tabular-nums;text-align:right}
+.nse-chain th,.nse-chain td{padding:8px 7px;border-right:1px solid #202d3b;border-bottom:1px solid #202d3b;white-space:nowrap}
+.nse-chain thead th{position:sticky;top:0;z-index:2;background:#172332;color:#9eacc0;font-size:8px;letter-spacing:.35px;text-align:center}
+.nse-chain thead .calls-band{background:#19372f;color:#77d2ad;font-size:10px}
+.nse-chain thead .puts-band{background:#40252c;color:#ef9aa4;font-size:10px}
+.nse-chain thead .strike-band{background:#26364b;color:#dce7fa;min-width:105px}
+.nse-chain tbody tr{background:#101923;color:#b9c5d3}
+.nse-chain tbody tr:nth-child(even){background:#131e2a}
+.nse-chain tbody tr:hover{background:#1b2a3a}
+.nse-chain tbody tr.atm{background:#25364c;box-shadow:inset 0 1px #6685b5,inset 0 -1px #6685b5}
+.nse-chain .strike-cell{text-align:center;color:#f0d08c;font-size:10px;background:#1a2634}
+.nse-chain .ltp-cell{font-weight:700;color:#e7edf6}
+.nse-chain td:nth-child(5),.nse-chain td:nth-child(16){color:#e4edf9;font-weight:700}
+.nse-chain td:nth-child(4),.nse-chain td:nth-child(15){color:#aebbd0}
+@media(max-width:700px){.option-modal{padding:12px;width:calc(100vw - 16px);max-height:calc(100vh - 16px)}.nse-chain{min-width:1250px}}
+
+/* Call/put open-interest flow in the index summary strip */
+.oi-flow-stat{display:grid;gap:6px;min-width:94px}
+.oi-flow-stat>b{font:600 11px "DM Mono",monospace;white-space:nowrap}
+.oi-flow-label{display:flex;align-items:center;gap:5px;font-size:8px;color:#77869a;letter-spacing:.55px;font-weight:700;white-space:nowrap}
+.oi-candle{position:relative;display:inline-block;width:8px;height:13px;flex:0 0 8px}
+.oi-candle:before{content:"";position:absolute;left:3px;top:0;height:13px;width:2px;background:currentColor}
+.oi-candle:after{content:"";position:absolute;left:1px;top:3px;width:6px;height:7px;border:1px solid currentColor;background:currentColor}
+.oi-candle.call{color:#45c596}.oi-candle.put{color:#e87986}
+@media(max-width:900px){.instrument-summary{flex-wrap:wrap;gap:14px}.quote-stats{margin-left:0;flex-wrap:wrap;gap:14px 18px}}
+
+
+/* Compact stock-underlying selector tiles */
+.underlying-selector{padding:10px 12px}
+.underlying-chip-list{gap:6px;max-height:140px}
+.underlying-chip{
+  flex:0 1 158px;
+  min-width:0;
+  max-width:180px;
+  padding:6px 8px;
+  gap:6px;
+  border-radius:6px;
+}
+.underlying-chip b{font-size:10px;line-height:1.15}
+.underlying-chip small{font-size:7px;line-height:1.15}
+.underlying-chip-market{gap:2px}
+.underlying-chip-market strong{font-size:9px}
+.underlying-chip .market-sparkline{width:42px;height:12px;margin:0}
+@media(max-width:700px){
+  .underlying-chip-list{max-height:125px;gap:5px}
+  .underlying-chip{flex:1 1 135px;max-width:none;padding:6px 7px}
+  .underlying-chip .market-sparkline{width:34px;height:10px}
+}
+
+
+/* Compact MCX commodity futures selector tiles */
+.commodity-futures-panel{padding:10px 12px}
+.commodity-futures-grid{
+  grid-template-columns:repeat(auto-fit,minmax(112px,1fr));
+  gap:6px;
+  margin-top:8px;
+}
+.commodity-future-tile{
+  min-height:0;
+  padding:7px 8px;
+  gap:5px;
+  border-radius:6px;
+}
+.commodity-future-title{gap:2px}
+.commodity-future-title b{font-size:9px;line-height:1.2}
+.commodity-future-title span,.commodity-future-tile small{font-size:7px;line-height:1.25}
+.commodity-future-tile strong{font-size:12px;line-height:1.2}
+.commodity-future-tile .market-sparkline{max-width:76px;height:14px}
+@media(max-width:700px){
+  .commodity-futures-panel{padding:9px}
+  .commodity-futures-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+  .commodity-future-tile{padding:6px;gap:4px}
+  .commodity-future-tile strong{font-size:10px}
+  .commodity-future-title b{font-size:8px}
+  .commodity-future-title span,.commodity-future-tile small{font-size:6px}
+}
