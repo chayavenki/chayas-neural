@@ -2380,3 +2380,20 @@ html[data-theme="light"] .pnl-trend-trade-row b{color:#172337}
  .option-modal .nse-chain .strike-band,.option-modal .nse-chain .strike-cell{width:74px;min-width:74px;max-width:74px}
  .option-modal .nse-chain-scroll-hint{padding:7px 5px;border-radius:5px;background:var(--panel,#182333);font-size:10px}
 }
+
+
+/* Final compact chain layout: two readable metric columns per side and an icon-only close control. */
+.option-modal .nse-chain{width:440px;min-width:440px;table-layout:fixed}
+.option-modal .nse-chain th,.option-modal .nse-chain td{width:90px;min-width:90px;max-width:90px}
+.option-modal .nse-chain .strike-band,.option-modal .nse-chain .strike-cell{width:80px;min-width:80px;max-width:80px}
+.option-modal .nse-chain .option-chain-metric{white-space:normal;text-align:center}
+.option-modal .nse-chain .option-chain-metric b{display:block;font:700 10px "DM Mono",monospace}
+.option-modal .nse-chain .option-chain-metric small{display:block;margin-top:3px;color:var(--muted,#8795a7);font:8px "DM Mono",monospace}
+.option-modal .option-chain-close{display:inline-flex;align-items:center;justify-content:center;flex:0 0 40px;width:40px;min-width:40px;height:40px;min-height:40px;padding:0;border:1px solid var(--stroke,#526174);border-radius:7px;background:var(--panel,#182333);color:var(--text,#f4f6fa);font-size:25px;font-weight:700;line-height:1;cursor:pointer;touch-action:manipulation}
+.option-modal .option-chain-close span{font-size:25px;line-height:1}
+@media(max-width:700px){
+ .option-modal .nse-chain{width:440px;min-width:440px}
+ .option-modal .nse-chain th,.option-modal .nse-chain td{width:90px;min-width:90px;max-width:90px;padding:7px 4px;font-size:9px}
+ .option-modal .nse-chain .strike-band,.option-modal .nse-chain .strike-cell{width:80px;min-width:80px;max-width:80px}
+ .option-modal .option-chain-close{position:sticky;top:0;z-index:20;flex:0 0 40px;width:40px;min-width:40px;height:40px;min-height:40px;padding:0}
+}
