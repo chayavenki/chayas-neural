@@ -3278,8 +3278,11 @@ function PnlTrendModal({ selection, indexPositions, indexClosedTrades, marketPos
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const normalize = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const isIndex = selection.group === "equity";
-  const matches = (trade: { instrumentKey?: string; symbol?: string; name?: string }) =>
-    trade.instrumentKey === selection.instrumentKey || normalize(trade.symbol ?? trade.name ?? "") === normalize(selection.symbol);
+  const matches = (trade: { instrumentKey?: string; symbol?: string; name?: string }) => {
+    const selected = normalize(selection.symbol);
+    const candidates = [trade.symbol, trade.name].filter((value): value is string => Boolean(value)).map(normalize);
+    return trade.instrumentKey === selection.instrumentKey || candidates.some((value) => value === selected || value.startsWith(selected) || selected.startsWith(value));
+  };
   const openTrades = isIndex ? indexPositions.filter((trade) => trade.underlyingKey === selection.instrumentKey)
     : marketPositions.filter((trade) => trade.group === selection.group && matches(trade));
   const closedTrades = isIndex ? indexClosedTrades.filter((trade) => trade.underlyingKey === selection.instrumentKey || trade.underlyingSymbol === selection.symbol)
