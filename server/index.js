@@ -993,16 +993,26 @@ async function getInstrumentCatalog(group, query = "") {
       .map((row) => normalizeInstrument(row, "commodity"));
   }
   if (group === "commodity") {
-    // MCX_FO + CE/PE is the complete commodity-options universe.
-    // Outright MCX futures are deliberately excluded.
-    return rows
-      .filter((row) => row.segment === "MCX_FO"
-        && ["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
-        && isSupportedCommodityProduct(row.underlying_symbol)
-        && instrumentExpiryMs(row.expiry, group) > now)
-      .sort((left, right) => instrumentExpiryMs(left.expiry, group) - instrumentExpiryMs(right.expiry, group))
-      .slice(0, 300)
-      .map((row) => normalizeInstrument(row, "commodity"));
+    // Keep a balanced option universe across all five supported MCX products.
+    // A global expiry-first cap can otherwise let one busy product crowd out
+    // every other commodity and leave its instrument-summary unavailable.
+    const byProduct = new Map();
+    for (const row of rows) {
+      if (row.segment !== "MCX_FO"
+        || !["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
+        || !isSupportedCommodityProduct(row.underlying_symbol)
+        || instrumentExpiryMs(row.expiry, group) <= now) continue;
+      const product = String(row.underlying_symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const bucket = byProduct.get(product) ?? [];
+      bucket.push(row);
+      byProduct.set(product, bucket);
+    }
+    const balanced = [...byProduct.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .flatMap(([, productRows]) => productRows
+        .sort((left, right) => instrumentExpiryMs(left.expiry, group) - instrumentExpiryMs(right.expiry, group))
+        .slice(0, 60));
+    return balanced.map((row) => normalizeInstrument(row, "commodity"));
   }
   if (group === "stocks") {
     // Only NSE/BSE stock-option contracts are allowed. Resolve each contract's
