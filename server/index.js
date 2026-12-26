@@ -3384,6 +3384,9 @@ webSocketServer.on("connection", (socket, request) => {
           strikesEachSide: 1,
           maxKeys: MAX_FULL_FEED_KEYS,
         });
+        if (selected.instrumentKeys.length === 0) {
+          throw new Error("No active NSE F&O contracts have a valid live underlying quote. Check the Upstox connection and market session.");
+        }
         const combined = [...new Set([...client.keys, ...selected.instrumentKeys])];
         if (combined.length > MAX_FULL_FEED_KEYS) {
           throw new Error(`Existing subscriptions plus ATM option chain need ${combined.length} keys; the Upstox Full-feed combined limit is ${MAX_FULL_FEED_KEYS}. Unsubscribe other instruments first.`);
