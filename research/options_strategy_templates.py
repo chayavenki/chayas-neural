@@ -12,7 +12,7 @@ def iron_condor(short_put: float, long_put: float, short_call: float, long_call:
     put_width, call_width = short_put - long_put, long_call - short_call
     return {"strategy": "IRON_CONDOR", "lots": lots, "net_credit_per_unit": credit,
             "max_profit_per_unit": credit,
-            "max_loss_per_unit": max(put_width - put_credit, call_width - call_credit),
+            "max_loss_per_unit": max(0.0, put_width - credit, call_width - credit),
             "legs": [{"option_type": "PE", "strike": long_put, "side": 1},
                      {"option_type": "PE", "strike": short_put, "side": -1},
                      {"option_type": "CE", "strike": short_call, "side": -1},
