@@ -55,6 +55,9 @@ def run_backtest(snapshots: pd.DataFrame, trades: list[dict], lot_sizes: dict[st
             if entry is None:
                 failed = "missing_entry_snapshot"
                 break
+            if pd.Timestamp(entry.expiry) <= entry_time:
+                failed = "contract_expired_before_entry"
+                break
             lot_size = int(lot_sizes.get(entry.underlying, 0))
             if lot_size <= 0:
                 failed = "missing_lot_size"
@@ -63,12 +66,13 @@ def run_backtest(snapshots: pd.DataFrame, trades: list[dict], lot_sizes: dict[st
             entry_px *= (1 + slippage_bps / 10000) if side > 0 else (1 - slippage_bps / 10000)
             exit_row = lookup.get((exit_time, contract_id))
             if pd.Timestamp(entry.expiry) <= exit_time:
-                spot = underlying_lookup.get((exit_time, entry.underlying))
+                expiry_time = pd.Timestamp(entry.expiry)
+                spot = underlying_lookup.get((expiry_time, entry.underlying))
                 if spot is None:
-                    failed = "missing_expiry_spot"
+                    failed = "missing_exact_expiry_settlement_spot"
                     break
                 exit_px = _intrinsic(spot, float(entry.strike), entry.option_type)
-                exit_method = "expiry_intrinsic"
+                exit_method = "expiry_intrinsic_at_expiry"
             elif exit_row is not None:
                 exit_px = float(exit_row.bid if side > 0 else exit_row.ask)
                 exit_px *= (1 - slippage_bps / 10000) if side > 0 else (1 + slippage_bps / 10000)
