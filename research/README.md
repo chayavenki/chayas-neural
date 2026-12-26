@@ -61,3 +61,50 @@ Strategies evaluated:
 - **Volatility breakout:** buys trend-aligned premium after a 20-bar breakout with realised-volatility expansion.
 
 Entries use ask for buys and bid for sells; exits use bid for longs and ask to cover shorts. Per-leg round-trip costs are deducted. Missing exit snapshots invalidate a trade. This is a research prototype, not a production strategy selector: validate on multiple walk-forward periods, contract expiry/settlement, lot sizes, Indian brokerage/taxes, realistic slippage, and option-specific liquidity before any paper-trading integration. It does not model full Greeks evolution, exercise/assignment, or terminal payoff. No broker integration or paper/live trading logic is changed.
+
+
+## Options infrastructure foundations
+
+The additional modules provide reusable offline foundations:
+
+- `options_data.py`: canonical UTC timestamps, stable contract identity, duplicate detection, basic quote/liquidity validation and spread filtering. It validates supplied files; it does not scrape NSE or manufacture history.
+- `options_pricing.py`: European Black-Scholes-Merton pricing, delta/gamma/theta/vega/rho and bisection IV. IV is annualised decimal volatility (18% = `0.18`); time is ACT/365. Greeks are model estimates, not exchange-settled values.
+- `options_portfolio_risk.py`: signed lot-aware portfolio Greeks and spot/IV shock grid with scenario VaR/CVaR. This is not SPAN margin, calibrated statistical VaR or a liquidity/gap-risk model.
+- `options_backtester.py`: event-driven multi-leg ledger. Long entries cross ask and exit bid; short entries cross bid and exit ask. It uses only exact timestamp marks, rejects missing marks rather than forward-filling, applies explicit lot sizes and caller-supplied fees/slippage, and supports intrinsic settlement only when an exact underlying settlement-price snapshot exists at the contract expiry timestamp (it rejects later spot marks to avoid look-ahead).
+- `options_strategy_templates.py`: bounded payoff templates for iron condors and call butterflies, plus a calendar-spread leg template. Calendar spread maximum profit is intentionally not asserted because it depends on the path and volatility surface.
+
+Example imports:
+
+```python
+from options_data import load_option_chain
+from options_backtester import run_backtest
+from options_portfolio_risk import portfolio_risk
+
+chain = load_option_chain("historical-chain.csv", max_spread_pct=0.25)
+# Build explicit, timestamped trade legs from a research signal file.
+report = run_backtest(chain, trades, lot_sizes={"NIFTY": 25},
+                      fee_per_lot_per_side=20, slippage_bps=5)
+risk = portfolio_risk(open_positions, confidence=0.95)
+```
+
+The lot-size mapping must be sourced from a point-in-time contract master for each historical date; the example value is illustrative only. Fee parameters must include broker/exchange/tax treatment appropriate to the period. The current research package intentionally does not download data, infer lot sizes, connect to Upstox, submit orders, or provide broker margin. No result is eligible for Quantum Core or paper strategy selection until independent walk-forward validation on real, point-in-time NSE/MCX contract data demonstrates improvement after full costs.
+
+
+### Volatility surface and variance-risk-premium research
+
+`volatility_surface.py` derives expiry-level ATM IV, 25-delta put/call skew, term structure, trailing annualised realised volatility and IV-minus-RV. It expects annualised decimal IV and delta in the conventional signed form (put negative, call positive). The annualisation factor must match the source bar interval; the default `252 * 75` is only an illustrative NSE 5-minute-session assumption. Realised volatility uses only returns known at or before each snapshot. Thin or stale chains can still distort the surface, so apply a minimum quote-count/liquidity policy and inspect the output before use.
+
+Run its tests with:
+
+```bash
+python -m unittest discover -s research -p "test_*.py" -v
+```
+
+No live or paper strategy consumes this surface yet. A production-grade surface needs synchronized, point-in-time option quotes, reliable expiry calendars, forward/dividend assumptions, and robust interpolation/outlier handling.
+
+
+### Historical contract master and dataset audit
+
+`options_data.py` also exposes `load_point_in_time_lot_sizes(chain, contract_master_path)`. The contract-master CSV must contain `underlying,effective_from,effective_to,lot_size`; effective dates are UTC-normalized, `effective_to` is inclusive, and a future lot-size version is never applied to an earlier observation. Missing historical coverage raises an error rather than guessing the current lot size.
+
+`data_quality_report(frame, expected_interval_seconds=300)` reports duplicate contract/timestamp rows, invalid quotes, zero-volume/open-interest rows, spread percentiles and missing timestamp intervals. It does not repair, interpolate or forward-fill the data. Run these checks before backtesting and retain the report with each research result.
