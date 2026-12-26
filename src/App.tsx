@@ -2991,6 +2991,44 @@ function App() {
 
 
 
+            {page === "commodity" && selectedCommodityFuture && (
+              <section className="instrument-summary commodity-instrument-summary" aria-label="Selected MCX futures instrument details">
+                {(() => {
+                  const selectedQuote = commodityFutureQuotes[selectedCommodityFuture.instrumentKey] ?? null;
+                  const changePercent = selectedQuote?.netChange !== null && selectedQuote?.netChange !== undefined
+                    && selectedQuote.previousClose !== null && selectedQuote.previousClose !== undefined
+                    && selectedQuote.previousClose !== 0
+                    ? selectedQuote.netChange / selectedQuote.previousClose * 100
+                    : null;
+                  return (
+                    <>
+                      <div className="instrument-title">
+                        <div className="symbol-badge">{selectedCommodityFuture.symbol?.slice(0, 2) ?? "MCX"}</div>
+                        <div>
+                          <h2>{selectedCommodityFuture.name || selectedCommodityFuture.symbol}</h2>
+                          <span>{selectedCommodityFuture.symbol} <i className="bullet" /> {selectedCommodityFuture.exchange || "MCX"} <i className="bullet" /> FUTURES <i className="bullet" /> EXPIRY {selectedCommodityFuture.expiry || "—"}</span>
+                        </div>
+                      </div>
+                      <div className="quote">
+                        <strong>{selectedQuote ? `₹${fmtPrice(selectedQuote.lastPrice)}` : "—"}</strong>
+                        <span className={selectedQuote?.netChange == null ? "muted" : selectedQuote.netChange >= 0 ? "positive" : "negative"}>
+                          {selectedQuote?.netChange == null ? "Waiting for live quote…" : `${selectedQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(selectedQuote.netChange))} (${changePercent === null ? "—" : `${changePercent.toFixed(2)}%`})`}
+                        </span>
+                      </div>
+                      <div className="quote-stats">
+                        <Stat label="DAY HIGH" value={selectedQuote?.high == null ? "—" : `₹${fmtPrice(selectedQuote.high)}`} />
+                        <Stat label="DAY LOW" value={selectedQuote?.low == null ? "—" : `₹${fmtPrice(selectedQuote.low)}`} />
+                        <Stat label="OPEN INTEREST Δ" value={selectedQuote?.openInterest != null && selectedQuote.previousOpenInterest != null ? fmtCompact(selectedQuote.openInterest - selectedQuote.previousOpenInterest) : "—"} />
+                        <Stat label="VOLUME" value={selectedQuote?.volume == null ? "—" : fmtCompact(selectedQuote.volume)} />
+                        <Stat label="LOT SIZE" value={String(selectedCommodityFuture.lotSize || "—")} />
+                        <Stat label="LAST TRADE" value={formatTime(selectedQuote?.lastTradeTime ?? null)} />
+                      </div>
+                    </>
+                  );
+                })()}
+              </section>
+            )}
+
             {page === "stocks" && activeChainInstrument && (
               <section className="instrument-summary option-oi-summary" aria-label="Selected underlying option open-interest change">
                 <div className="instrument-title">
