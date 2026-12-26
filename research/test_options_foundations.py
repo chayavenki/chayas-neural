@@ -113,9 +113,9 @@ class BacktesterTests(unittest.TestCase):
 
 class StrategyTemplateTests(unittest.TestCase):
     def test_iron_condor_risk_bounds(self):
-        condor = iron_condor(95, 90, 105, 110, 2, 3)
-        self.assertEqual(condor["max_profit_per_unit"], 5)
-        self.assertEqual(condor["max_loss_per_unit"], 3)
+        condor = iron_condor(95, 90, 105, 110, 1, 2)
+        self.assertEqual(condor["max_profit_per_unit"], 3)
+        self.assertEqual(condor["max_loss_per_unit"], 2)
 
     def test_butterfly_and_calendar_templates(self):
         butterfly = call_butterfly(90, 100, 110, 4)
