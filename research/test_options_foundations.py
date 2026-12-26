@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 
 from options_backtester import run_backtest
-from options_data import load_option_chain
+from options_data import data_quality_report, load_option_chain, load_point_in_time_lot_sizes
 from options_portfolio_risk import portfolio_risk
 from options_pricing import black_scholes, implied_volatility
 from options_strategy_templates import call_butterfly, calendar_spread, iron_condor
@@ -34,6 +34,35 @@ class PricingTests(unittest.TestCase):
 
 
 class DataTests(unittest.TestCase):
+    def test_point_in_time_lot_sizes_do_not_use_future_master_rows(self):
+        chain = pd.DataFrame([
+            {"timestamp": "2026-01-10T09:15:00Z", "underlying": "NIFTY"},
+            {"timestamp": "2026-02-10T09:15:00Z", "underlying": "NIFTY"},
+        ])
+        master = pd.DataFrame([
+            {"underlying": "NIFTY", "effective_from": "2026-01-01T00:00:00Z",
+             "effective_to": "2026-01-31T23:59:59Z", "lot_size": 50},
+            {"underlying": "NIFTY", "effective_from": "2026-02-01T00:00:00Z",
+             "effective_to": "", "lot_size": 25},
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "master.csv"
+            master.to_csv(path, index=False)
+            result = load_point_in_time_lot_sizes(chain, str(path))
+        self.assertEqual(result["lot_size"].tolist(), [50, 25])
+
+    def test_data_quality_report_flags_duplicates_and_bad_quotes(self):
+        frame = pd.DataFrame([
+            {"timestamp": "2026-01-01T09:15:00Z", "underlying": "NIFTY",
+             "contract_id": "C1", "bid": 10, "ask": 11, "volume": 100, "oi": 1000},
+            {"timestamp": "2026-01-01T09:15:00Z", "underlying": "NIFTY",
+             "contract_id": "C1", "bid": 12, "ask": 11, "volume": 0, "oi": 0},
+        ])
+        report = data_quality_report(frame, expected_interval_seconds=300)
+        self.assertEqual(report["duplicate_contract_timestamps"], 1)
+        self.assertEqual(report["invalid_quotes"], 1)
+        self.assertTrue(report["no_forward_filling_applied"])
+
     def test_canonical_contract_id_and_validation(self):
         row = {
             "timestamp": "2026-01-01T09:15:00+05:30", "underlying": " nifty ",
