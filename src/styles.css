@@ -2050,3 +2050,46 @@ html[data-theme="light"] .chain-option-value>small{color:#58677b}
   .top-actions { gap: 3px; }
   .mobile-market-status { padding-left: 2px; padding-right: 2px; font-size: 7px; }
 }
+
+
+/* Instrument-level P&L trend entry points and shared modal across all three market tabs. */
+.pnl-trend-action{flex:0 0 auto;white-space:nowrap;min-height:34px;padding:7px 10px;font-size:9px}
+.option-oi-actions{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.pnl-trend-modal{width:min(900px,calc(100vw - 28px));max-height:88vh;overflow:auto;padding:16px}
+.pnl-trend-modal .modal-head{align-items:flex-start;padding-bottom:10px;border-bottom:1px solid var(--stroke,#263241)}
+.pnl-trend-modal .modal-head h2{font-size:15px}
+.pnl-trend-modal .modal-head p{font-size:9px;line-height:1.5;margin-top:4px}
+.pnl-trend-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin:12px 0}
+.pnl-trend-kpis>div{display:grid;gap:5px;min-width:0;padding:9px;border:1px solid var(--stroke,#263241);border-radius:6px;background:rgba(8,14,23,.28)}
+.pnl-trend-kpis span{font-size:8px;color:var(--muted,#8b99ab);font-weight:700;letter-spacing:.45px}
+.pnl-trend-kpis b{font:700 10px "DM Mono",monospace;overflow-wrap:anywhere}
+.pnl-trend-kpis em{font-style:normal}
+.pnl-trend-chart-wrap{padding:9px 10px;border:1px solid var(--stroke,#263241);border-radius:7px;background:rgba(8,14,23,.22)}
+.pnl-trend-readout{display:flex;align-items:center;gap:8px;min-height:22px;font:9px "DM Mono",monospace;color:var(--muted,#8b99ab)}
+.pnl-trend-readout small{font:8px "DM Mono",monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pnl-trend-svg{display:block;width:100%;height:auto;min-height:150px;overflow:visible}
+.pnl-axis-text{fill:#8795a7;font:9px "DM Mono",monospace}
+.pnl-trend-empty-note{padding:10px 4px;color:var(--muted,#8b99ab);font-size:9px;line-height:1.5;text-align:center}
+.pnl-trend-trades{margin-top:12px}
+.pnl-trend-trade-list{display:grid;gap:5px;max-height:190px;overflow:auto;margin-top:7px}
+.pnl-trend-trade-row{display:grid;grid-template-columns:minmax(130px,1.4fr) minmax(70px,.8fr) repeat(2,minmax(90px,1fr)) minmax(85px,.8fr);gap:8px;align-items:center;padding:8px;border:1px solid var(--stroke,#263241);border-radius:5px;font:8px "DM Mono",monospace;color:var(--muted,#a0aec0)}
+.pnl-trend-trade-row b{color:var(--text,#e4e9f0);overflow-wrap:anywhere}
+.pnl-trend-trade-row strong{font-size:9px;text-align:right}
+.pnl-trend-footnote{margin-top:10px;color:var(--muted,#8795a7);font-size:8px;line-height:1.45}
+@media(max-width:700px){
+ .option-oi-actions{width:100%;justify-content:flex-start;flex-wrap:wrap}
+ .pnl-trend-modal{width:calc(100vw - 12px);max-height:calc(100dvh - 12px);padding:9px}
+ .pnl-trend-modal .modal-head h2{font-size:13px}
+ .pnl-trend-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+ .pnl-trend-kpis>div{padding:7px}
+ .pnl-trend-kpis b{font-size:9px}
+ .pnl-trend-readout{font-size:8px;gap:5px}
+ .pnl-trend-readout small{font-size:7px}
+ .pnl-trend-svg{min-height:120px}
+ .pnl-trend-trade-list{max-height:160px}
+ .pnl-trend-trade-row{grid-template-columns:1fr 1fr;gap:5px;font-size:8px}
+ .pnl-trend-trade-row strong{text-align:left}
+}
+html[data-theme="light"] .pnl-trend-kpis>div,html[data-theme="light"] .pnl-trend-chart-wrap{background:#f7f9fc;border-color:#dce4ee}
+html[data-theme="light"] .pnl-trend-trade-row{border-color:#dce4ee;color:#53647a}
+html[data-theme="light"] .pnl-trend-trade-row b{color:#172337}
