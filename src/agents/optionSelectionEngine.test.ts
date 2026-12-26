@@ -20,7 +20,7 @@ function candles(): Candle[] {
 
 function leg(instrumentKey: string, delta: number): OptionLeg {
   return {
-    instrumentKey, ltp: 120, volume: 5_000, oi: 25_000,
+    instrumentKey, ltp: 120, volume: 5_000, oi: 25_000, previousOi: 24_000, changeInOi: 1_000,
     bid: 119, bidQuantity: 10, ask: 121, askQuantity: 10,
     delta, gamma: 0.004, theta: -1.2, vega: 0.8, iv: 22,
   };
