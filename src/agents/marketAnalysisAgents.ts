@@ -1,5 +1,6 @@
 import type { Candle, Quote } from "../market";
 import type { LiveTickModelSnapshot } from "../models/liveTickModels";
+import { evaluateResearchValidation } from "./researchValidation.ts";
 
 export type MarketBias = "bullish" | "bearish" | "neutral";
 
@@ -143,16 +144,23 @@ function modelAgent(context: MarketAgentContext): AgentFinding {
   }
   const spread = Math.abs(neural - logistic);
   const average = (neural + logistic) / 2;
-  const bias = spread > 0.2
+  const regime = evaluateResearchValidation(context.candles);
+  const counterTrend = (regime.regime === "TRENDING_UP" && average < 0.5)
+    || (regime.regime === "TRENDING_DOWN" && average > 0.5);
+  const threshold = regime.volatility === "HIGH" && regime.regime === "RANGING" ? 0.65
+    : regime.volatility === "HIGH" || regime.regime === "RANGING" ? 0.60 : 0.55;
+  const bias = spread > 0.2 || counterTrend
     ? "neutral"
-    : average >= 0.55
+    : average >= threshold
       ? "bullish"
-      : average <= 0.45
+      : average <= 1 - threshold
         ? "bearish"
         : "neutral";
   const detail = spread > 0.2
     ? `Models disagree (${(neural * 100).toFixed(1)}% neural, ${(logistic * 100).toFixed(1)}% logistic).`
-    : `Neural ${(neural * 100).toFixed(1)}%; logistic ${(logistic * 100).toFixed(1)}% for the experimental five-second horizon.`;
+    : counterTrend
+      ? `Model direction conflicts with ${regime.regime.toLowerCase().replace("_", " ")} regime; directional vote withheld.`
+      : `Neural ${(neural * 100).toFixed(1)}%; logistic ${(logistic * 100).toFixed(1)}%; ${regime.regime.toLowerCase().replace("_", " ")} / ${regime.volatility.toLowerCase()} regime threshold ${Math.round(threshold * 100)}%.`;
   return finding(context, "model", "Model ensemble", "Compare online neural and logistic models", "ready", bias, Math.min(0.5, Math.abs(average - 0.5)), detail);
 }
 
@@ -169,7 +177,34 @@ function dataQualityAgent(context: MarketAgentContext): AgentFinding {
   return finding(context, "data-quality", "Data quality", "Check freshness and candle availability", status, "neutral", null, detail);
 }
 
+
+function researchValidationAgent(context: MarketAgentContext): AgentFinding {
+  const snapshot = evaluateResearchValidation(context.candles);
+  const regimeLabel = snapshot.regime.replaceAll("_", " ").toLowerCase();
+  const volatilityLabel = snapshot.volatility.toLowerCase();
+  const oos = snapshot.outOfSample;
+  const oosWinRate = oos.winRate === null ? "n/a" : `${(oos.winRate * 100).toFixed(1)}%`;
+  const status: AgentFinding["status"] = snapshot.sufficientlyTested ? "ready" : "warming";
+  const detail = [
+    `Regime: ${regimeLabel}; volatility: ${volatilityLabel}; efficiency: ${snapshot.efficiencyRatio === null ? "n/a" : snapshot.efficiencyRatio.toFixed(2)}.`,
+    `EMA baseline out-of-sample: ${oos.trades} trades, ${oosWinRate} wins, ${oos.netPoints.toFixed(2)} net points, ${oos.maxDrawdownPoints.toFixed(2)} point drawdown.`,
+    `Training segment: ${snapshot.training.trades} trades / ${snapshot.training.netPoints.toFixed(2)} net points; estimated cost ${snapshot.costBpsPerSide} bps per side.`,
+    snapshot.warnings[0] ?? "Research metrics are descriptive only.",
+  ].join(" ");
+  return finding(
+    context,
+    "research-validation",
+    "Regime & walk-forward research",
+    "Classify recent regime and evaluate a next-bar EMA benchmark",
+    status,
+    "neutral",
+    null,
+    detail,
+  );
+}
+
 const marketAgents: MarketAgent[] = [
+  researchValidationAgent,
   trendAgent,
   structureAgent,
   openInterestAgent,

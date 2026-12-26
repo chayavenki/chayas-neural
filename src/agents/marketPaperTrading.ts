@@ -23,7 +23,7 @@ export interface PaperMarketPosition {
   openInterest?: number;
   oiChange?: number;
   volume?: number;
-  modelContext?: { signal: "LONG" | "SHORT"; neuralUpProbability: number | null; logisticUpProbability: number | null; labeledSamples: number; dailyTrendConfirmed: boolean; openInterest: number | null; previousOpenInterest: number | null; volume: number | null; structureFeatures?: number[] };
+  modelContext?: { signal: "LONG" | "SHORT"; neuralUpProbability: number | null; logisticUpProbability: number | null; labeledSamples: number; dailyTrendConfirmed: boolean; openInterest: number | null; previousOpenInterest: number | null; volume: number | null; structureFeatures?: number[]; regime?: string; volatility?: string; selectedStrategy?: string };
   modelReview?: "UNREVIEWED" | "VALIDATED" | "MODEL_MISTAKE";
 }
 

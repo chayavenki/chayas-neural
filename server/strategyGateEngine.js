@@ -60,6 +60,29 @@ function evaluateDailyTrend(candles, side) {
   return { pass, reason: pass ? "Completed daily trend agrees with setup direction." : "Completed daily trend conflicts with setup direction." };
 }
 
+function classifyMarketRegime(candles) {
+  if (!Array.isArray(candles) || candles.length < 20) {
+    return { regime: "UNCLASSIFIED", volatility: "UNCLASSIFIED" };
+  }
+  const recent = candles.slice(-20);
+  const first = recent[0].close;
+  const last = recent.at(-1).close;
+  const path = recent.slice(1).reduce((sum, candle, index) =>
+    sum + Math.abs(candle.close - recent[index].close), 0);
+  const efficiency = path > 0 ? Math.abs(last - first) / path : 0;
+  const ranges = recent.slice(1).map((candle, index) => Math.max(
+    candle.high - candle.low,
+    Math.abs(candle.high - recent[index].close),
+    Math.abs(candle.low - recent[index].close),
+  ));
+  const atr = ranges.reduce((sum, value) => sum + value, 0) / ranges.length;
+  const atrPercent = last > 0 ? atr / last * 100 : Number.NaN;
+  return {
+    regime: efficiency < 0.25 ? "RANGING" : last > first ? "TRENDING_UP" : "TRENDING_DOWN",
+    volatility: !finite(atrPercent) ? "UNCLASSIFIED" : atrPercent < 0.25 ? "LOW" : atrPercent > 0.9 ? "HIGH" : "NORMAL",
+  };
+}
+
 function expiryTime(expiry, group) {
   if (typeof expiry !== "string" || !expiry) return Number.NaN;
   const dateOnly = /^(\d{4}-\d{2}-\d{2})$/.exec(expiry);
@@ -165,6 +188,24 @@ export function evaluateStrategyGates(input, now = Date.now()) {
     && Math.abs(neural - logistic) <= 0.15
     && (side === "LONG" ? neural >= 0.55 && logistic >= 0.55 : neural <= 0.45 && logistic <= 0.45);
   const modelGate = gate("NEURAL_LOGISTIC", modelPass, "Neural and Logistic models must each have 100+ matured labels and agree directionally within 15 percentage points.");
+  const regime = classifyMarketRegime(intraday);
+  const trendAligned = (regime.regime === "TRENDING_UP" && side === "LONG")
+    || (regime.regime === "TRENDING_DOWN" && side === "SHORT");
+  const rangeQualified = regime.regime === "RANGING" && ict.pass && modelPass;
+  const highVolatilityQualified = regime.volatility !== "HIGH"
+    || (side === "LONG" ? neural >= 0.60 && logistic >= 0.60 : neural <= 0.40 && logistic <= 0.40);
+  const regimePass = regime.regime !== "UNCLASSIFIED"
+    && regime.volatility !== "UNCLASSIFIED"
+    && (trendAligned || rangeQualified)
+    && highVolatilityQualified;
+  const regimeReason = regime.regime === "UNCLASSIFIED"
+    ? "At least 20 valid completed candles are required to classify market regime."
+    : !trendAligned && !rangeQualified
+      ? `Strategy is not suitable for the ${regime.regime.toLowerCase().replace("_", " ")} regime.`
+      : !highVolatilityQualified
+        ? "High volatility requires stronger Neural and Logistic agreement (60/40 thresholds)."
+        : `Regime aligned: ${regime.regime}; volatility: ${regime.volatility}.`;
+  const regimeGate = gate("REGIME_SUITABILITY", regimePass, regimeReason);
   const risk = input.risk ?? {};
   const availableCapital = risk.availableCapital;
   const proposedRisk = risk.proposedRisk;
@@ -173,6 +214,6 @@ export function evaluateStrategyGates(input, now = Date.now()) {
     && proposedRisk <= Math.min(5_000, availableCapital * 0.01)
     && finite(dailyLossUsed) && dailyLossUsed >= 0 && dailyLossUsed + proposedRisk <= 15_000;
   const riskGate = gate("PAPER_RISK", riskPass, "Paper capital or daily-loss limit would be exceeded, or risk inputs are unavailable.");
-  const gates = [quoteGate, oiGate, ictGate, dailyGate, modelGate, riskGate];
+  const gates = [quoteGate, oiGate, ictGate, dailyGate, modelGate, regimeGate, riskGate];
   return { qualified: gates.every((item) => item.pass), group, side, gates, reasons, evaluatedAt: now };
 }
