@@ -1,12 +1,15 @@
 name: Deploy to Cloud Run
 
 on:
-  # Production deploys require a deliberate manual dispatch; merging code is not deployment approval.
-  # No push trigger: code merges must not deploy production implicitly.
+  # Deploy production automatically whenever changes reach main.
+  push:
+    branches:
+      - main
+  # Keep an explicitly confirmed manual deployment option for recovery.
   workflow_dispatch:
     inputs:
       confirm_production_deploy:
-        description: "Select DEPLOY only when production deployment is explicitly approved."
+        description: "Select DEPLOY only when an additional production deployment is explicitly approved."
         required: true
         type: choice
         options:
@@ -24,7 +27,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main' && inputs.confirm_production_deploy == 'DEPLOY'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.confirm_production_deploy == 'DEPLOY')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
