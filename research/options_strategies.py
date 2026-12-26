@@ -62,7 +62,7 @@ def _option_at(chain: pd.DataFrame, option_type: str, target: float, min_delta=0
     candidates = candidates[candidates["delta"].abs().between(min_delta, max_delta)]
     if candidates.empty:
         return None
-    return candidates.iloc[(candidates["strike"] - target).abs().argsort().iloc[0]]
+    return candidates.loc[(candidates["strike"] - target).abs().idxmin()]
 
 
 def backtest_options(frame: pd.DataFrame, hold_bars: int = 5, min_dte: int = 3,
@@ -147,7 +147,7 @@ def backtest_options(frame: pd.DataFrame, hold_bars: int = 5, min_dte: int = 3,
                     credit = float(short["bid"]) - float(long["ask"])
                     max_loss = max(0.0, float(long["strike"] - short["strike"]) - credit)
                     exit_debit = float(xs["ask"]) - float(xl["bid"])
-                    gross = min(credit - exit_debit, credit)
+                    gross = max(-max_loss, min(credit - exit_debit, credit))
                     record("RANGE_DEFINED_RISK_CALL_CREDIT_SPREAD", [short, long], gross, max_loss)
         # 5) Volatility breakout: confirmed close beyond prior 20-bar range + RV expansion.
         breakout = (pd.notna(high) and spot > high) or (pd.notna(low) and spot < low)
