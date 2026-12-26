@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 
 import pandas as pd
 
@@ -7,8 +9,11 @@ from options_strategies import backtest_options, load_option_snapshots
 
 class OptionsResearchTests(unittest.TestCase):
     def test_rejects_missing_contract_fields(self):
-        with self.assertRaises(ValueError):
-            load_option_snapshots("/definitely/missing/options.csv")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "missing-fields.csv"
+            path.write_text("timestamp,underlying\\n2026-01-01T09:15:00Z,TEST\\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_option_snapshots(str(path))
 
     def test_empty_history_returns_research_only_report(self):
         rows = []
