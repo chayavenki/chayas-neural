@@ -80,7 +80,6 @@ def run_backtest(snapshots: pd.DataFrame, trades: list[dict], lot_sizes: dict[st
             leg_pnl = side * (exit_px - entry_px) * units
             pnl += leg_pnl
             costs += fee_per_lot_per_side * lots * 2
-            costs += (entry_px + exit_px) * units * slippage_bps / 10000
             legs_out.append({"contract_id": contract_id, "lots": lots, "lot_size": lot_size,
                              "entry_price": entry_px, "exit_price": exit_px,
                              "exit_method": exit_method, "gross_pnl": leg_pnl})
