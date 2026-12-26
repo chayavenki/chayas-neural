@@ -474,6 +474,16 @@ function App() {
   };
   const callOiChange = totalOiChange("call");
   const putOiChange = totalOiChange("put");
+  const totalOpenInterest = (side: "call" | "put"): number | null => {
+    const legs = chainRows.map((row) => row[side]).filter((leg): leg is NonNullable<typeof leg> => leg !== null);
+    if (legs.length === 0 || legs.some((leg) => leg.oi === null)) return null;
+    return legs.reduce((total, leg) => total + (leg.oi ?? 0), 0);
+  };
+  const callOpenInterest = totalOpenInterest("call");
+  const putOpenInterest = totalOpenInterest("put");
+  const putCallRatio = callOpenInterest !== null && putOpenInterest !== null && callOpenInterest > 0
+    ? putOpenInterest / callOpenInterest
+    : null;
   const renderOiFlow = (label: string, value: number | null, side: "call" | "put") => (
     <div className="oi-flow-stat">
       <span className="oi-flow-label"><i className={`oi-candle ${side}`} aria-hidden="true" />{label}</span>
@@ -2850,6 +2860,7 @@ function App() {
                 <div className="quote-stats">
                   {renderOiFlow("CALL OI CHANGE", callOiChange, "call")}
                   {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
+                  <div className="oi-flow-stat"><span className="oi-flow-label">PCR (PUT / CALL OI)</span><b>{putCallRatio === null ? "—" : putCallRatio.toFixed(2)}</b></div>
                 </div>
               </section>
             )}
