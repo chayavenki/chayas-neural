@@ -170,6 +170,32 @@ function dataQualityAgent(context: MarketAgentContext): AgentFinding {
   return finding(context, "data-quality", "Data quality", "Check freshness and candle availability", status, "neutral", null, detail);
 }
 
+
+function researchValidationAgent(context: MarketAgentContext): AgentFinding {
+  const snapshot = evaluateResearchValidation(context.candles);
+  const regimeLabel = snapshot.regime.replaceAll("_", " ").toLowerCase();
+  const volatilityLabel = snapshot.volatility.toLowerCase();
+  const oos = snapshot.outOfSample;
+  const oosWinRate = oos.winRate === null ? "n/a" : `${(oos.winRate * 100).toFixed(1)}%`;
+  const status: AgentFinding["status"] = snapshot.sufficientlyTested ? "ready" : "warming";
+  const detail = [
+    `Regime: ${regimeLabel}; volatility: ${volatilityLabel}; efficiency: ${snapshot.efficiencyRatio === null ? "n/a" : snapshot.efficiencyRatio.toFixed(2)}.`,
+    `EMA baseline out-of-sample: ${oos.trades} trades, ${oosWinRate} wins, ${oos.netPoints.toFixed(2)} net points, ${oos.maxDrawdownPoints.toFixed(2)} point drawdown.`,
+    `Training segment: ${snapshot.training.trades} trades / ${snapshot.training.netPoints.toFixed(2)} net points; estimated cost ${snapshot.costBpsPerSide} bps per side.`,
+    snapshot.warnings[0] ?? "Research metrics are descriptive only.",
+  ].join(" ");
+  return finding(
+    context,
+    "research-validation",
+    "Regime & walk-forward research",
+    "Classify recent regime and evaluate a next-bar EMA benchmark",
+    status,
+    "neutral",
+    null,
+    detail,
+  );
+}
+
 const marketAgents: MarketAgent[] = [
   researchValidationAgent,
   trendAgent,
