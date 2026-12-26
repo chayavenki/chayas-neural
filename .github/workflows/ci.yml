@@ -22,12 +22,20 @@ jobs:
           node-version: 22
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Type-check
         run: bun run lint
       - name: Unit tests
         run: bun run test
+      - name: Install offline research test dependencies
+        run: python -m pip install "numpy>=1.26,<3" "pandas>=2.2,<4"
+      - name: Test offline research feature causality
+        run: python -m unittest discover -s research -p "test_*.py" -v
       - name: Production build
         run: bun run build
       - name: Container build
