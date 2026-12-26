@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from features import build_features
+from features import FEATURE_COLUMNS, build_features
 
 
 class FeatureCausalityTests(unittest.TestCase):
@@ -37,7 +37,8 @@ class FeatureCausalityTests(unittest.TestCase):
 
     def test_forward_label_is_not_used_as_a_feature(self):
         result = build_features(self.candles(), horizon=3)
-        self.assertNotIn("label", result.columns[:0])
+        self.assertNotIn("label", FEATURE_COLUMNS)
+        self.assertNotIn("forward_return", FEATURE_COLUMNS)
         self.assertTrue(result["label"].isin([0.0, 1.0]).all())
         self.assertTrue(result["forward_return"].notna().all())
 
