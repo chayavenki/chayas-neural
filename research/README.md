@@ -101,3 +101,10 @@ python -m unittest discover -s research -p "test_*.py" -v
 ```
 
 No live or paper strategy consumes this surface yet. A production-grade surface needs synchronized, point-in-time option quotes, reliable expiry calendars, forward/dividend assumptions, and robust interpolation/outlier handling.
+
+
+### Historical contract master and dataset audit
+
+`options_data.py` also exposes `load_point_in_time_lot_sizes(chain, contract_master_path)`. The contract-master CSV must contain `underlying,effective_from,effective_to,lot_size`; effective dates are UTC-normalized, `effective_to` is inclusive, and a future lot-size version is never applied to an earlier observation. Missing historical coverage raises an error rather than guessing the current lot size.
+
+`data_quality_report(frame, expected_interval_seconds=300)` reports duplicate contract/timestamp rows, invalid quotes, zero-volume/open-interest rows, spread percentiles and missing timestamp intervals. It does not repair, interpolate or forward-fill the data. Run these checks before backtesting and retain the report with each research result.
