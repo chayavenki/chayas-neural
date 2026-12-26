@@ -1825,3 +1825,22 @@ html[data-theme="light"] .option-modal .chain-labels.chain-three{background:#edf
 html[data-theme="light"] .option-modal .chain-table{background:#fff;border-color:#dce4ee}
 html[data-theme="light"] .chain-option-value>b{color:#172337}
 html[data-theme="light"] .chain-option-value>small{color:#58677b}
+
+/* NSE-style paired option-chain depth table */
+.option-modal{width:min(1500px,calc(100vw - 36px));max-height:calc(100vh - 36px);overflow:auto}
+.nse-chain-scroll{width:100%;overflow:auto;margin-top:12px;border:1px solid #263545;border-radius:6px;scrollbar-width:thin}
+.nse-chain{width:100%;min-width:1320px;border-collapse:separate;border-spacing:0;font:9px "DM Mono",monospace;font-variant-numeric:tabular-nums;text-align:right}
+.nse-chain th,.nse-chain td{padding:8px 7px;border-right:1px solid #202d3b;border-bottom:1px solid #202d3b;white-space:nowrap}
+.nse-chain thead th{position:sticky;top:0;z-index:2;background:#172332;color:#9eacc0;font-size:8px;letter-spacing:.35px;text-align:center}
+.nse-chain thead .calls-band{background:#19372f;color:#77d2ad;font-size:10px}
+.nse-chain thead .puts-band{background:#40252c;color:#ef9aa4;font-size:10px}
+.nse-chain thead .strike-band{background:#26364b;color:#dce7fa;min-width:105px}
+.nse-chain tbody tr{background:#101923;color:#b9c5d3}
+.nse-chain tbody tr:nth-child(even){background:#131e2a}
+.nse-chain tbody tr:hover{background:#1b2a3a}
+.nse-chain tbody tr.atm{background:#25364c;box-shadow:inset 0 1px #6685b5,inset 0 -1px #6685b5}
+.nse-chain .strike-cell{text-align:center;color:#f0d08c;font-size:10px;background:#1a2634}
+.nse-chain .ltp-cell{font-weight:700;color:#e7edf6}
+.nse-chain td:nth-child(5),.nse-chain td:nth-child(16){color:#e4edf9;font-weight:700}
+.nse-chain td:nth-child(4),.nse-chain td:nth-child(15){color:#aebbd0}
+@media(max-width:700px){.option-modal{padding:12px;width:calc(100vw - 16px);max-height:calc(100vh - 16px)}.nse-chain{min-width:1250px}}
