@@ -144,16 +144,23 @@ function modelAgent(context: MarketAgentContext): AgentFinding {
   }
   const spread = Math.abs(neural - logistic);
   const average = (neural + logistic) / 2;
-  const bias = spread > 0.2
+  const regime = evaluateResearchValidation(context.candles);
+  const counterTrend = (regime.regime === "TRENDING_UP" && average < 0.5)
+    || (regime.regime === "TRENDING_DOWN" && average > 0.5);
+  const threshold = regime.volatility === "HIGH" && regime.regime === "RANGING" ? 0.65
+    : regime.volatility === "HIGH" || regime.regime === "RANGING" ? 0.60 : 0.55;
+  const bias = spread > 0.2 || counterTrend
     ? "neutral"
-    : average >= 0.55
+    : average >= threshold
       ? "bullish"
-      : average <= 0.45
+      : average <= 1 - threshold
         ? "bearish"
         : "neutral";
   const detail = spread > 0.2
     ? `Models disagree (${(neural * 100).toFixed(1)}% neural, ${(logistic * 100).toFixed(1)}% logistic).`
-    : `Neural ${(neural * 100).toFixed(1)}%; logistic ${(logistic * 100).toFixed(1)}% for the experimental five-second horizon.`;
+    : counterTrend
+      ? `Model direction conflicts with ${regime.regime.toLowerCase().replace("_", " ")} regime; directional vote withheld.`
+      : `Neural ${(neural * 100).toFixed(1)}%; logistic ${(logistic * 100).toFixed(1)}%; ${regime.regime.toLowerCase().replace("_", " ")} / ${regime.volatility.toLowerCase()} regime threshold ${Math.round(threshold * 100)}%.`;
   return finding(context, "model", "Model ensemble", "Compare online neural and logistic models", "ready", bias, Math.min(0.5, Math.abs(average - 0.5)), detail);
 }
 
