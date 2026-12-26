@@ -2654,6 +2654,7 @@ function App() {
             </button>
             <button className="connect-button" onClick={() => setShowConnect(true)}>{status.upstoxConnected ? "Upstox Account" : "Connect Upstox"} <span>↗</span></button>
           </div>
+          <span className="mobile-market-status"><i />{displayMarketSession.isLive ? liveBadge : displayMarketSession.statusLabel}</span>
         </header>
 
         <section className={`live-algo-top-bar ${liveAlgoExpanded ? "is-expanded" : ""}`} aria-label="Connect to Live Algo">
