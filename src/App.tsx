@@ -282,8 +282,8 @@ function App() {
   const [selectedCommodityFutureAnalysis, setSelectedCommodityFutureAnalysis] = useState<AgentAnalysis | null>(null);
   const [, setHistoryLoading] = useState(false);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>("disconnected");
-  const [portfolioFeedStatus, setPortfolioFeedStatus] = useState<FeedStatus>("disconnected");
-  const [lastPortfolioUpdate, setLastPortfolioUpdate] = useState<PortfolioUpdate | null>(null);
+  const [, setPortfolioFeedStatus] = useState<FeedStatus>("disconnected");
+  const [, setLastPortfolioUpdate] = useState<PortfolioUpdate | null>(null);
   const [showChain, setShowChain] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -2702,19 +2702,6 @@ function App() {
                 >
                   {status.upstoxConnected ? "Upstox Account" : "Connect Upstox"} <span>→</span>
                 </button>
-              </div>
-
-              <div className="live-algo-step-divider" aria-hidden="true" />
-              <div className="live-algo-step-info live-algo-portfolio-status" role="status" aria-live="polite">
-                <span className="live-algo-step-num">↗</span>
-                <div>
-                  <b>Upstox order &amp; portfolio push: {status.upstoxConnected ? portfolioFeedStatus : "disconnected"}</b>
-                  <small>
-                    {lastPortfolioUpdate
-                      ? `Latest: ${lastPortfolioUpdate.update_type ?? "update"} · ${lastPortfolioUpdate.trading_symbol ?? lastPortfolioUpdate.order_id ?? "Upstox"} · ${lastPortfolioUpdate.status ?? "received"}`
-                      : "Order, position and holding updates arrive over Upstox Portfolio Stream Feed."}
-                  </small>
-                </div>
               </div>
 
               <div className="live-algo-step-divider" aria-hidden="true" />
