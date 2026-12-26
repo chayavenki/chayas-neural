@@ -1928,3 +1928,28 @@ html[data-theme="light"] .chain-option-value>small{color:#58677b}
  .nse-chain{min-width:1080px}
  .nse-chain th,.nse-chain td{padding:4px 3px}
 }
+
+
+/* Mobile Chrome: keep account controls visible and prevent the header from wrapping awkwardly. */
+@media (max-width: 760px) {
+  .topbar { min-width: 0; width: 100%; box-sizing: border-box; }
+  .top-actions { min-width: 0; }
+  .profile-topbar-btn { min-width: 0; max-width: min(42vw, 190px); }
+  .profile-topbar-meta { min-width: 0; overflow: hidden; }
+  .profile-topbar-meta b { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .header-nav { min-width: 0; max-width: 100%; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  .header-nav .nav-button { flex: 0 0 auto; }
+}
+@media (max-width: 480px) {
+  .topbar { overflow: visible; }
+  .top-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 5px; }
+  .top-actions .theme-toggle { flex: 0 0 32px; width: 32px; min-width: 32px; padding: 0; justify-content: center; }
+  .top-actions .theme-toggle span:not(:first-child) { display: none; }
+  .top-actions .feed-pill { flex: 0 0 26px; width: 26px; min-width: 26px; justify-content: center; overflow: hidden; font-size: 0; padding: 7px 5px; }
+  .top-actions .feed-pill i { flex: 0 0 6px; }
+  .top-actions .profile-topbar-btn { flex: 0 1 38px; width: 38px; min-width: 38px; max-width: 38px; margin-left: auto; justify-content: center; padding: 4px; }
+  .top-actions .profile-topbar-meta { display: none; }
+  .top-actions .connect-button { flex: 0 0 auto; white-space: nowrap; font-size: 8px; padding: 8px 7px; }
+  .header-nav { box-sizing: border-box; overflow-x: auto; overflow-y: hidden; width: calc(100% + 20px); max-width: calc(100% + 20px); scroll-snap-type: x proximity; }
+  .header-nav .nav-button { scroll-snap-align: start; }
+}
