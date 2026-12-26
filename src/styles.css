@@ -1854,3 +1854,26 @@ html[data-theme="light"] .chain-option-value>small{color:#58677b}
 .oi-candle:after{content:"";position:absolute;left:1px;top:3px;width:6px;height:7px;border:1px solid currentColor;background:currentColor}
 .oi-candle.call{color:#45c596}.oi-candle.put{color:#e87986}
 @media(max-width:900px){.instrument-summary{flex-wrap:wrap;gap:14px}.quote-stats{margin-left:0;flex-wrap:wrap;gap:14px 18px}}
+
+
+/* Compact stock-underlying selector tiles */
+.underlying-selector{padding:10px 12px}
+.underlying-chip-list{gap:6px;max-height:140px}
+.underlying-chip{
+  flex:0 1 158px;
+  min-width:0;
+  max-width:180px;
+  padding:6px 8px;
+  gap:6px;
+  border-radius:6px;
+}
+.underlying-chip b{font-size:10px;line-height:1.15}
+.underlying-chip small{font-size:7px;line-height:1.15}
+.underlying-chip-market{gap:2px}
+.underlying-chip-market strong{font-size:9px}
+.underlying-chip .market-sparkline{width:42px;height:12px;margin:0}
+@media(max-width:700px){
+  .underlying-chip-list{max-height:125px;gap:5px}
+  .underlying-chip{flex:1 1 135px;max-width:none;padding:6px 7px}
+  .underlying-chip .market-sparkline{width:34px;height:10px}
+}
