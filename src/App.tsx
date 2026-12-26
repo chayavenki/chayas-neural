@@ -2872,7 +2872,10 @@ function App() {
               <section className="panel commodity-futures-panel" aria-label="MCX next-expiry futures prices">
                 <div className="panel-head"><div><h3>MCX Futures · Next Expiry</h3><span className="panel-subtitle">Live futures prices · automatically rolls to the next unexpired futures contract</span></div><span className="position-count">UPSTOX MARKET DATA</span></div>
                 <div className="commodity-futures-grid">
-                  {commodityFutures.map((contract) => {
+                  {commodityFutures.filter((contract) => {
+                    const product = (contract.underlyingSymbol || contract.symbol || contract.name || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+                    return ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM", "COPPER"].some((allowed) => product === allowed || product.startsWith(allowed));
+                  }).map((contract) => {
                     const symbol = (contract.underlyingSymbol || contract.symbol || contract.name || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
                     const label = contract.name || contract.underlyingSymbol || contract.symbol;
                     const liveQuote = commodityFutureQuotes[contract.instrumentKey] ?? null;
@@ -2894,7 +2897,7 @@ function App() {
                         setSelectedUnderlyingKey(matchingUnderlying?.instrumentKey ?? "");
                       }}
                     >
-                      <div className="commodity-future-title"><b>{label}</b><span>FUT · {contract.expiry ?? "—"}</span></div>
+                      <div className="commodity-future-title"><b>{label}</b><span>FUT {contract.expiry ?? "—"} · OPT {matchingUnderlying?.expiry ?? "—"}</span></div>
                       <strong>{fresh ? fmtInr(liveQuote?.lastPrice) : commodityFuturesLoading ? "Loading…" : "Not available"}</strong>
                       <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : "Waiting for live quote"}</small><MiniSparkline values={quoteTrails[contract.instrumentKey] ?? []} />
                     </button>;
