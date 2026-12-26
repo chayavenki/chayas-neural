@@ -2111,9 +2111,10 @@ function App() {
             if (research.volatility === "HIGH") {
               const neural = liveModel?.neuralUpProbability;
               const logistic = liveModel?.logisticUpProbability;
-              const strongAgreement = liveModel && liveModel.labeledSamples >= 100
-                && neural !== null && logistic !== null && Math.abs(neural - logistic) <= 0.15
-                && (side === "LONG" ? neural >= 0.60 && logistic >= 0.60 : neural <= 0.40 && logistic <= 0.40);
+              const strongAgreement = Boolean(liveModel && liveModel.labeledSamples >= 100
+                && typeof neural === "number" && typeof logistic === "number"
+                && Math.abs(neural - logistic) <= 0.15
+                && (side === "LONG" ? neural >= 0.60 && logistic >= 0.60 : neural <= 0.40 && logistic <= 0.40));
               if (!strongAgreement) continue;
             }
 
