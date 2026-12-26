@@ -1965,3 +1965,27 @@ html[data-theme="light"] .chain-option-value>small{color:#58677b}
   .top-actions .feed-pill{display:none}
   .header-nav{order:4}
 }
+
+
+/* Mobile option-chain workspace: keep the full paired CE/PE data readable and scrollable. */
+.option-oi-summary{align-items:center}
+.option-oi-chain-action{flex:0 0 auto;white-space:nowrap}
+.nse-chain-scroll{max-width:100%;overflow-x:auto;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-x pan-y}
+.nse-chain .strike-band,.nse-chain .strike-cell{position:sticky;left:0;z-index:3}
+.nse-chain .strike-band{z-index:5}
+@media(max-width:700px){
+  .option-modal{box-sizing:border-box;width:calc(100vw - 12px);max-height:calc(100dvh - 12px);min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:7px;padding:8px}
+  .option-modal .modal-head{flex:0 0 auto;gap:8px}
+  .option-modal .modal-head>div{min-width:0}
+  .option-modal .modal-head h2{font-size:13px;overflow-wrap:anywhere}
+  .option-modal .chain-controls{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:7px 12px}
+  .option-modal .chain-controls label{display:flex;align-items:center;gap:5px}
+  .option-modal .chain-controls select{max-width:120px;min-width:0}
+  .option-modal .nse-chain-scroll{flex:1 1 auto;min-height:180px;max-height:none;width:100%;overflow:auto;scrollbar-width:thin}
+  .option-modal .nse-chain{width:max-content;min-width:1180px;table-layout:auto}
+  .option-modal .nse-chain th,.option-modal .nse-chain td{padding:6px 5px;font-size:8px}
+  .option-modal .nse-chain thead th{font-size:7px}
+  .option-modal .modal-foot{flex:0 0 auto;line-height:1.4}
+  .option-oi-summary{align-items:flex-start}
+  .option-oi-chain-action{min-height:34px;padding:7px 9px;font-size:9px}
+}
