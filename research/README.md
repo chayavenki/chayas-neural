@@ -88,3 +88,16 @@ risk = portfolio_risk(open_positions, confidence=0.95)
 ```
 
 The lot-size mapping must be sourced from a point-in-time contract master for each historical date; the example value is illustrative only. Fee parameters must include broker/exchange/tax treatment appropriate to the period. The current research package intentionally does not download data, infer lot sizes, connect to Upstox, submit orders, or provide broker margin. No result is eligible for Quantum Core or paper strategy selection until independent walk-forward validation on real, point-in-time NSE/MCX contract data demonstrates improvement after full costs.
+
+
+### Volatility surface and variance-risk-premium research
+
+`volatility_surface.py` derives expiry-level ATM IV, 25-delta put/call skew, term structure, trailing annualised realised volatility and IV-minus-RV. It expects annualised decimal IV and delta in the conventional signed form (put negative, call positive). The annualisation factor must match the source bar interval; the default `252 * 75` is only an illustrative NSE 5-minute-session assumption. Realised volatility uses only returns known at or before each snapshot. Thin or stale chains can still distort the surface, so apply a minimum quote-count/liquidity policy and inspect the output before use.
+
+Run its tests with:
+
+```bash
+python -m unittest discover -s research -p "test_*.py" -v
+```
+
+No live or paper strategy consumes this surface yet. A production-grade surface needs synchronized, point-in-time option quotes, reliable expiry calendars, forward/dividend assumptions, and robust interpolation/outlier handling.
