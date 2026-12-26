@@ -2397,3 +2397,14 @@ html[data-theme="light"] .pnl-trend-trade-row b{color:#172337}
  .option-modal .nse-chain .strike-band,.option-modal .nse-chain .strike-cell{width:80px;min-width:80px;max-width:80px}
  .option-modal .option-chain-close{position:sticky;top:0;z-index:20;flex:0 0 40px;width:40px;min-width:40px;height:40px;min-height:40px;padding:0}
 }
+
+
+/* Final narrow strike column: four compact metric columns plus a 52px strike. */
+.option-modal .nse-chain{width:380px;min-width:380px;table-layout:fixed}
+.option-modal .nse-chain th,.option-modal .nse-chain td{width:82px;min-width:82px;max-width:82px}
+.option-modal .nse-chain .strike-band,.option-modal .nse-chain .strike-cell{width:52px;min-width:52px;max-width:52px;padding-left:1px;padding-right:1px;font-size:8px}
+@media(max-width:700px){
+  .option-modal .nse-chain{width:380px;min-width:380px}
+  .option-modal .nse-chain th,.option-modal .nse-chain td{width:82px;min-width:82px;max-width:82px;padding-left:3px;padding-right:3px;font-size:8px}
+  .option-modal .nse-chain .strike-band,.option-modal .nse-chain .strike-cell{width:52px;min-width:52px;max-width:52px;padding-left:1px;padding-right:1px}
+}
