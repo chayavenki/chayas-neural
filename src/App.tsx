@@ -2944,7 +2944,7 @@ function App() {
 
 
 
-            {page !== "equity" && activeChainInstrument && (
+            {page !== "equity" && activeChainInstrument && (currentGroup !== "commodity" || Boolean(selectedCommodityFutureKey)) && (
               <section className="instrument-summary option-oi-summary" aria-label="Selected underlying option open-interest change">
                 <div className="instrument-title">
                   <div className="symbol-badge">{activeChainInstrument?.symbol?.slice(0, 2) ?? "—"}</div>
