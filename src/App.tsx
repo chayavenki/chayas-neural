@@ -2861,7 +2861,6 @@ function App() {
                   {renderOiFlow("CALL OI CHANGE", callOiChange, "call")}
                   {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
                   <div className="oi-flow-stat"><span className="oi-flow-label">PCR (PUT / CALL OI)</span><b>{putCallRatio === null ? "—" : putCallRatio.toFixed(2)}</b></div>
-                  <div className="oi-flow-stat"><span className="oi-flow-label">PCR (PUT / CALL OI)</span><b>{putCallRatio === null ? "—" : putCallRatio.toFixed(2)}</b></div>
                 </div>
               </section>
             )}
