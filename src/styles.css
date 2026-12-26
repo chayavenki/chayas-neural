@@ -1953,3 +1953,15 @@ html[data-theme="light"] .chain-option-value>small{color:#58677b}
   .header-nav { box-sizing: border-box; overflow-x: auto; overflow-y: hidden; width: calc(100% + 20px); max-width: calc(100% + 20px); scroll-snap-type: x proximity; }
   .header-nav .nav-button { scroll-snap-align: start; }
 }
+
+
+/* Keep the full brand and exchange-session label visible in narrow mobile Chrome headers. */
+.mobile-market-status{display:none}
+@media(max-width:760px){
+  .topbar-brand>div:last-child{display:block!important}
+  .mobile-market-status{order:2;display:flex;align-items:center;gap:7px;flex:0 0 100%;min-width:0;padding:6px 9px;border:1px solid var(--stroke);border-radius:5px;background:var(--panel);color:var(--muted);font-size:9px;font-weight:700;letter-spacing:.45px;line-height:1.35;white-space:normal}
+  .mobile-market-status i{display:block;flex:0 0 6px;width:6px;height:6px;border-radius:50%;background:#d3a454}
+  .top-actions{order:3}
+  .top-actions .feed-pill{display:none}
+  .header-nav{order:4}
+}
