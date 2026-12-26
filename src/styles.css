@@ -208,7 +208,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .admin-shortcut b,.admin-shortcut small{display:block}
 .admin-shortcut b{font:700 12px Manrope,sans-serif;color:#e4eaf2}
 .admin-shortcut small{margin-top:4px;font-size:9px;color:#8290a2}
-@media(max-width:750px){.admin-code-form{grid-template-columns:1fr 1fr}.admin-code-form .secondary-button{grid-column:1/-1}.admin-shortcut{flex-direction:column;align-items:flex-start}}
+@media(max-width:750px){.admin-code-form{grid-template-columns:1fr 1fr}.admin-code-form .secondary-button{grid-column:1/-1}.admin-shortcut{flex-direction:row;align-items:center;justify-content:space-between;gap:10px}.admin-shortcut>div{min-width:0;flex:1}.admin-shortcut>.primary-button{flex:none;white-space:nowrap;padding:9px 10px;font-size:8px}.admin-shortcut>.primary-button span{padding-left:5px}}
 .algo-toggles{display:grid;gap:10px;margin:12px 0 8px}
 .algo-toggles .toggle-control{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid #243242;border-radius:6px;background:#0e151e}
 .algo-toggles .toggle-control b,.algo-toggles .toggle-control small{display:block}
