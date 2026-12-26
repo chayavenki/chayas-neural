@@ -26,7 +26,7 @@ class VolatilitySurfaceTests(unittest.TestCase):
                     })
         frame = pd.DataFrame(rows)
         result = build_volatility_surface(frame, rv_lookback=20, bars_per_year=252 * 75)
-        self.assertEqual(len(result), 10)
+        self.assertEqual(len(result), 50)
         last = result[result["timestamp"].eq(times[-1])].sort_values("dte")
         self.assertAlmostEqual(last.iloc[0]["put_call_25d_skew"], 0.06)
         self.assertGreater(last.iloc[1]["atm_iv"], last.iloc[0]["atm_iv"])
