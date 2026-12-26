@@ -24,6 +24,14 @@ class PricingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             implied_volatility(150, 100, 100, 1, 0.05, "CE")
 
+    def test_zero_volatility_uses_discounted_forward_intrinsic(self):
+        result = black_scholes(100, 100, 1, 0.10, 0.0, "CE")
+        self.assertAlmostEqual(result["price"], 100 - 100 * 2.718281828459045 ** -0.10, places=5)
+
+    def test_iv_solver_rejects_invalid_bounds(self):
+        with self.assertRaises(ValueError):
+            implied_volatility(10, 100, 100, 1, 0.05, "CE", lower=0.0)
+
 
 class DataTests(unittest.TestCase):
     def test_canonical_contract_id_and_validation(self):
@@ -92,8 +100,28 @@ class BacktesterTests(unittest.TestCase):
             "entry_time": t0, "exit_time": t1,
             "legs": [{"contract_id": "NIFTY|2026-01-02|100|CE", "side": 1, "lots": 1}],
         }], {"NIFTY": 50})
-        self.assertEqual(result["trades"][0]["legs"][0]["exit_method"], "expiry_intrinsic")
+        self.assertEqual(result["trades"][0]["legs"][0]["exit_method"], "expiry_intrinsic_at_expiry")
         self.assertEqual(result["trades"][0]["net_pnl"], 100)
+
+    def test_expiry_settlement_rejects_later_spot_as_lookahead(self):
+        t0 = pd.Timestamp("2026-01-01T09:15:00Z")
+        expiry = pd.Timestamp("2026-01-02T09:15:00Z")
+        later = pd.Timestamp("2026-01-02T09:20:00Z")
+        rows = [{
+            "timestamp": t0, "contract_id": "C1", "underlying": "NIFTY",
+            "expiry": expiry, "strike": 100, "option_type": "CE",
+            "bid": 2, "ask": 3, "underlying_close": 100,
+        }, {
+            "timestamp": later, "contract_id": "OTHER", "underlying": "NIFTY",
+            "expiry": pd.Timestamp("2026-02-01T09:15:00Z"), "strike": 100,
+            "option_type": "CE", "bid": 4, "ask": 5, "underlying_close": 120,
+        }]
+        result = run_backtest(pd.DataFrame(rows), [{
+            "entry_time": t0, "exit_time": later,
+            "legs": [{"contract_id": "C1", "side": 1, "lots": 1}],
+        }], {"NIFTY": 50})
+        self.assertEqual(result["summary"]["rejected"], 1)
+        self.assertEqual(result["rejected"][0]["reason"], "missing_exact_expiry_settlement_spot")
 
     def test_missing_exit_is_rejected_not_forward_filled(self):
         t0 = pd.Timestamp("2026-01-01T09:15:00Z")
@@ -118,8 +146,9 @@ class StrategyTemplateTests(unittest.TestCase):
         self.assertEqual(condor["max_loss_per_unit"], 2)
 
     def test_butterfly_and_calendar_templates(self):
-        butterfly = call_butterfly(90, 100, 110, 4)
+        butterfly = call_butterfly(90, 100, 115, 4)
         self.assertEqual(butterfly["max_loss_per_unit"], 4)
+        self.assertEqual(butterfly["max_profit_per_unit"], 6)
         calendar = calendar_spread(100, "2026-01-15", "2026-02-15", 5)
         self.assertIsNone(calendar["max_profit_per_unit"])
 
