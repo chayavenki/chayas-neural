@@ -2644,6 +2644,7 @@ function App() {
           </nav>
           <div className="top-actions">
             <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`} title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}><span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span><span>{theme === "light" ? "Dark" : "Light"} mode</span></button>
+            <span className="mobile-market-status"><i />{displayMarketSession.isLive ? liveBadge : displayMarketSession.statusLabel}</span>
             <span className={`feed-pill ${displayMarketSession.isLive && feedStatus === "connected" ? "feed-live" : ""}`}><i /> {displayMarketSession.isLive ? liveBadge : displayMarketSession.statusLabel}</span>
             <span className="market-time">{marketSession.istTimeLabel}</span>
             <button type="button" className="profile-topbar-btn" onClick={() => setShowProfile(true)} aria-label="Open user profile">
@@ -2654,7 +2655,6 @@ function App() {
             </button>
             <button className="connect-button" onClick={() => setShowConnect(true)}>{status.upstoxConnected ? "Upstox Account" : "Connect Upstox"} <span>↗</span></button>
           </div>
-          <span className="mobile-market-status"><i />{displayMarketSession.isLive ? liveBadge : displayMarketSession.statusLabel}</span>
         </header>
 
         <section className={`live-algo-top-bar ${liveAlgoExpanded ? "is-expanded" : ""}`} aria-label="Connect to Live Algo">
