@@ -1,5 +1,6 @@
 import type { Candle, Quote } from "../market";
 import type { LiveTickModelSnapshot } from "../models/liveTickModels";
+import { evaluateResearchValidation } from "./researchValidation.ts";
 
 export type MarketBias = "bullish" | "bearish" | "neutral";
 
@@ -170,6 +171,7 @@ function dataQualityAgent(context: MarketAgentContext): AgentFinding {
 }
 
 const marketAgents: MarketAgent[] = [
+  researchValidationAgent,
   trendAgent,
   structureAgent,
   openInterestAgent,
