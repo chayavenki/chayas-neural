@@ -9,6 +9,7 @@ import { gunzipSync } from "node:zlib";
 import protobuf from "protobufjs";
 import WebSocket, { WebSocketServer } from "ws";
 import { createMarketStreamManager } from "./marketStreams.js";
+import { buildAtmOptionChainSubscriptions, MAX_FULL_FEED_KEYS } from "./optionChainUniverse.js";
 import { createPortfolioStreamManager } from "./portfolioStreams.js";
 import { runUpstoxCandleRequest } from "./upstoxCandleQueue.js";
 import { buildHybridBaselineForecast } from "./hybridMlEngine.js";
@@ -3301,6 +3302,8 @@ webSocketServer.on("connection", (socket, request) => {
     pollTimer: null,
     polling: false,
     mode: token ? "upstox" : "public",
+    token,
+    optionChainKeys: new Set(),
   };
   const sessionExpiryTimer = setTimeout(
     () => socket.close(1008, "Account session expired"),
@@ -3355,7 +3358,56 @@ webSocketServer.on("connection", (socket, request) => {
   socket.on("message", async (message) => {
     try {
       const requestMessage = JSON.parse(message.toString("utf8"));
-      if (requestMessage.type === "subscribe") {
+      if (requestMessage.type === "subscribe_option_chain") {
+        if (client.mode !== "upstox" || !client.token) {
+          throw new Error("Connect your own Upstox account to stream the option chain.");
+        }
+        const master = await fetchInstrumentMaster();
+        const eligible = master.filter((item) => item.segment === "NSE_FO"
+          && ["CE", "PE"].includes(String(item.instrument_type ?? "").toUpperCase())
+          && item.underlying_key);
+        const underlyingKeys = [...new Set(eligible.map((item) => item.underlying_key))];
+        const spots = new Map();
+        for (let offset = 0; offset < underlyingKeys.length; offset += 500) {
+          const batch = underlyingKeys.slice(offset, offset + 500);
+          const query = new URLSearchParams({ instrument_key: batch.join(",") });
+          const result = await upstoxJson(`/v3/market-quote/ltp?${query}`, client.token);
+          const requested = new Map(batch.map((key) => [normalizeUpstoxInstrumentKey(key), key]));
+          for (const [responseKey, quote] of Object.entries(result?.data ?? {})) {
+            const matched = matchRequestedInstrumentKey(requested, responseKey, quote);
+            const price = Number(quote?.last_price);
+            if (matched && Number.isFinite(price) && price > 0) spots.set(matched, price);
+          }
+        }
+        const selected = buildAtmOptionChainSubscriptions(master, spots, {
+          now: Date.now(),
+          strikesEachSide: 1,
+          maxKeys: MAX_FULL_FEED_KEYS,
+        });
+        if (selected.instrumentKeys.length === 0) {
+          throw new Error("No active NSE F&O contracts have a valid live underlying quote. Check the Upstox connection and market session.");
+        }
+        const combined = [...new Set([...client.keys, ...selected.instrumentKeys])];
+        if (combined.length > MAX_FULL_FEED_KEYS) {
+          throw new Error(`Existing subscriptions plus ATM option chain need ${combined.length} keys; the Upstox Full-feed combined limit is ${MAX_FULL_FEED_KEYS}. Unsubscribe other instruments first.`);
+        }
+        const valid = await validateClientKeys(combined);
+        marketStreamManager.setSubscriptions(client, valid);
+        client.optionChainKeys = new Set(selected.instrumentKeys);
+        sendToClient(socket, {
+          type: "option_chain_subscribed",
+          policy: "ATM",
+          mode: "full",
+          underlyingCount: selected.underlyingCount,
+          contractCount: selected.instrumentKeys.length,
+          skippedUnderlyingCount: selected.skippedUnderlyingCount,
+          strikesEachSide: 1,
+          expiries: selected.expiries,
+          keys: selected.instrumentKeys,
+          receivedAt: Date.now(),
+          tradingEnabled: false,
+        });
+      } else if (requestMessage.type === "subscribe") {
         const keys = await validateClientKeys(requestMessage.keys);
         if (client.mode === "upstox") {
           marketStreamManager.setSubscriptions(client, keys);

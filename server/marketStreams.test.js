@@ -48,7 +48,7 @@ class FakeClientSocket {
   }
 }
 
-function createManager() {
+function createManager(maxInstrumentKeys = 1500) {
   FakeUpstreamSocket.instances = [];
   return createMarketStreamManager({
     WebSocket: FakeUpstreamSocket,
@@ -59,6 +59,7 @@ function createManager() {
       return JSON.parse(data.toString());
     },
     logger: { error() {} },
+    maxInstrumentKeys,
   });
 }
 
@@ -126,5 +127,19 @@ test("tabs for the same user share one stream and separate subscription sets", (
   assert.deepEqual(Object.keys(firstTab.socket.messages.find((message) => message.type === "feed").feeds), ["NSE_INDEX|Nifty 50"]);
   assert.deepEqual(Object.keys(secondTab.socket.messages.find((message) => message.type === "feed").feeds), ["NSE_INDEX|Nifty Bank"]);
 
+  manager.stopAll();
+});
+
+test("enforces the combined subscription cap across tabs for one user without replacing prior keys", () => {
+  const manager = createManager(2);
+  const firstTab = { uid: "user-cap", socket: new FakeClientSocket(), keys: new Set() };
+  const secondTab = { uid: "user-cap", socket: new FakeClientSocket(), keys: new Set() };
+  manager.attach(firstTab, "same-user-token");
+  manager.attach(secondTab, "same-user-token");
+  manager.setSubscriptions(firstTab, ["NSE_FO|1"]);
+  manager.setSubscriptions(secondTab, ["NSE_FO|2"]);
+  assert.throws(() => manager.setSubscriptions(firstTab, ["NSE_FO|1", "NSE_FO|3"]), /combined.*limit/i);
+  assert.deepEqual([...firstTab.keys], ["NSE_FO|1"]);
+  assert.deepEqual([...secondTab.keys], ["NSE_FO|2"]);
   manager.stopAll();
 });

@@ -10,6 +10,7 @@ export function createMarketStreamManager({
   decodeMessage,
   logger = console,
   idleTimeoutMs = 30_000,
+  maxInstrumentKeys = 1500,
 }) {
   const streams = new Map();
 
@@ -141,7 +142,13 @@ export function createMarketStreamManager({
   function setSubscriptions(client, keys) {
     const stream = client.stream;
     if (!stream || !isCurrent(stream)) throw new Error("Upstox market stream is no longer available.");
-    client.keys = new Set(keys);
+    const nextClientKeys = new Set(keys);
+    const nextUnion = new Set([...stream.clients].filter((item) => item !== client).flatMap((item) => [...item.keys]));
+    for (const key of nextClientKeys) nextUnion.add(key);
+    if (nextUnion.size > maxInstrumentKeys) {
+      throw new RangeError(`Combined Upstox Full-feed subscription exceeds the ${maxInstrumentKeys}-instrument limit.`);
+    }
+    client.keys = nextClientKeys;
     reconcile(stream);
   }
 
