@@ -406,17 +406,11 @@ function App() {
   );
   const displayMarketSession = currentGroup === "commodity" ? commodityMarketSession : marketSession;
   const selectedCommodityFuture = useMemo(
-    () => commodityFutures.find((item) => item.instrumentKey === selectedCommodityFutureKey) ?? commodityFutures[0] ?? null,
+    () => commodityFutures.find((item) => item.instrumentKey === selectedCommodityFutureKey) ?? null,
     [commodityFutures, selectedCommodityFutureKey],
   );
-  useEffect(() => {
-    if (!selectedCommodityFuture) return;
-    if (selectedCommodityFuture.instrumentKey !== selectedCommodityFutureKey) {
-      setSelectedCommodityFutureKey(selectedCommodityFuture.instrumentKey);
-    }
-  }, [selectedCommodityFuture, selectedCommodityFutureKey]);
   const activeInstrument = useMemo(
-    () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? activeInstruments[0] ?? null,
+    () => activeInstruments.find((item) => item.instrumentKey === selectedKey) ?? null,
     [activeInstruments, selectedKey],
   );
   const activeUnderlyingOptions = useMemo(() => {
@@ -442,7 +436,6 @@ function App() {
     ? activeInstrument
     : (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)
       .find((item) => item.instrumentKey === selectedUnderlyingKey)
-      ?? (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)[0]
       ?? null;
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
@@ -1207,14 +1200,12 @@ function App() {
           const safeInstruments = Array.isArray(instruments) ? instruments : [];
           setGroupInstruments((current) => ({ ...current, [currentGroup]: safeInstruments }));
           setPageError("");
-          if (safeInstruments.length > 0 && !safeInstruments.some((item) => item.instrumentKey === selectedKey)) {
-            setSelectedKey(safeInstruments[0].instrumentKey);
+          if (selectedKey && !safeInstruments.some((item) => item.instrumentKey === selectedKey)) {
+            setSelectedKey("");
           }
           if (currentGroup !== "equity") {
             const underlyingKeys = new Set(safeInstruments.map((item) => item.underlyingKey).filter((key): key is string => Boolean(key)));
-            setSelectedUnderlyingKey((currentKey) => underlyingKeys.has(currentKey)
-              ? currentKey
-              : safeInstruments.find((item) => item.underlyingKey)?.underlyingKey ?? "");
+            setSelectedUnderlyingKey((currentKey) => underlyingKeys.has(currentKey) ? currentKey : "");
           }
         })
         .catch((error: unknown) => {
@@ -2828,7 +2819,7 @@ function App() {
               </section>
             )}
 
-            {page === "equity" && (
+            {page === "equity" && activeInstrument && (
             <section className="instrument-summary">
               <div className="instrument-title">
                 <div className="symbol-badge">{activeInstrument?.symbol?.slice(0, 2) ?? "—"}</div>
@@ -2852,7 +2843,7 @@ function App() {
             </section>
             )}
 
-            {page !== "equity" && (
+            {page !== "equity" && activeChainInstrument && (
               <section className="instrument-summary option-oi-summary" aria-label="Selected underlying option open-interest change">
                 <div className="instrument-title">
                   <div className="symbol-badge">{activeChainInstrument?.symbol?.slice(0, 2) ?? "—"}</div>
