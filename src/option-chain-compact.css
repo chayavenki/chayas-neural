@@ -13,10 +13,19 @@
 .nse-chain-mobile { display: none; }
 @media (max-width: 700px) {
   .nse-chain-desktop { display: none; }
-  .nse-chain-mobile {
+  .option-modal .option-analysis-panel { display: none; }
+  .option-modal .nse-chain-mobile {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     gap: 8px;
-    margin-top: 12px;
+    width: 100%;
+    min-width: 0;
+    margin-top: 6px;
+    padding: 0 1px 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
   .nse-mobile-strike {
     overflow: hidden;
@@ -60,6 +69,7 @@
   .nse-mobile-legs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    min-width: 0;
   }
   .nse-mobile-leg {
     min-width: 0;
@@ -88,7 +98,8 @@
   .nse-mobile-metrics {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px 5px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 6px;
     margin-top: 9px;
   }
   .nse-mobile-metrics span {
@@ -111,4 +122,42 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
+
+
+/* Mobile option chain: compact, readable two-sided cards instead of a wide
+   21-column table. The CALL and PUT panels stay side by side at all phone sizes. */
+@media (max-width: 700px) {
+  .option-modal .chain-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 7px 0;
+    font-size: 10px;
+  }
+  .option-modal .chain-controls label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .option-modal .chain-controls select {
+    max-width: 116px;
+    min-width: 0;
+    height: 30px;
+    font-size: 10px;
+  }
+  .option-modal .nse-chain-mobile { flex: 1 1 auto; min-height: 0; }
+  .option-modal .nse-mobile-strike { width: 100%; }
+  .option-modal .nse-mobile-strike-heading { justify-content: center; min-height: 32px; }
+  .option-modal .nse-mobile-leg { padding: 8px 9px; }
+  .option-modal .nse-mobile-ltp { font-size: 14px; }
+  .option-modal .nse-mobile-metrics b { font-size: 10px; }
+  .option-modal .modal-foot { font-size: 8px; }
+}
+@media (max-width: 360px) {
+  .option-modal .nse-mobile-leg { padding: 7px 6px; }
+  .option-modal .nse-mobile-metrics { gap: 7px 4px; }
+  .option-modal .nse-mobile-metrics small { font-size: 6px; }
+  .option-modal .nse-mobile-metrics b { font-size: 9px; }
 }
