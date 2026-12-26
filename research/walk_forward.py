@@ -73,14 +73,16 @@ def walk_forward_instrument(frame, model_factory, train_size, test_size, horizon
         model = model_factory()
         model.fit(train[FEATURE_COLUMNS], train["label"].astype(int))
         probability = model.predict_proba(test[FEATURE_COLUMNS])[:, 1]
-        metrics = evaluate_predictions(
-            test["label"].astype(int).to_numpy(), probability,
-            test["forward_return"].to_numpy(), cost_bps,
-        )
+        y_test = test["label"].astype(int).to_numpy()
+        forward = test["forward_return"].to_numpy()
+        metrics = evaluate_predictions(y_test, probability, forward, cost_bps)
+        baseline_probability = np.full(len(test), float(train["label"].mean()))
+        baseline = evaluate_predictions(y_test, baseline_probability, forward, cost_bps)
         folds.append({
             "test_start": test["timestamp"].iloc[0].isoformat(),
             "test_end": test["timestamp"].iloc[-1].isoformat(),
             **metrics,
+            "majority_baseline": baseline,
         })
         start += test_size
     return folds
