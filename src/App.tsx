@@ -439,7 +439,7 @@ function App() {
     ? activeInstrument
     : (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)
       .find((item) => item.instrumentKey === selectedUnderlyingKey)
-      ?? null;
+      ?? (currentGroup === "commodity" ? activeUnderlyingOptions[0] ?? null : null);
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -2954,7 +2954,7 @@ function App() {
 
 
 
-            {page !== "equity" && activeChainInstrument && (currentGroup !== "commodity" || Boolean(selectedCommodityFutureKey)) && (
+            {page !== "equity" && activeChainInstrument && (
               <section className="instrument-summary option-oi-summary" aria-label="Selected underlying option open-interest change">
                 <div className="instrument-title">
                   <div className="symbol-badge">{activeChainInstrument?.symbol?.slice(0, 2) ?? "—"}</div>
