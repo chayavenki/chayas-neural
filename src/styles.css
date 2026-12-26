@@ -1905,3 +1905,26 @@ html[data-theme="light"] .chain-option-value>small{color:#58677b}
   .commodity-future-title b{font-size:8px}
   .commodity-future-title span,.commodity-future-tile small{font-size:6px}
 }
+
+/* Compact NSE option chain: reduce modal footprint and dense table sizing. */
+.option-modal{box-sizing:border-box;width:min(1180px,calc(100vw - 28px));max-height:88vh;padding:12px}
+.option-modal .modal-head{padding-bottom:8px}
+.option-modal .modal-head h2{font-size:14px}
+.option-modal .modal-head p{font-size:9px;line-height:1.35}
+.option-modal .chain-controls{padding:8px 2px;gap:10px}
+.option-modal .chain-controls label{font-size:9px}
+.option-modal .chain-controls select{height:28px;min-width:96px;padding:3px 6px;font-size:9px}
+.nse-chain-scroll{margin-top:7px;max-height:62vh}
+.nse-chain{min-width:1080px;font-size:8px}
+.nse-chain th,.nse-chain td{padding:5px 4px}
+.nse-chain thead th{font-size:7px;letter-spacing:0}
+.nse-chain thead .calls-band,.nse-chain thead .puts-band{font-size:9px}
+.nse-chain thead .strike-band{min-width:78px}
+.nse-chain .strike-cell{font-size:9px}
+.option-modal .modal-foot{font-size:8px;margin-top:7px}
+@media(max-width:700px){
+ .option-modal{width:calc(100vw - 12px);max-height:calc(100vh - 12px);padding:8px}
+ .nse-chain-scroll{max-height:65vh}
+ .nse-chain{min-width:1080px}
+ .nse-chain th,.nse-chain td{padding:4px 3px}
+}
