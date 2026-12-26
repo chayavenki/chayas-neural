@@ -2808,7 +2808,6 @@ function App() {
             <div className="page-heading">
               <div><div className="eyebrow">{page === "equity" ? "INDIA MARKETS · INDEX" : page === "stocks" ? "INDIA MARKETS · NSE / BSE STOCK OPTIONS" : "INDIA MARKETS · MCX COMMODITY OPTIONS"}</div><h1>{currentPageTitle}</h1><p>{status.upstoxConnected ? "Live quotes and candles from your connected Upstox broker feed." : "Automatic live quotes and official Upstox candlestick data — no broker login required."}</p></div>
               <div className="heading-actions">
-                <button className="secondary-button" hidden={!canOpenOptions} disabled={!canOpenOptions || !status.upstoxConnected} title={status.upstoxConnected ? "Open selected underlying option chain" : "Connect Upstox account to view option chain"} aria-label="Open real-time option chain" onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
                 <button className="secondary-button" onClick={() => void refreshStatus()}>↻ <span>Refresh</span></button>
               </div>
             </div>
@@ -2842,7 +2841,10 @@ function App() {
                 {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
                 <div className="oi-flow-stat"><span className="oi-flow-label">PCR (PUT / CALL OI)</span><b>{putCallRatio === null ? "—" : putCallRatio.toFixed(2)}</b></div>
               </div>
-              <button type="button" className="secondary-button pnl-trend-action" onClick={() => activeInstrument && setPnlTrendSelection({ group: "equity", instrumentKey: activeInstrument.instrumentKey, symbol: activeInstrument.symbol, name: activeInstrument.name })}>↗ <span>P&amp;L trend</span></button>
+              <div className="option-oi-actions instrument-summary-actions">
+                <button type="button" className="secondary-button pnl-trend-action" onClick={() => activeInstrument && setPnlTrendSelection({ group: "equity", instrumentKey: activeInstrument.instrumentKey, symbol: activeInstrument.symbol, name: activeInstrument.name })}>↗ <span>P&amp;L trend</span></button>
+                <button type="button" className="secondary-button option-oi-chain-action" disabled={!status.upstoxConnected || !activeChainInstrument} title={status.upstoxConnected ? "Open the selected index option chain" : "Connect Upstox to view the option chain"} onClick={() => setShowChain(true)}>▦ <span>Option chain</span></button>
+              </div>
             </section>
             )}
 
@@ -2902,9 +2904,8 @@ function App() {
                         setSelectedUnderlyingKey(matchingUnderlying?.instrumentKey ?? "");
                       }}
                     >
-                      <div className="commodity-future-title"><b>{label}</b><span>FUT {contract.expiry ?? "—"} · OPT {matchingUnderlying?.expiry ?? "—"}</span></div>
-                      <strong>{fresh ? fmtInr(liveQuote?.lastPrice) : commodityFuturesLoading ? "Loading…" : "Not available"}</strong>
-                      <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : "Waiting for live quote"}</small><MiniSparkline values={quoteTrails[contract.instrumentKey] ?? []} />
+                      <span className="commodity-future-topline"><b>{label}</b><strong>{fresh ? fmtInr(liveQuote?.lastPrice) : commodityFuturesLoading ? "Loading…" : "—"}</strong></span>
+                      <small>FUT {contract.expiry ?? "—"} · OPT {matchingUnderlying?.expiry ?? "—"}{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? ` · ${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : ""}</small>
                     </button>;
                   })}
                   {!commodityFuturesLoading && commodityFutures.length === 0 && <span className="empty-search">No active MCX futures contracts found.</span>}
@@ -3376,7 +3377,12 @@ function MiniSparkline({ values }: { values: number[] }) {
 }
 
 function InstrumentCard({ item, active, onClick, quote, trail }: { item: Instrument; active: boolean; onClick: () => void; quote: Quote | null; trail: number[] }) {
-  return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}><span><b>{item.symbol}</b><small>{item.name}</small><MiniSparkline values={trail} /></span><strong className={quote?.netChange === null || quote?.netChange === undefined ? "muted" : quote.netChange >= 0 ? "positive" : "negative"}>{quote ? `${quote.netChange !== null && quote.netChange >= 0 ? "+" : ""}${quote.netChange === null ? "—" : quote.netChange.toFixed(2)}` : "—"}</strong></button>;
+  const price = quote && Number.isFinite(quote.lastPrice) ? fmtInr(quote.lastPrice) : "—";
+  const change = quote?.netChange;
+  return <button title={`${item.symbol} · ${item.name}`} className={`instrument-card ${active ? "active" : ""}`} onClick={onClick}>
+    <span className="instrument-card-label"><b>{item.symbol || item.name}</b><small>{item.name}</small></span>
+    <span className="instrument-card-value"><strong>{price}</strong><small className={change == null ? "muted" : change >= 0 ? "positive" : "negative"}>{change == null ? "—" : `${change >= 0 ? "+" : ""}${fmtPrice(change)}`}</small></span>
+  </button>;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -3721,6 +3727,13 @@ function OptionChainModal({
   const [underlyingHistoryLoading, setUnderlyingHistoryLoading] = useState(false);
   const [optionHistoryLoading, setOptionHistoryLoading] = useState(false);
   useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+  useEffect(() => {
     const controller = new AbortController();
     setUnderlyingHistoryLoading(true);
     const params = new URLSearchParams({ instrumentKey: instrument.instrumentKey, timeframe: "5m" });
@@ -3755,13 +3768,13 @@ function OptionChainModal({
     ? visibleRows.reduce((nearest, item) => Math.abs(item.strike - price) < Math.abs(nearest.strike - price) ? item : nearest).strike
     : null;
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal option-modal" role="dialog" aria-modal="true" aria-labelledby="chain-title">
-    <div className="modal-head"><div><h2 id="chain-title">{instrument.symbol} option chain</h2><p>Calls on the left · puts on the right · adjust the strike window around ATM.</p></div><button className="icon-button" onClick={onClose} aria-label="Close option chain">×</button></div>
+    <div className="modal-head"><div><h2 id="chain-title">{instrument.symbol} option chain</h2><p>Calls on the left · puts on the right · adjust the strike window around ATM.</p></div><button type="button" className="icon-button option-chain-close" onClick={onClose} aria-label="Close option chain">×</button></div>
     <div className="chain-controls"><label>Expiry<select value={expiry} onChange={(event) => onExpiryChange(event.target.value)}>{expiries.map((date) => <option value={date} key={date}>{date}</option>)}</select></label><span>Spot <b>{price === null ? "—" : `₹${fmtPrice(price)}`}</b></span><label>Strikes<select value={strikeWindow} onChange={(event) => setStrikeWindow(Number(event.target.value))}><option value={11}>11</option><option value={21}>21</option><option value={31}>31</option><option value={41}>41</option></select></label><span>{rows.length} available</span></div>
     {error && <div className="page-error">{error}</div>}
     {selectedOption && <section className="option-history-panel"><div className="option-history-head"><b>{selectedOption.label} · {chartTimeframe} price history</b><div className="option-chart-controls"><label>Graph<select value={chartTimeframe} onChange={(event) => setChartTimeframe(event.target.value)}><option value="5m">5 min</option><option value="15m">15 min</option><option value="1h">1 hour</option><option value="4h">4 hour</option><option value="1D">1 day</option></select></label><span>{optionCandles.length ? `₹${fmtPrice(optionCandles[optionCandles.length - 1].close)}` : optionHistoryLoading ? "Loading…" : "History unavailable"}</span></div></div>{optionHistoryLoading ? <div className="chart-empty">Loading selected option candles…</div> : optionCandles.length < 2 ? <div className="chart-empty">Not enough historical candles are available for this contract yet.</div> : <svg className="option-history-chart" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${selectedOption.label} historical option prices`}><polyline points={optionPoints} fill="none" stroke="#8db1ff" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /></svg>}</section>}
 
     {!loading && !error && <section className="option-analysis-panel"><div className="option-analysis-head"><div><b>Greeks + Technical Price-Action Ranking</b><small>{rankedContracts.length} eligible CE/PE contracts · all strikes in this expiry · no top-five cap</small></div><span>{underlyingHistoryLoading ? "UNDERLYING HISTORY…" : underlyingCandles.length >= 30 ? "TECHNICALS LIVE" : "GREEKS ONLY"}</span></div>{rankedContracts.length === 0 ? <div className="chart-empty">No contracts have complete provider Greeks and a valid premium yet. The engine does not invent missing Delta, Gamma, Theta, Vega or IV values.</div> : <div className="option-ranking-list">{rankedContracts.map((contract, index) => <article className="option-ranking-row" key={contract.instrumentKey}><div className="option-ranking-rank">#{index + 1}</div><div className="option-ranking-contract"><b>{instrument.symbol} {fmtPrice(contract.strike)} {contract.side}</b><small>{contract.expiry} · ₹{fmtPrice(contract.ltp)} · {contract.direction}</small></div><div className="option-ranking-score"><b>{contract.score.toFixed(1)}</b><small>Score / 100</small></div><div className="option-ranking-greeks"><span>Δ {contract.delta.toFixed(2)}</span><span>Γ {contract.gamma.toFixed(4)}</span><span>Θ {contract.theta.toFixed(2)}</span><span>V {contract.vega.toFixed(2)}</span><span>IV {contract.iv.toFixed(1)}%</span></div><div className="option-ranking-evidence"><b>{contract.technicalAvailable ? `Technical ${contract.technicalScore?.toFixed(0)}/100` : "Technical history unavailable"}</b><small>{contract.reasons.join(" · ")}</small></div><button type="button" className="text-button" onClick={() => setSelectedOption({ key: contract.instrumentKey, label: `${instrument.symbol} ${fmtPrice(contract.strike)} ${contract.side}` })}>View chart</button></article>)}</div>}<p className="option-analysis-note">Ranking is informational, not an order or trade instruction. Technical scoring uses the underlying’s 5-minute EMA trend, RSI, breakout structure and volume expansion; Greeks are provider-supplied by Upstox.</p></section>}
-    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="nse-chain-scroll"><table className="nse-chain"><thead><tr><th className="calls-band" colSpan={10}>CALLS</th><th className="strike-band" rowSpan={2}>STRIKE PRICE</th><th className="puts-band" colSpan={10}>PUTS</th></tr><tr>{["OI","CHNG IN OI","VOLUME","IV","LTP","CHNG","BID QTY","BID PRICE","ASK PRICE","ASK QTY"].map((label) => <th key={`c-${label}`}>{label}</th>)}{["OI","CHNG IN OI","VOLUME","IV","LTP","CHNG","BID QTY","BID PRICE","ASK PRICE","ASK QTY"].map((label) => <th key={`p-${label}`}>{label}</th>)}</tr></thead><tbody>{visibleRows.map((row) => { const cells = (leg: OptionLeg | null) => [leg?.oi == null ? "—" : fmtCompact(leg.oi), "—", leg?.volume == null ? "—" : fmtCompact(leg.volume), leg?.iv == null ? "—" : fmtPrice(leg.iv), leg?.ltp == null ? "—" : fmtPrice(leg.ltp), "—", leg?.bidQuantity == null ? "—" : fmtCompact(leg.bidQuantity), leg?.bid == null ? "—" : fmtPrice(leg.bid), leg?.ask == null ? "—" : fmtPrice(leg.ask), leg?.askQuantity == null ? "—" : fmtCompact(leg.askQuantity)]; return <tr className={row.strike === atTheMoneyStrike ? "atm" : ""} key={`${row.expiry}-${row.strike}`}>{cells(row.call).map((cell, index) => <td className={index === 4 ? "ltp-cell" : ""} key={`ce-${index}`}>{cell}</td>)}<th className="strike-cell">{fmtPrice(row.strike)}</th>{cells(row.put).map((cell, index) => <td className={index === 4 ? "ltp-cell" : ""} key={`pe-${index}`}>{cell}</td>)}</tr>; })}</tbody></table></div>}
+    {loading ? <div className="chart-empty">Loading option-chain data from Upstox…</div> : <div className="nse-chain-scroll"><table className="nse-chain"><thead><tr><th className="calls-band" colSpan={10}>CALLS</th><th className="strike-band" rowSpan={2}>STRIKE PRICE</th><th className="puts-band" colSpan={10}>PUTS</th></tr><tr>{["OI","CHNG IN OI","VOLUME","IV","LTP","CHNG","BID QTY","BID PRICE","ASK PRICE","ASK QTY"].map((label) => <th key={`c-${label}`}>{label}</th>)}{["OI","CHNG IN OI","VOLUME","IV","LTP","CHNG","BID QTY","BID PRICE","ASK PRICE","ASK QTY"].map((label) => <th key={`p-${label}`}>{label}</th>)}</tr></thead><tbody>{visibleRows.map((row) => { const cells = (leg: OptionLeg | null) => [leg?.oi == null ? "—" : fmtCompact(leg.oi), leg?.changeInOi == null ? "—" : `${leg.changeInOi > 0 ? "+" : ""}${fmtCompact(leg.changeInOi)}`, leg?.volume == null ? "—" : fmtCompact(leg.volume), leg?.iv == null ? "—" : fmtPrice(leg.iv), leg?.ltp == null ? "—" : fmtPrice(leg.ltp), "—", leg?.bidQuantity == null ? "—" : fmtCompact(leg.bidQuantity), leg?.bid == null ? "—" : fmtPrice(leg.bid), leg?.ask == null ? "—" : fmtPrice(leg.ask), leg?.askQuantity == null ? "—" : fmtCompact(leg.askQuantity)]; return <tr className={row.strike === atTheMoneyStrike ? "atm" : ""} key={`${row.expiry}-${row.strike}`}>{cells(row.call).map((cell, index) => <td className={index === 4 ? "ltp-cell" : ""} key={`ce-${index}`}>{cell}</td>)}<th className="strike-cell">{fmtPrice(row.strike)}</th>{cells(row.put).map((cell, index) => <td className={index === 4 ? "ltp-cell" : ""} key={`pe-${index}`}>{cell}</td>)}</tr>; })}</tbody></table></div>}
     {!loading && !error && visibleRows.length === 0 && <div className="chart-empty">No option strikes are available for this underlying and expiry.</div>}
     <div className="modal-foot">Market data only. Greeks, bid/ask depth and IV are shown when Upstox provides them; this is not a trade recommendation.</div>
   </section></div>;
