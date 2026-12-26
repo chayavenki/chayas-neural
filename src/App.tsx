@@ -2873,19 +2873,17 @@ function App() {
                 <div className="panel-head"><div><h3>MCX Futures · Next Expiry</h3><span className="panel-subtitle">Live futures prices · automatically rolls to the next unexpired futures contract</span></div><span className="position-count">UPSTOX MARKET DATA</span></div>
                 <div className="commodity-futures-grid">
                   {commodityFutures.filter((contract) => {
-                    const product = (contract.underlyingSymbol || contract.symbol || contract.name || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-                    return ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM", "COPPER"].some((allowed) => product === allowed || product.startsWith(allowed));
+                    const product = (contract.underlyingSymbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+                    return ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM", "COPPER"].includes(product);
                   }).map((contract) => {
-                    const symbol = (contract.underlyingSymbol || contract.symbol || contract.name || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+                    const symbol = (contract.underlyingSymbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
                     const label = contract.name || contract.underlyingSymbol || contract.symbol;
                     const liveQuote = commodityFutureQuotes[contract.instrumentKey] ?? null;
                     const fresh = Boolean(liveQuote && Number.isFinite(liveQuote.lastPrice) && liveQuote.lastPrice > 0
                       && Number.isFinite(liveQuote.receivedAt) && Date.now() - liveQuote.receivedAt <= 60_000);
                     const matchingUnderlying = activeUnderlyingOptions.find((item) => {
-                      const candidates = [item.symbol, item.underlyingSymbol, item.name]
-                        .filter((value): value is string => Boolean(value))
-                        .map((value) => value.toUpperCase().replace(/[^A-Z0-9]/g, ""));
-                      return candidates.includes(symbol);
+                      const underlying = (item.underlyingSymbol || item.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+                      return underlying === symbol;
                     });
                     return <button
                       type="button"
