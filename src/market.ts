@@ -54,6 +54,8 @@ export interface OptionLeg {
   ltp: number | null;
   volume: number | null;
   oi: number | null;
+  previousOi: number | null;
+  changeInOi: number | null;
   bid: number | null;
   bidQuantity: number | null;
   ask: number | null;
