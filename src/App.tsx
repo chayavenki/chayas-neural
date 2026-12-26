@@ -2094,7 +2094,8 @@ function App() {
             }
             if (!dailyCached) continue;
             const liveModel = modelSetRef.current.get(instrument.instrumentKey)?.snapshot() ?? null;
-            const research = evaluateResearchValidation(cached.candles);
+            const completedRegimeCandles = cached.candles.filter((candle) => candle.time + 5 * 60_000 <= Date.now());
+            const research = evaluateResearchValidation(completedRegimeCandles);
             const regimeAligned = (research.regime === "TRENDING_UP" && side === "LONG")
               || (research.regime === "TRENDING_DOWN" && side === "SHORT")
               || (research.regime === "RANGING" && ictStructure.ready && ictStructure.action === side);
