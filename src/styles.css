@@ -2257,3 +2257,72 @@ html[data-theme="light"] .pnl-trend-trade-row b{color:#172337}
   .option-modal .modal-foot{flex:0 0 auto}
   .modal-backdrop:has(.option-modal){display:flex;align-items:stretch;justify-content:center;padding:6px 6px max(6px,env(safe-area-inset-bottom));overflow:hidden}
 }
+
+
+/* Compact Live Algo controls: keep account/live status inline with each heading. */
+.live-algo-expanded-body{
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+  padding:8px 14px;
+}
+.live-algo-expanded-body>.live-algo-step{
+  height:auto;
+  min-height:42px;
+  flex-direction:row;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:7px 10px;
+  border-radius:7px;
+}
+.live-algo-expanded-body>.live-algo-step>.live-algo-step-info{
+  width:auto;
+  min-width:0;
+  flex:1 1 auto;
+  align-items:center;
+  gap:7px;
+}
+.live-algo-expanded-body .live-algo-step-num{
+  width:19px;
+  height:19px;
+  font-size:9px;
+}
+.live-algo-expanded-body .live-algo-step-info>div{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+  flex:1 1 auto;
+}
+.live-algo-expanded-body .live-algo-step-info b{
+  font-size:11px;
+  line-height:1.2;
+  white-space:nowrap;
+}
+.live-algo-expanded-body .live-algo-step-info small{display:none}
+.live-algo-expanded-body .live-algo-step>.primary-button,
+.live-algo-expanded-body .live-algo-step>.secondary-button,
+.live-algo-expanded-body .live-algo-step>.live-algo-inline-toggle{
+  margin:0;
+  flex:none;
+}
+.live-algo-expanded-body .live-algo-step>.primary-button,
+.live-algo-expanded-body .live-algo-step>.secondary-button{
+  min-height:29px;
+  padding:5px 9px;
+  font-size:10px;
+}
+.live-algo-expanded-body .live-algo-inline-toggle{gap:6px}
+.live-algo-expanded-body .live-algo-toggle-label{
+  min-width:48px;
+  font-size:10px;
+}
+@media(max-width:720px){
+  .live-algo-expanded-body{grid-template-columns:minmax(0,1fr);gap:6px}
+  .live-algo-expanded-body>.live-algo-step{min-height:40px}
+}
+@media(max-width:420px){
+  .live-algo-expanded-body{padding:7px}
+  .live-algo-expanded-body>.live-algo-step{gap:6px;padding:7px}
+  .live-algo-expanded-body .live-algo-step-info b{font-size:10px;white-space:normal}
+}
