@@ -488,6 +488,11 @@ function App() {
   const providerPutCallRatio = chainRows.find((row) => row.pcr !== null && row.pcr !== undefined
     && Number.isFinite(row.pcr) && row.pcr >= 0)?.pcr ?? null;
   const putCallRatio = calculatedPutCallRatio ?? providerPutCallRatio;
+  const commodityOiDataNote = currentGroup === "commodity"
+    ? (callOiChange === null && putOiChange === null
+      ? "Change in OI unavailable: Upstox did not provide previous OI or an explicit OI-change value for these contracts."
+      : "")
+    : "";
   const renderOiFlow = (label: string, value: number | null, side: "call" | "put", pct: number | null = null) => (
     <div className="oi-flow-stat">
       <span className="oi-flow-label"><i className={`oi-candle ${side}`} aria-hidden="true" />{label}</span>
@@ -2950,6 +2955,7 @@ function App() {
                   {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
                   <div className="oi-flow-stat"><span className="oi-flow-label">PCR (PUT / CALL OI)</span><b>{putCallRatio === null ? "—" : putCallRatio.toFixed(2)}</b></div>
                 </div>
+                {commodityOiDataNote && <small className="oi-flow-data-note">{commodityOiDataNote}</small>}
                 <div className="option-oi-actions">
                   <button type="button" className="secondary-button pnl-trend-action" onClick={() => setPnlTrendSelection({ group: currentGroup, instrumentKey: activeChainInstrument.instrumentKey, symbol: activeChainInstrument.symbol, name: activeChainInstrument.name || activeChainInstrument.symbol })}>↗ <span>P&amp;L trend</span></button>
                   <button type="button" className="secondary-button option-oi-chain-action" disabled={!status.upstoxConnected} title={status.upstoxConnected ? "Open the selected underlying option chain" : "Connect Upstox to view the option chain"} onClick={() => setShowChain(true)}>▦ <span>Open option chain</span></button>
