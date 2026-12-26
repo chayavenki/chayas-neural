@@ -2093,3 +2093,111 @@ html[data-theme="light"] .chain-option-value>small{color:#58677b}
 html[data-theme="light"] .pnl-trend-kpis>div,html[data-theme="light"] .pnl-trend-chart-wrap{background:#f7f9fc;border-color:#dce4ee}
 html[data-theme="light"] .pnl-trend-trade-row{border-color:#dce4ee;color:#53647a}
 html[data-theme="light"] .pnl-trend-trade-row b{color:#172337}
+
+
+/* Mobile header: centered brand row, followed by one full-width controls row. */
+@media (max-width: 760px) {
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    row-gap: 9px;
+    column-gap: 0;
+    padding: 10px 10px 8px;
+  }
+  .topbar-brand {
+    order: 1;
+    flex: 0 0 100%;
+    width: 100%;
+    max-width: 100%;
+    justify-content: center;
+    text-align: left;
+    gap: 9px;
+  }
+  .topbar-brand .brand-mark {
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+  }
+  .topbar-brand strong { font-size: 15px; }
+  .topbar-brand small { font-size: 8px; letter-spacing: .45px; }
+  .top-actions {
+    order: 2;
+    display: flex;
+    flex: 0 0 100%;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: space-between;
+    gap: 7px;
+    margin: 0;
+  }
+  .top-actions .theme-toggle {
+    order: 1;
+    flex: 0 0 34px;
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .top-actions .theme-toggle span:not(:first-child) { display: none; }
+  .top-actions .mobile-market-status {
+    order: 2;
+    display: inline-flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+    justify-content: center;
+    padding: 5px 4px;
+    font-size: 8px;
+    letter-spacing: .1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .top-actions .feed-pill,
+  .top-actions .market-time { display: none !important; }
+  .top-actions .profile-topbar-btn {
+    order: 3;
+    display: inline-flex;
+    flex: 0 0 36px;
+    width: 36px;
+    min-width: 36px;
+    max-width: 36px;
+    height: 34px;
+    margin: 0;
+    padding: 3px;
+    justify-content: center;
+  }
+  .top-actions .profile-topbar-meta { display: none; }
+  .top-actions .connect-button {
+    order: 4;
+    display: inline-flex;
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 46%;
+    min-height: 34px;
+    align-items: center;
+    justify-content: center;
+    padding: 7px 9px;
+    font-size: 9px;
+    white-space: nowrap;
+  }
+  .header-nav {
+    order: 3;
+    flex: 0 0 100%;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+  }
+}
+@media (max-width: 380px) {
+  .topbar { padding-left: 7px; padding-right: 7px; }
+  .top-actions { gap: 4px; }
+  .top-actions .mobile-market-status { font-size: 7px; }
+  .top-actions .connect-button { padding-left: 7px; padding-right: 7px; font-size: 8px; }
+}
