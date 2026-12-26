@@ -3293,7 +3293,7 @@ function PnlTrendModal({ selection, indexPositions, indexClosedTrades, marketPos
   const firstTime = Math.min(...openTrades.map((trade) => trade.openedAt), ...chronological.map((trade) => trade.openedAt), Date.now() - 1800000);
   const points: { time: number; pnl: number; note: string }[] = [{ time: firstTime - 60000, pnl: 0, note: "Session baseline" }];
   let running = 0;
-  for (const trade of chronological) { running = Number((running + trade.pnl).toFixed(2)); points.push({ time: trade.closedAt, pnl: running, note: "Trade closed · " + (trade.tradingSymbol ?? trade.symbol) }); }
+  for (const trade of chronological) { running = Number((running + trade.pnl).toFixed(2)); points.push({ time: trade.closedAt, pnl: running, note: "Trade closed · " + ("symbol" in trade ? trade.symbol : trade.tradingSymbol) }); }
   points.push({ time: Date.now(), pnl: netPnl, note: openTrades.length ? "Current open-position MTM" : "Current session P&L" });
   const peak = Math.max(0, ...points.map((point) => point.pnl));
   const trough = Math.min(0, ...points.map((point) => point.pnl));
