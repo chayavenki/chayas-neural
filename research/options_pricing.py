@@ -30,9 +30,15 @@ def black_scholes(spot: float, strike: float, years: float, rate: float,
     call = kind in {"CE", "C", "CALL"}
     discounted_spot = spot * math.exp(-dividend_yield * years)
     discounted_strike = strike * math.exp(-rate * years)
-    if years == 0 or volatility == 0:
+    if years == 0:
         intrinsic = max(0.0, spot - strike) if call else max(0.0, strike - spot)
         delta = (1.0 if spot > strike else 0.0) if call else (-1.0 if spot < strike else 0.0)
+        return {"price": intrinsic, "delta": delta, "gamma": 0.0, "theta_per_day": 0.0,
+                "vega": 0.0, "rho": 0.0}
+    if volatility == 0:
+        intrinsic = max(0.0, discounted_spot - discounted_strike) if call else max(0.0, discounted_strike - discounted_spot)
+        delta = (math.exp(-dividend_yield * years) if discounted_spot > discounted_strike else 0.0) if call else (
+            -math.exp(-dividend_yield * years) if discounted_spot < discounted_strike else 0.0)
         return {"price": intrinsic, "delta": delta, "gamma": 0.0, "theta_per_day": 0.0,
                 "vega": 0.0, "rho": 0.0}
     root_t = math.sqrt(years)
@@ -66,7 +72,9 @@ def implied_volatility(market_price: float, spot: float, strike: float, years: f
     """Solve annualised decimal IV by bisection; rejects prices outside European bounds."""
     if market_price < 0 or not math.isfinite(market_price):
         raise ValueError("market_price must be finite and non-negative")
-    _inputs(spot, strike, years, rate, max(lower, 0.0), dividend_yield)
+    if lower <= 0 or upper <= lower or tolerance <= 0 or max_iterations < 1:
+        raise ValueError("invalid IV solver bounds or convergence settings")
+    _inputs(spot, strike, years, rate, lower, dividend_yield)
     kind = option_type.upper()
     if kind not in {"CE", "PE", "C", "P", "CALL", "PUT"}:
         raise ValueError("invalid option_type")
