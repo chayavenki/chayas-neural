@@ -22,8 +22,9 @@ def iron_condor(short_put: float, long_put: float, short_call: float, long_call:
 def call_butterfly(lower: float, middle: float, upper: float, debit: float, lots: int = 1) -> dict:
     if not lower < middle < upper or debit < 0 or lots <= 0:
         raise ValueError("ordered strikes, non-negative debit and positive lots required")
+    peak_intrinsic = min(middle - lower, upper - middle)
     return {"strategy": "CALL_BUTTERFLY", "lots": lots, "net_debit_per_unit": debit,
-            "max_loss_per_unit": debit, "max_profit_per_unit": max(0.0, middle - lower - debit),
+            "max_loss_per_unit": debit, "max_profit_per_unit": max(0.0, peak_intrinsic - debit),
             "legs": [{"option_type": "CE", "strike": lower, "side": 1},
                      {"option_type": "CE", "strike": middle, "side": -2},
                      {"option_type": "CE", "strike": upper, "side": 1}]}
