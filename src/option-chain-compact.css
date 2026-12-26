@@ -1,0 +1,9 @@
+/* Keep the strike-price column aligned with the other fixed-width option columns. */
+.option-modal .nse-chain .strike-band,
+.option-modal .nse-chain .strike-cell {
+  width: 62px;
+  min-width: 62px;
+  max-width: 62px;
+  padding-left: 3px;
+  padding-right: 3px;
+}
