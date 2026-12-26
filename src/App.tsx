@@ -480,9 +480,14 @@ function App() {
   const putOiChange = putOi.change;
   const callOpenInterest = callOi.openInterest;
   const putOpenInterest = putOi.openInterest;
-  const putCallRatio = callOpenInterest !== null && putOpenInterest !== null && callOpenInterest > 0
+  const calculatedPutCallRatio = callOpenInterest !== null && putOpenInterest !== null && callOpenInterest > 0
     ? putOpenInterest / callOpenInterest
     : null;
+  // Upstox supplies a chain-level PCR on each strike row for some MCX contracts
+  // even when individual option-leg OI fields are omitted from the response.
+  const providerPutCallRatio = chainRows.find((row) => row.pcr !== null && row.pcr !== undefined
+    && Number.isFinite(row.pcr) && row.pcr >= 0)?.pcr ?? null;
+  const putCallRatio = calculatedPutCallRatio ?? providerPutCallRatio;
   const renderOiFlow = (label: string, value: number | null, side: "call" | "put", pct: number | null = null) => (
     <div className="oi-flow-stat">
       <span className="oi-flow-label"><i className={`oi-candle ${side}`} aria-hidden="true" />{label}</span>
@@ -1211,8 +1216,11 @@ function App() {
             setSelectedKey("");
           }
           if (currentGroup !== "equity") {
-            const underlyingKeys = new Set(safeInstruments.map((item) => item.underlyingKey).filter((key): key is string => Boolean(key)));
-            setSelectedUnderlyingKey((currentKey) => underlyingKeys.has(currentKey) ? currentKey : "");
+            const underlyingOptions = safeInstruments.filter((item) => Boolean(item.underlyingKey));
+            const underlyingKeys = new Set(underlyingOptions.map((item) => item.underlyingKey as string));
+            setSelectedUnderlyingKey((currentKey) => underlyingKeys.has(currentKey)
+              ? currentKey
+              : (currentGroup === "commodity" ? underlyingOptions[0]?.underlyingKey ?? "" : ""));
           }
         })
         .catch((error: unknown) => {
@@ -1541,6 +1549,7 @@ function App() {
     const controller = new AbortController();
     setChainLoading(true);
     setChainError("");
+    setChainRows([]);
     const params = new URLSearchParams({ instrumentKey: activeChainInstrument.instrumentKey });
     if (chainExpiry) params.set("expiry", chainExpiry);
     const loadChain = () => api<{ strikes: OptionStrike[]; expiry: string; expiries: string[] }>(`/api/option-chain?${params}`, { signal: controller.signal })
