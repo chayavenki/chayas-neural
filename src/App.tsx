@@ -435,13 +435,13 @@ function App() {
     const ordered = ranked.length > 0 ? ranked : activeUnderlyingOptions;
     return ordered.slice(0, 5);
   }, [activeUnderlyingOptions, currentGroup, rankedStockUnderlyingKeys]);
+  // Option-chain actions must always target a real CE/PE underlying, never an MCX futures contract.
   const activeChainInstrument = currentGroup === "equity"
     ? activeInstrument
     : (currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions)
       .find((item) => item.instrumentKey === selectedUnderlyingKey)
-      ?? (currentGroup === "commodity"
-        ? activeUnderlyingOptions[0] ?? selectedCommodityFuture ?? commodityFutures[0] ?? null
-        : null);
+      ?? (currentGroup === "commodity" ? activeUnderlyingOptions[0] ?? null : null);
+  const commodityPnlInstrument = selectedCommodityFuture ?? commodityFutures[0] ?? null;
   const activeInstrumentKeyRef = useRef(activeInstrument?.instrumentKey ?? "");
   activeInstrumentKeyRef.current = activeInstrument?.instrumentKey ?? "";
   const [, setModelStorageStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -2951,12 +2951,43 @@ function App() {
                   })}
                   {!commodityFuturesLoading && commodityFutures.length === 0 && <span className="empty-search">No active MCX futures contracts found.</span>}
                 </div>
+                <div className="commodity-actions-row" aria-label="Commodity analysis actions">
+                  <div className="commodity-actions-copy">
+                    <b>Commodity analysis</b>
+                    <small>{commodityPnlInstrument ? `Selected: ${commodityPnlInstrument.name || commodityPnlInstrument.symbol}` : "Waiting for MCX futures catalog"}</small>
+                  </div>
+                  <div className="option-oi-actions">
+                    <button
+                      type="button"
+                      className="secondary-button pnl-trend-action"
+                      disabled={!commodityPnlInstrument}
+                      onClick={() => commodityPnlInstrument && setPnlTrendSelection({
+                        group: "commodity",
+                        instrumentKey: commodityPnlInstrument.instrumentKey,
+                        symbol: commodityPnlInstrument.symbol,
+                        name: commodityPnlInstrument.name || commodityPnlInstrument.symbol,
+                      })}
+                    >↗ <span>P&amp;L trend</span></button>
+                    <button
+                      type="button"
+                      className="secondary-button option-oi-chain-action"
+                      disabled={!status.upstoxConnected || !activeChainInstrument}
+                      title={!status.upstoxConnected ? "Connect Upstox to view the option chain" : !activeChainInstrument ? "No MCX option contracts are available in the instrument catalog" : "Open the selected MCX option chain"}
+                      onClick={() => {
+                        if (!activeChainInstrument) return;
+                        setSelectedUnderlyingKey(activeChainInstrument.instrumentKey);
+                        setShowChain(true);
+                      }}
+                    >▦ <span>Option chain</span></button>
+                  </div>
+                  {!activeChainInstrument && <small className="commodity-actions-note">Option chain will be enabled when MCX option contracts are available.</small>}
+                </div>
               </section>
             )}
 
 
 
-            {page !== "equity" && (activeChainInstrument || page === "commodity") && (
+            {page === "stocks" && activeChainInstrument && (
               <section className="instrument-summary option-oi-summary" aria-label="Selected underlying option open-interest change">
                 <div className="instrument-title">
                   <div className="symbol-badge">{activeChainInstrument?.symbol?.slice(0, 2) ?? "MCX"}</div>
