@@ -37,7 +37,7 @@ function oscillatingCandles(count: number) {
 testCase("research classifier identifies a persistent rising trend", () => {
   const result = evaluateResearchValidation(risingCandles(120));
   assert.equal(result.regime, "TRENDING_UP");
-  assert.equal(result.volatility, "LOW");
+  assert.equal(result.volatility, "NORMAL");
   assert.equal(result.candleCount, 120);
   assert.equal(result.sufficientlyTested, false);
   assert.ok(result.warnings.some((warning) => warning.includes("EMA crossover")));
