@@ -463,27 +463,31 @@ function App() {
     ? quoteChange / quote.previousClose * 100
     : null;
   const price = quote?.lastPrice ?? null;
-  const totalOiChange = (side: "call" | "put"): number | null => {
+  const optionOiTotals = (side: "call" | "put") => {
     const legs = chainRows.map((row) => row[side]).filter((leg): leg is NonNullable<typeof leg> => leg !== null);
-    if (legs.length === 0 || legs.some((leg) => leg.changeInOi === null)) return null;
-    return legs.reduce((total, leg) => total + (leg.changeInOi ?? 0), 0);
+    const changeLegs = legs.filter((leg) => leg.changeInOi !== null);
+    const previousOiLegs = legs.filter((leg) => leg.previousOi !== null && leg.previousOi > 0);
+    const openInterestLegs = legs.filter((leg) => leg.oi !== null);
+    const change = changeLegs.length > 0 ? changeLegs.reduce((total, leg) => total + (leg.changeInOi ?? 0), 0) : null;
+    const previous = previousOiLegs.length > 0 ? previousOiLegs.reduce((total, leg) => total + (leg.previousOi ?? 0), 0) : null;
+    const openInterest = openInterestLegs.length > 0 ? openInterestLegs.reduce((total, leg) => total + (leg.oi ?? 0), 0) : null;
+    const changePct = change !== null && previous !== null && previous > 0 ? change / previous * 100 : null;
+    return { change, changePct, openInterest };
   };
-  const callOiChange = totalOiChange("call");
-  const putOiChange = totalOiChange("put");
-  const totalOpenInterest = (side: "call" | "put"): number | null => {
-    const legs = chainRows.map((row) => row[side]).filter((leg): leg is NonNullable<typeof leg> => leg !== null);
-    if (legs.length === 0 || legs.some((leg) => leg.oi === null)) return null;
-    return legs.reduce((total, leg) => total + (leg.oi ?? 0), 0);
-  };
-  const callOpenInterest = totalOpenInterest("call");
-  const putOpenInterest = totalOpenInterest("put");
+  const callOi = optionOiTotals("call");
+  const putOi = optionOiTotals("put");
+  const callOiChange = callOi.change;
+  const putOiChange = putOi.change;
+  const callOpenInterest = callOi.openInterest;
+  const putOpenInterest = putOi.openInterest;
   const putCallRatio = callOpenInterest !== null && putOpenInterest !== null && callOpenInterest > 0
     ? putOpenInterest / callOpenInterest
     : null;
-  const renderOiFlow = (label: string, value: number | null, side: "call" | "put") => (
+  const renderOiFlow = (label: string, value: number | null, side: "call" | "put", pct: number | null = null) => (
     <div className="oi-flow-stat">
       <span className="oi-flow-label"><i className={`oi-candle ${side}`} aria-hidden="true" />{label}</span>
       <b>{value === null ? "—" : `${value > 0 ? "+" : ""}${fmtCompact(value)}`}</b>
+      <small className="oi-flow-percent">{pct === null ? "Change % —" : `Change ${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`}</small>
     </div>
   );
   const openRisk = positions.reduce((total, position) => total + position.risk, 0)
@@ -2866,8 +2870,8 @@ function App() {
                 <Stat label="DAY LOW" value={quote?.low === null || quote?.low === undefined ? "—" : `₹${fmtPrice(quote.low)}`} />
                 <Stat label="OPEN INTEREST Δ" value={quote?.openInterest !== null && quote?.openInterest !== undefined && quote.previousOpenInterest !== null ? fmtCompact(quote.openInterest - quote.previousOpenInterest) : "—"} />
                 <Stat label="VOLUME" value={quote?.volume === null || quote?.volume === undefined ? "—" : fmtCompact(quote.volume)} />
-                {renderOiFlow("CALL OI CHANGE", callOiChange, "call")}
-                {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
+                {renderOiFlow("CALL OI CHANGE", callOiChange, "call", callOi.changePct)}
+                {renderOiFlow("PUT OI CHANGE", putOiChange, "put", putOi.changePct)}
                 <div className="oi-flow-stat"><span className="oi-flow-label">PCR (PUT / CALL OI)</span><b>{putCallRatio === null ? "—" : putCallRatio.toFixed(2)}</b></div>
               </div>
               <div className="option-oi-actions instrument-summary-actions">
