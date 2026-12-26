@@ -59,6 +59,7 @@ import {
 import { NeuralNetworkCore, type NeuralNetworkCoreProps } from "./components/NeuralNetworkCore";
 import { createPaperMarketPosition, getPaperMarketSignal, isPaperContractExpired, updatePaperMarketPosition, type ClosedPaperMarketTrade, type PaperMarketPosition } from "./agents/marketPaperTrading";
 import { evaluateIctStructure, PaperTradeStructureLearner } from "./agents/ictStructureEngine";
+import { evaluateResearchValidation } from "./agents/researchValidation";
 
 type Page = "home" | "equity" | "stocks" | "commodity" | "admin";
 type FeedStatus = "disconnected" | "connecting" | "connected" | "error";
@@ -2093,11 +2094,34 @@ function App() {
             }
             if (!dailyCached) continue;
             const liveModel = modelSetRef.current.get(instrument.instrumentKey)?.snapshot() ?? null;
+            const research = evaluateResearchValidation(cached.candles);
+            const regimeAligned = (research.regime === "TRENDING_UP" && side === "LONG")
+              || (research.regime === "TRENDING_DOWN" && side === "SHORT")
+              || (research.regime === "RANGING" && ictStructure.ready && ictStructure.action === side);
+            if (!regimeAligned || research.regime === "UNCLASSIFIED" || research.volatility === "UNCLASSIFIED") {
+              pushNeuralEvent({
+                tag: "STANDBY",
+                symbol: instrument.symbol,
+                headline: "Paper setup filtered by market regime",
+                detail: `${research.regime} / ${research.volatility} is not aligned with the ${side} setup.`,
+              });
+              continue;
+            }
+            if (research.volatility === "HIGH") {
+              const neural = liveModel?.neuralUpProbability;
+              const logistic = liveModel?.logisticUpProbability;
+              const strongAgreement = liveModel && liveModel.labeledSamples >= 100
+                && neural !== null && logistic !== null && Math.abs(neural - logistic) <= 0.15
+                && (side === "LONG" ? neural >= 0.60 && logistic >= 0.60 : neural <= 0.40 && logistic <= 0.40);
+              if (!strongAgreement) continue;
+            }
 
             const currentDeployedOptions = positionsRef.current.reduce((sum, pos) => sum + pos.entry * pos.quantity, 0);
             const currentDeployed = deployed + currentDeployedOptions;
             const available = Math.max(0, INITIAL_PAPER_BALANCE + realizedPnl + realized - currentDeployed);
-            const createdPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, available);
+            // High-volatility setups use half the normal paper capital/risk budget; existing hard caps remain in force.
+            const regimeAdjustedCapital = research.volatility === "HIGH" ? available * 0.5 : available;
+            const createdPosition = createPaperMarketPosition(instrument, side, liveQuote, cached.candles, regimeAdjustedCapital);
             if (!createdPosition) continue;
             const strategyApproval = await api<{ qualified: boolean; reasons: string[] }>("/api/strategy/evaluate", {
               method: "POST",
@@ -2134,6 +2158,9 @@ function App() {
                 previousOpenInterest: liveQuote.previousOpenInterest,
                 volume: liveQuote.volume,
                 structureFeatures: ictStructure.features,
+                regime: research.regime,
+                volatility: research.volatility,
+                selectedStrategy: research.regime === "RANGING" ? "ICT_RANGE_SWEEP" : "ICT_EMA_TREND",
               },
               openInterest: liveQuote.openInterest,
               oiChange: liveQuote.openInterest - liveQuote.previousOpenInterest,
