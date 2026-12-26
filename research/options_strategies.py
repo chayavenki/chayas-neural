@@ -112,11 +112,12 @@ def backtest_options(frame: pd.DataFrame, hold_bars: int = 5, min_dte: int = 3,
                                & (exit_chain["strike"] == contract["strike"])]
             return None if match.empty else match.iloc[0]
         def record(strategy, legs, pnl, max_loss=None):
+            costs = cost_per_leg * 2 * len(legs)
             rows.append({"strategy": strategy, "underlying": underlying,
                          "entry_time": timestamp.isoformat(), "exit_time": exit_time.isoformat(),
                          "legs": len(legs), "gross_pnl": float(pnl),
-                         "net_pnl": float(pnl - cost_per_leg * 2 * len(legs)),
-                         "defined_max_loss": None if max_loss is None else float(max_loss)})
+                         "transaction_costs": float(costs), "net_pnl": float(pnl - costs),
+                         "defined_max_loss": None if max_loss is None else float(max_loss + costs)})
         # 1) IV-discount long straddle: buy ATM call + put when IV is cheap vs realised vol.
         if atm_ce is not None and atm_pe is not None and np.isfinite(rv):
             avg_iv = (float(atm_ce["iv"]) + float(atm_pe["iv"])) / 2
@@ -145,10 +146,12 @@ def backtest_options(frame: pd.DataFrame, hold_bars: int = 5, min_dte: int = 3,
                 xs, xl = mark(short), mark(long)
                 if long is not None and xs is not None and xl is not None and long["strike"] > short["strike"]:
                     credit = float(short["bid"]) - float(long["ask"])
-                    max_loss = max(0.0, float(long["strike"] - short["strike"]) - credit)
-                    exit_debit = float(xs["ask"]) - float(xl["bid"])
-                    gross = max(-max_loss, min(credit - exit_debit, credit))
-                    record("RANGE_DEFINED_RISK_CALL_CREDIT_SPREAD", [short, long], gross, max_loss)
+                    spread_width = float(long["strike"] - short["strike"])
+                    if 0 < credit < spread_width:
+                        max_loss = spread_width - credit
+                        exit_debit = float(xs["ask"]) - float(xl["bid"])
+                        gross = max(-max_loss, min(credit - exit_debit, credit))
+                        record("RANGE_DEFINED_RISK_CALL_CREDIT_SPREAD", [short, long], gross, max_loss)
             short_put = _option_at(chain, "PE", spot * 0.99, 0.20, 0.55)
             if short_put is not None:
                 width = max(1.0, spot * 0.01)
@@ -156,10 +159,12 @@ def backtest_options(frame: pd.DataFrame, hold_bars: int = 5, min_dte: int = 3,
                 xshort, xlong = mark(short_put), mark(long_put)
                 if long_put is not None and xshort is not None and xlong is not None and long_put["strike"] < short_put["strike"]:
                     credit = float(short_put["bid"]) - float(long_put["ask"])
-                    max_loss = max(0.0, float(short_put["strike"] - long_put["strike"]) - credit)
-                    exit_debit = float(xshort["ask"]) - float(xlong["bid"])
-                    gross = max(-max_loss, min(credit - exit_debit, credit))
-                    record("RANGE_DEFINED_RISK_PUT_CREDIT_SPREAD", [short_put, long_put], gross, max_loss)
+                    spread_width = float(short_put["strike"] - long_put["strike"])
+                    if 0 < credit < spread_width:
+                        max_loss = spread_width - credit
+                        exit_debit = float(xshort["ask"]) - float(xlong["bid"])
+                        gross = max(-max_loss, min(credit - exit_debit, credit))
+                        record("RANGE_DEFINED_RISK_PUT_CREDIT_SPREAD", [short_put, long_put], gross, max_loss)
         # 5) Volatility breakout: confirmed close beyond prior 20-bar range + RV expansion.
         breakout = (pd.notna(high) and spot > high) or (pd.notna(low) and spot < low)
         if breakout and np.isfinite(rv) and np.isfinite(rv_fast) and rv_fast > rv * 1.25 and direction:
