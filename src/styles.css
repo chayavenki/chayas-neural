@@ -2056,6 +2056,9 @@ html[data-theme="light"] .chain-option-value>small{color:#58677b}
 /* Instrument-level P&L trend entry points and shared modal across all three market tabs. */
 .pnl-trend-action{flex:0 0 auto;white-space:nowrap;min-height:34px;padding:7px 10px;font-size:9px}
 .option-oi-actions{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+/* Keep commodity summary actions visible below the metrics after a tile is selected. */
+.option-oi-summary .option-oi-actions{display:flex;width:100%;flex:1 0 100%;flex-wrap:wrap;align-items:center;gap:8px;visibility:visible;opacity:1}
+.option-oi-summary .option-oi-actions button{display:inline-flex;align-items:center;justify-content:center;visibility:visible;opacity:1}
 .pnl-trend-modal{width:min(900px,calc(100vw - 28px));max-height:88vh;overflow:auto;padding:16px}
 .pnl-trend-modal .modal-head{align-items:flex-start;padding-bottom:10px;border-bottom:1px solid var(--stroke,#263241)}
 .pnl-trend-modal .modal-head h2{font-size:15px}
