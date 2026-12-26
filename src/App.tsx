@@ -3702,7 +3702,7 @@ function HomePage({
   const accessReq = status.upstoxAccessRequest;
   const approvalPending = !status.upstoxConnected && accessReq?.status === "pending";
   return <div className="content home-content">
-    <div className="page-heading"><div><div className="eyebrow">YOUR TRADING WORKSPACE</div><h1>{profile?.user_name ? `Welcome, ${profile.user_name}` : status.user?.displayName ? `Welcome, ${status.user.displayName}` : "Account overview"}</h1><p>{status.user?.email ?? "Signed in with Google."}{status.user?.role === "admin" ? " · Administrator session" : ""} ₹5,00,000 Paper Options engine &amp; Neural Core ready; connect Upstox to enable live broker algo execution.</p></div><button className="primary-button" onClick={onConnect}>{status.upstoxConnected ? "Upstox Account" : approvalPending ? "Approval status" : "Connect Upstox"} <span>→</span></button></div>
+    <div className="page-heading"><div><div className="eyebrow">YOUR TRADING WORKSPACE</div><h1>{profile?.user_name ? `Welcome, ${profile.user_name}` : status.user?.displayName ? `Welcome, ${status.user.displayName}` : "Account overview"}</h1><p>{status.user?.email ?? "Signed in with Google."}{status.user?.role === "admin" ? " · Administrator session" : ""} ₹5,00,000 Paper Options engine &amp; Neural Core ready.</p></div></div>
     {status.user?.role === "admin" && (
       <section className="panel admin-shortcut">
         <div>
