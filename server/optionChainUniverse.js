@@ -68,12 +68,17 @@ export function buildAtmOptionChainSubscriptions(master, spotByUnderlying, {
       Math.min(strikes.length, atmIndex + strikesEachSide + 1),
     ));
     const selected = expiryContracts.filter((contract) => selectedStrikes.has(contract.strike));
-    const types = new Set(selected.map((contract) => contract.type));
-    if (!types.has("CE") || !types.has("PE")) {
+    const completeStrikes = [...selectedStrikes].filter((strike) => {
+      const types = new Set(selected.filter((contract) => contract.strike === strike).map((contract) => contract.type));
+      return types.has("CE") && types.has("PE");
+    });
+    if (completeStrikes.length === 0) {
       skippedUnderlyingCount += 1;
       continue;
     }
-    const keys = selected.map((contract) => contract.item.instrument_key);
+    const keys = selected
+      .filter((contract) => completeStrikes.includes(contract.strike))
+      .map((contract) => contract.item.instrument_key);
     if (instrumentKeys.length + keys.length > maxKeys) {
       throw new RangeError(`ATM option chain requires more than the ${maxKeys}-instrument Upstox Full-feed combined limit; reduce the strike window or narrow the underlying set.`);
     }
