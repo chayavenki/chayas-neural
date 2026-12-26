@@ -2911,8 +2911,11 @@ function App() {
                 <div className="panel-head"><div><h3>MCX Futures · Next Expiry</h3><span className="panel-subtitle">Live futures prices · automatically rolls to the next unexpired futures contract</span></div><span className="position-count">UPSTOX MARKET DATA</span></div>
                 <div className="commodity-futures-grid">
                   {commodityFutures.filter((contract) => {
-                    const product = (contract.underlyingSymbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-                    return ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM", "COPPER"].includes(product);
+                    const allowedProducts = ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM", "COPPER"];
+                    const candidates = [contract.underlyingSymbol, contract.symbol, contract.name]
+                      .filter((value): value is string => Boolean(value))
+                      .map((value) => value.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+                    return allowedProducts.some((product) => candidates.some((candidate) => candidate === product || candidate.startsWith(product)));
                   }).map((contract) => {
                     const symbolCandidates = [contract.underlyingSymbol, contract.symbol, contract.name]
                       .filter((value): value is string => Boolean(value))
