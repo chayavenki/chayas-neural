@@ -2828,7 +2828,7 @@ async function serveApi(request, response, url) {
     const strikes = (result.data ?? []).map((row) => ({
       strike: row.strike_price,
       expiry: row.expiry,
-      pcr: row.pcr,
+      pcr: finiteOrNull(row.pcr),
       underlyingSpotPrice: row.underlying_spot_price,
       call: parseOptionLeg(row.call_options),
       put: parseOptionLeg(row.put_options),
@@ -3145,14 +3145,16 @@ function parseOptionLeg(option) {
   if (!option) return null;
   const data = option.market_data ?? {};
   const greeks = option.option_greeks ?? {};
+  const currentOi = finiteOrNull(data.oi);
+  const previousOi = finiteOrNull(data.previous_oi ?? data.prev_oi);
+  const providerOiChange = finiteOrNull(data.change_in_oi ?? data.change_oi ?? data.oi_change);
   return {
     instrumentKey: option.instrument_key,
     ltp: finiteOrNull(data.ltp),
     volume: finiteOrNull(data.volume),
-    oi: finiteOrNull(data.oi),
-    previousOi: finiteOrNull(data.previous_oi ?? data.prev_oi),
-    changeInOi: finiteOrNull(data.oi) !== null && finiteOrNull(data.previous_oi ?? data.prev_oi) !== null
-      ? finiteOrNull(data.oi) - finiteOrNull(data.previous_oi ?? data.prev_oi) : null,
+    oi: currentOi,
+    previousOi,
+    changeInOi: providerOiChange ?? (currentOi !== null && previousOi !== null ? currentOi - previousOi : null),
     bid: finiteOrNull(data.bid_price),
     bidQuantity: finiteOrNull(data.bid_qty),
     ask: finiteOrNull(data.ask_price),

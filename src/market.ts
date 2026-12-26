@@ -71,6 +71,7 @@ export interface OptionStrike {
   strike: number;
   expiry: string;
   underlyingSpotPrice?: number;
+  pcr?: number | null;
   call: OptionLeg | null;
   put: OptionLeg | null;
 }
