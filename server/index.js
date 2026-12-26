@@ -3129,6 +3129,9 @@ function parseOptionLeg(option) {
     ltp: finiteOrNull(data.ltp),
     volume: finiteOrNull(data.volume),
     oi: finiteOrNull(data.oi),
+    previousOi: finiteOrNull(data.previous_oi ?? data.prev_oi),
+    changeInOi: finiteOrNull(data.oi) !== null && finiteOrNull(data.previous_oi ?? data.prev_oi) !== null
+      ? finiteOrNull(data.oi) - finiteOrNull(data.previous_oi ?? data.prev_oi) : null,
     bid: finiteOrNull(data.bid_price),
     bidQuantity: finiteOrNull(data.bid_qty),
     ask: finiteOrNull(data.ask_price),
