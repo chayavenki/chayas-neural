@@ -2347,3 +2347,5 @@ html[data-theme="light"] .pnl-trend-trade-row b{color:#172337}
 @media(max-width:720px){
   .live-algo-expanded-body .live-algo-step-info small{max-width:none;font-size:9px}
 }
+
+.oi-flow-percent{font-size:9px;line-height:1.25;color:var(--muted,#8492a5);font-variant-numeric:tabular-nums;white-space:nowrap}
