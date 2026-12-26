@@ -2855,6 +2855,7 @@ function App() {
                   {renderOiFlow("PUT OI CHANGE", putOiChange, "put")}
                   <div className="oi-flow-stat"><span className="oi-flow-label">PCR (PUT / CALL OI)</span><b>{putCallRatio === null ? "—" : putCallRatio.toFixed(2)}</b></div>
                 </div>
+                <button type="button" className="secondary-button option-oi-chain-action" disabled={!status.upstoxConnected} title={status.upstoxConnected ? "Open the selected underlying option chain" : "Connect Upstox to view the option chain"} onClick={() => setShowChain(true)}>▦ <span>Open option chain</span></button>
               </section>
             )}
 
