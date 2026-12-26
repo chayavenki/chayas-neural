@@ -2872,32 +2872,34 @@ function App() {
               <section className="panel commodity-futures-panel" aria-label="MCX next-expiry futures prices">
                 <div className="panel-head"><div><h3>MCX Futures · Next Expiry</h3><span className="panel-subtitle">Live futures prices · automatically rolls to the next unexpired futures contract</span></div><span className="position-count">UPSTOX MARKET DATA</span></div>
                 <div className="commodity-futures-grid">
-                  {[
-                    { symbol: "CRUDEOIL", label: "Crude Oil" }, { symbol: "NATURALGAS", label: "Natural Gas" },
-                    { symbol: "SILVERM", label: "Silver Mini" }, { symbol: "GOLDM", label: "Gold Mini" }, { symbol: "COPPER", label: "Copper" },
-                  ].map((product) => {
-                    const contract = commodityFutures.find((item) => (item.underlyingSymbol ?? "").toUpperCase() === product.symbol);
-                    const liveQuote = contract ? commodityFutureQuotes[contract.instrumentKey] : null;
+                  {commodityFutures.map((contract) => {
+                    const symbol = (contract.underlyingSymbol || contract.symbol || contract.name || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+                    const label = contract.name || contract.underlyingSymbol || contract.symbol;
+                    const liveQuote = commodityFutureQuotes[contract.instrumentKey] ?? null;
                     const fresh = Boolean(liveQuote && Number.isFinite(liveQuote.lastPrice) && liveQuote.lastPrice > 0
                       && Number.isFinite(liveQuote.receivedAt) && Date.now() - liveQuote.receivedAt <= 60_000);
+                    const matchingUnderlying = activeUnderlyingOptions.find((item) => {
+                      const candidates = [item.symbol, item.underlyingSymbol, item.name]
+                        .filter((value): value is string => Boolean(value))
+                        .map((value) => value.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+                      return candidates.includes(symbol);
+                    });
                     return <button
                       type="button"
-                      className={`commodity-future-tile ${selectedCommodityFuture?.instrumentKey === contract?.instrumentKey ? "is-selected" : ""}`}
-                      key={product.symbol}
-                      disabled={!contract}
-                      aria-pressed={Boolean(contract && selectedCommodityFuture?.instrumentKey === contract.instrumentKey)}
+                      className={`commodity-future-tile ${selectedCommodityFuture?.instrumentKey === contract.instrumentKey ? "is-selected" : ""}`}
+                      key={contract.instrumentKey}
+                      aria-pressed={selectedCommodityFuture?.instrumentKey === contract.instrumentKey}
                       onClick={() => {
-                        if (!contract) return;
                         setSelectedCommodityFutureKey(contract.instrumentKey);
-                        const matchingUnderlying = activeUnderlyingOptions.find((item) => item.symbol.toUpperCase() === product.symbol);
-                        if (matchingUnderlying) setSelectedUnderlyingKey(matchingUnderlying.instrumentKey);
+                        setSelectedUnderlyingKey(matchingUnderlying?.instrumentKey ?? "");
                       }}
                     >
-                      <div className="commodity-future-title"><b>{product.label}</b><span>{contract ? `FUT · ${contract.expiry ?? "—"}` : "No active contract"}</span></div>
+                      <div className="commodity-future-title"><b>{label}</b><span>FUT · {contract.expiry ?? "—"}</span></div>
                       <strong>{fresh ? fmtInr(liveQuote?.lastPrice) : commodityFuturesLoading ? "Loading…" : "Not available"}</strong>
-                      <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : contract ? "Waiting for live quote" : "No next-expiry contract in feed"}</small><MiniSparkline values={quoteTrails[contract?.instrumentKey ?? ""] ?? []} />
+                      <small>{fresh && liveQuote?.netChange !== null && liveQuote?.netChange !== undefined ? `${liveQuote.netChange >= 0 ? "▲" : "▼"} ₹${fmtPrice(Math.abs(liveQuote.netChange))}` : "Waiting for live quote"}</small><MiniSparkline values={quoteTrails[contract.instrumentKey] ?? []} />
                     </button>;
                   })}
+                  {!commodityFuturesLoading && commodityFutures.length === 0 && <span className="empty-search">No active MCX futures contracts found.</span>}
                 </div>
               </section>
             )}
