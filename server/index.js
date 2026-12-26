@@ -2800,8 +2800,13 @@ async function serveApi(request, response, url) {
       return sendJson(response, 404, { error: "No active option expiries for this underlying were found in the Upstox instrument master." });
     }
     const requestedExpiry = url.searchParams.get("expiry");
-    const expiry = requestedExpiry ?? expiries[0];
-    if (!expiries.includes(expiry)) return sendJson(response, 400, { error: "Expiry date is not available for this underlying in the current Upstox instrument master." });
+    // If a selected contract expires or disappears from the current instrument master,
+    // roll forward to the next available expiry instead of leaving the chain unusable.
+    const expiry = requestedExpiry && expiries.includes(requestedExpiry)
+      ? requestedExpiry
+      : requestedExpiry
+        ? expiries.find((availableExpiry) => availableExpiry >= requestedExpiry) ?? expiries[0]
+        : expiries[0];
     const query = new URLSearchParams({ instrument_key: instrumentKey, expiry_date: expiry });
     const result = await upstoxJson(`/v2/option/chain?${query}`, token);
     const strikes = (result.data ?? []).map((row) => ({
