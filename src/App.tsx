@@ -346,6 +346,7 @@ function App() {
   const indexQuoteRef = useRef<Record<string, Quote>>({});
   const candlesRef = useRef<Candle[]>(candles);
   const selectedCommodityFutureCandlesRef = useRef<Candle[]>(selectedCommodityFutureCandles);
+  const commodityFutureCandleCacheRef = useRef(new Map<string, Candle[]>());
   const indexCandlesRef = useRef(new Map<string, Candle[]>());
   const indexDailyCandlesRef = useRef(new Map<string, Candle[]>());
   const preparedStrategiesRef = useRef<Record<string, PreparedIndexStrategy>>({});
@@ -1378,9 +1379,21 @@ function App() {
       socket.onopen = async () => {
         retryDelay = 1000;
         const keys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), ...activeInstruments.map((item) => item.instrumentKey), ...(currentGroup === "stocks" ? topStockUnderlyingOptions : activeUnderlyingOptions).slice(0, 30).map((item) => item.instrumentKey), ...commodityFutures.map((item) => item.instrumentKey), activeInstrument.instrumentKey])];
-        const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey, ...(selectedCommodityFuture ? [selectedCommodityFuture.instrumentKey] : [])])];
+        const modelKeys = [...new Set([...groupInstruments.equity.map((item) => item.instrumentKey), activeInstrument.instrumentKey, ...commodityFutures.map((item) => item.instrumentKey)])];
         try {
           await Promise.all(modelKeys.map((key) => loadTickModel(key)));
+          if (currentGroup === "commodity") {
+            await Promise.all(commodityFutures.map(async (contract) => {
+              if (commodityFutureCandleCacheRef.current.has(contract.instrumentKey)) return;
+              try {
+                const result = await api<{ candles: Candle[] }>(`/api/candles?${new URLSearchParams({ instrumentKey: contract.instrumentKey, timeframe: "5m" })}`);
+                commodityFutureCandleCacheRef.current.set(contract.instrumentKey,
+                  (Array.isArray(result.candles) ? result.candles : []).slice().sort((left, right) => left.time - right.time));
+              } catch {
+                commodityFutureCandleCacheRef.current.set(contract.instrumentKey, []);
+              }
+            }));
+          }
           if (disposed || socket.readyState !== WebSocket.OPEN) return;
           socket.send(JSON.stringify({ type: "subscribe", keys }));
         } catch (error) {
@@ -1426,7 +1439,7 @@ function App() {
             modelSetRef.current.set(instrumentKey, tickModel);
             const model = tickModel.observe(lastPrice, tickTime);
             const isCoreInstrument = instrumentKey === activeInstrument.instrumentKey
-              || instrumentKey === selectedCommodityFuture?.instrumentKey
+              || commodityFutures.some((item) => item.instrumentKey === instrumentKey)
               || groupInstruments.equity.some((item) => item.instrumentKey === instrumentKey);
             if (isCoreInstrument) scheduleModelSave(instrumentKey, tickModel);
             if (instrumentKey === activeInstrument.instrumentKey) setModelSnapshot(model);
@@ -1459,7 +1472,7 @@ function App() {
               }
               const contextCandles = instrumentKey === activeInstrument.instrumentKey
                 ? candlesRef.current
-                : instrumentKey === selectedCommodityFuture?.instrumentKey ? selectedCommodityFutureCandlesRef.current : [];
+                : commodityFutureCandleCacheRef.current.get(instrumentKey) ?? [];
               void coordinator.analyze({
                 instrumentKey,
                 price: lastPrice,
