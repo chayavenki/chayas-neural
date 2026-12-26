@@ -69,7 +69,7 @@ def build_features(candles: pd.DataFrame, horizon: int = 3) -> pd.DataFrame:
         vol_mean = volume.rolling(20, min_periods=20).mean()
         vol_std = volume.rolling(20, min_periods=20).std()
         f["volume_z20"] = (volume - vol_mean) / vol_std.replace(0, np.nan)
-        f["oi_change_5"] = g["oi"].pct_change(5).replace([np.inf, -np.inf], np.nan)
+        f["oi_change_5"] = g["oi"].pct_change(5).replace([np.inf, -np.inf], np.nan).fillna(0.0)
         future_return = close.shift(-horizon) / close - 1
         f["forward_return"] = future_return
         f["label"] = np.where(future_return.notna(), (future_return > 0).astype(float), np.nan)
