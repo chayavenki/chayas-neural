@@ -1877,3 +1877,31 @@ html[data-theme="light"] .chain-option-value>small{color:#58677b}
   .underlying-chip{flex:1 1 135px;max-width:none;padding:6px 7px}
   .underlying-chip .market-sparkline{width:34px;height:10px}
 }
+
+
+/* Compact MCX commodity futures selector tiles */
+.commodity-futures-panel{padding:10px 12px}
+.commodity-futures-grid{
+  grid-template-columns:repeat(auto-fit,minmax(112px,1fr));
+  gap:6px;
+  margin-top:8px;
+}
+.commodity-future-tile{
+  min-height:0;
+  padding:7px 8px;
+  gap:5px;
+  border-radius:6px;
+}
+.commodity-future-title{gap:2px}
+.commodity-future-title b{font-size:9px;line-height:1.2}
+.commodity-future-title span,.commodity-future-tile small{font-size:7px;line-height:1.25}
+.commodity-future-tile strong{font-size:12px;line-height:1.2}
+.commodity-future-tile .market-sparkline{max-width:76px;height:14px}
+@media(max-width:700px){
+  .commodity-futures-panel{padding:9px}
+  .commodity-futures-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+  .commodity-future-tile{padding:6px;gap:4px}
+  .commodity-future-tile strong{font-size:10px}
+  .commodity-future-title b{font-size:8px}
+  .commodity-future-title span,.commodity-future-tile small{font-size:6px}
+}
