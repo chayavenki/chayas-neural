@@ -2892,6 +2892,13 @@ function App() {
                       onClick={() => {
                         setSelectedCommodityFutureKey(contract.instrumentKey);
                         setSelectedUnderlyingKey(matchingUnderlying?.instrumentKey ?? "");
+                        setChainExpiry("");
+                        setChainRows([]);
+                        if (matchingUnderlying && status.upstoxConnected) {
+                          setShowChain(true);
+                        } else if (!status.upstoxConnected) {
+                          setShowConnect(true);
+                        }
                       }}
                     >
                       <div className="commodity-future-title"><b>{label}</b><span>FUT · {contract.expiry ?? "—"}</span></div>
