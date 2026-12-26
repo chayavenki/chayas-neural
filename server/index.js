@@ -928,6 +928,12 @@ function instrumentExpiryMs(rawExpiry, marketGroup = "equity") {
   return Number.isFinite(parsed) ? parsed : Number.NaN;
 }
 
+function isSupportedCommodityProduct(value) {
+  const product = String(value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM", "COPPER"]
+    .some((allowed) => product === allowed || product.startsWith(allowed));
+}
+
 function normalizeInstrument(item, group) {
   const symbol = typeof item.trading_symbol === "string" ? item.trading_symbol : (item.name || item.instrument_key || "");
   return {
@@ -978,7 +984,7 @@ async function getInstrumentCatalog(group, query = "") {
       const product = String(row.underlying_symbol ?? row.trading_symbol ?? "")
         .toUpperCase().replace(/[^A-Z0-9]/g, "");
       const expiry = instrumentExpiryMs(row.expiry, group === "commodity-futures" ? "commodity" : group);
-      if (!product || !Number.isFinite(expiry) || expiry <= now) continue;
+      if (!isSupportedCommodityProduct(product) || !Number.isFinite(expiry) || expiry <= now) continue;
       const current = nextByProduct.get(product);
       if (!current || expiry < instrumentExpiryMs(current.expiry, "commodity")) nextByProduct.set(product, row);
     }
@@ -993,6 +999,7 @@ async function getInstrumentCatalog(group, query = "") {
     return rows
       .filter((row) => row.segment === "MCX_FO"
         && ["CE", "PE"].includes(String(row.instrument_type).toUpperCase())
+        && isSupportedCommodityProduct(row.underlying_symbol ?? row.trading_symbol)
         && instrumentExpiryMs(row.expiry, group) > now)
       .sort((left, right) => instrumentExpiryMs(left.expiry, group) - instrumentExpiryMs(right.expiry, group))
       .slice(0, 300)
