@@ -14,7 +14,7 @@ test("strategy gates fail closed when market evidence is missing", () => {
   }, 1_800_000_000_000);
   assert.equal(result.qualified, false);
   assert.deepEqual(result.gates.map((item) => item.name), [
-    "QUOTE_FRESHNESS", "OI_VOLUME", "ICT_STRUCTURE", "DAILY_TREND", "NEURAL_LOGISTIC", "PAPER_RISK",
+    "QUOTE_FRESHNESS", "OI_VOLUME", "ICT_STRUCTURE", "DAILY_TREND", "NEURAL_LOGISTIC", "REGIME_SUITABILITY", "PAPER_RISK",
   ]);
   assert.equal(result.gates.every((item) => !item.pass), true);
 });
