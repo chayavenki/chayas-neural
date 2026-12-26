@@ -1786,3 +1786,42 @@ html[data-theme="light"] .nc-commodity-agents b { color: #172337; }
 .option-chart-controls label, .chain-controls label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted, #8491a2); font-size: 10px; }
 .option-chart-controls select, .chain-controls select { background: #0e151e; color: var(--text, #e4e9f0); border: 1px solid var(--stroke, #202c3a); border-radius: 5px; padding: 5px 7px; font: inherit; }
 @media (max-width: 600px) { .history-panel { padding: 12px; } .option-chart-controls { gap: 7px; flex-wrap: wrap; justify-content: flex-end; } }
+
+/* Compact, quote-first option chain popup */
+.option-modal{width:min(1120px,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:20px}
+.option-modal .option-analysis-panel{display:none}
+.option-modal .modal-head{align-items:center;padding-bottom:14px;border-bottom:1px solid var(--stroke,#263241)}
+.option-modal .modal-head h2{font-size:17px}
+.option-modal .modal-head p{font-size:10px;line-height:1.5;margin-top:4px}
+.option-modal .chain-controls{padding:12px 2px;gap:18px;align-items:center}
+.option-modal .chain-controls label{font-size:10px}
+.option-modal .chain-controls select{height:32px;min-width:112px;font-size:10px}
+.option-modal .chain-table{max-height:min(66vh,680px);overflow:auto;border:1px solid var(--stroke,#263241);border-radius:8px;background:rgba(8,14,23,.24)}
+.option-modal .chain-row.chain-three{grid-template-columns:minmax(0,1fr) 82px minmax(0,1fr);gap:12px;padding:10px 14px;align-items:center}
+.option-modal .chain-row.chain-three> b{text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+.option-modal .chain-row.chain-three.atm{background:rgba(68,117,183,.14);box-shadow:inset 3px 0 #77a7ee}
+.option-modal .chain-labels.chain-three{position:sticky;top:0;z-index:2;background:#172333;text-align:center;font-size:9px;letter-spacing:.07em;padding:12px 14px}
+.chain-contract-select{display:block;width:100%;min-width:0;text-align:inherit;border:0;border-radius:5px;padding:4px 6px;background:transparent;color:inherit;cursor:pointer}
+.chain-contract-select:hover,.chain-contract-select:focus-visible{background:rgba(125,160,210,.1);outline:1px solid rgba(125,160,210,.35)}
+.chain-option-value{display:grid;gap:5px;min-width:0;text-align:left;font-size:10px}
+.chain-option-value>b{font:700 13px "DM Mono",monospace;color:var(--text,#e8eff9);font-variant-numeric:tabular-nums}
+.chain-option-value>small{font:9px "DM Mono",monospace;color:var(--muted,#8fa0b5);white-space:normal;line-height:1.45;font-variant-numeric:tabular-nums}
+.chain-option-value details{display:none}
+.chain-option-value:has(+ b){text-align:right}
+.option-modal .modal-foot{font-size:9px;line-height:1.5;color:var(--muted,#8b99ab);margin-top:10px}
+@media(max-width:700px){
+ .option-modal{width:calc(100vw - 12px);max-height:calc(100vh - 12px);padding:12px}
+ .option-modal .modal-head h2{font-size:14px}
+ .option-modal .chain-controls{gap:9px;justify-content:flex-start;flex-wrap:wrap}
+ .option-modal .chain-row.chain-three{grid-template-columns:minmax(0,1fr) 58px minmax(0,1fr);gap:4px;padding:8px 5px}
+ .option-modal .chain-row.chain-three>b{font-size:9px}
+ .option-modal .chain-labels.chain-three{font-size:7px}
+ .chain-option-value{gap:4px}
+ .chain-option-value>b{font-size:10px}
+ .chain-option-value>small{font-size:7px;line-height:1.4}
+ .chain-contract-select{padding:2px}
+}
+html[data-theme="light"] .option-modal .chain-labels.chain-three{background:#edf2f8}
+html[data-theme="light"] .option-modal .chain-table{background:#fff;border-color:#dce4ee}
+html[data-theme="light"] .chain-option-value>b{color:#172337}
+html[data-theme="light"] .chain-option-value>small{color:#58677b}
